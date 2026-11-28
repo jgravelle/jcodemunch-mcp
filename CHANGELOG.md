@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.503] - 2026-11-28 - a dead-code threshold judges the confidence it shows
+
 ### `get_dead_code_v2` judges `min_confidence` on the confidence it shows (L-358)
 
 `get_dead_code_v2` shows each symbol's confidence rounded to two places (0.33,
