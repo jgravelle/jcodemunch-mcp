@@ -182,3 +182,65 @@ def test_check_delete_safe_does_not_certify_an_unmapped_go_symbol(tmp_path):
     repo, store = _build(tmp_path / "mapped", files)
     out = check_delete_safe(repo=repo, symbol="orphan/orphan.go::Unused#function", storage_path=store)
     assert out["verdict"] == "safe_to_delete", out
+
+
+# get_dead_code_v2's signal 1 (`unreachable_file`) is computed from the same
+# import graph: where no `go.mod` maps a Go file's imports, "no entry point
+# reaches it" is unknown for that file, so the signal is undecided there.
+
+V2_FILES = {
+    "repository/order_repo.go": "package repository\n\nfunc NewOrderRepo() int { return 1 }\n",
+    "cmd/main.go": (
+        'package main\n\nimport "example.com/app/repository"\n\n'
+        "func main() { _ = repository.NewOrderRepo(); _ = helper() }\n\n"
+        "func helper() int { return 2 }\n"
+    ),
+    "orphan/orphan.go": ORPHAN_GO,
+    # A Python half, so `unreachable_file` discriminates on this repository
+    # and votes (a signal that fires on everything is not counted at all).
+    "main.py": "from lib import a, b, c, d\n\n\ndef main():\n    return a() + b() + c() + d()\n",
+    "lib.py": "".join(f"def {n}():\n    return 1\n\n\n" for n in "abcde"),
+    "lonely.py": "def lonely():\n    return 2\n",
+}
+
+
+def _v2(repo, store):
+    from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
+
+    out = get_dead_code_v2(repo=repo, storage_path=store, min_confidence=0)
+    assert "error" not in out, out
+    assert "unreachable_file" in out["_meta"]["signal_diagnostics"]["informative"], out["_meta"]
+    return out, {e["name"]: e for e in out["dead_symbols"]}
+
+
+def test_v2_leaves_unreachable_undecided_for_an_unmapped_go_file(tmp_path):
+    out, dead = _v2(*_build(tmp_path, V2_FILES))
+    # Imported by cmd/main.go, which nothing could map: not evidence of death.
+    assert "unreachable_file" not in dead["NewOrderRepo"]["signals"], dead["NewOrderRepo"]
+    assert dead["NewOrderRepo"]["undecided_signals"] == ["unreachable_file"]
+    assert dead["NewOrderRepo"]["confidence"] == 0.0
+    # The orphan keeps the vote it can prove (no callers), not the one it cannot.
+    assert dead["Unused"]["undecided_signals"] == ["unreachable_file"]
+    assert dead["Unused"]["confidence"] == round(1 / 3, 2)
+    assert out["go_module_unknown"]["files"] == 2
+    assert out["go_module_unknown"]["symbols"] == 2
+    assert "unseen_consumer_boundary" not in out
+    assert "dynamic_import_boundary" not in out
+
+
+def test_v2_never_undecides_a_non_go_file(tmp_path):
+    _out, dead = _v2(*_build(tmp_path, V2_FILES))
+    assert "unreachable_file" in dead["lonely"]["signals"]
+    assert "undecided_signals" not in dead["lonely"]
+    assert dead["lonely"]["confidence"] == round(2 / 3, 2)
+
+
+def test_v2_under_a_go_mod_decides_unreachable_as_before(tmp_path):
+    files = dict(V2_FILES, **{"go.mod": "module example.com/app\n\ngo 1.22\n"})
+    out, dead = _v2(*_build(tmp_path, files))
+    assert "go_module_unknown" not in out
+    assert "unreachable_file" not in dead["NewOrderRepo"]["signals"]
+    assert "undecided_signals" not in dead["NewOrderRepo"]
+    assert "unreachable_file" in dead["Unused"]["signals"]
+    assert "undecided_signals" not in dead["Unused"]
+    assert dead["Unused"]["confidence"] == round(2 / 3, 2)
