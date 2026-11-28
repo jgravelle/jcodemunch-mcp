@@ -1,6 +1,12 @@
 {
-  "current": "1.108.501",
+  "current": "1.108.502",
   "entries": [
+    {
+      "version": "1.108.502",
+      "date": "2026-11-28",
+      "title": "an unmapped Go file is undecided in both dead-code tools",
+      "summary": "get_dead_code_v2 counted a Go file outside every go.mod the index read as unreachable, so a function a Go program calls through its import scored as if nothing reached it. That signal is now undecided for such a file and everything it imports, the rule find_dead_code already applies, and a go_module_unknown block says how many files and symbols it covers."
+    },
     {
       "version": "1.108.501",
       "date": "2026-11-28",
