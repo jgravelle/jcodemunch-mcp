@@ -21,8 +21,9 @@ Kotlin `import a.B as C`, Rust `use a::b as c` and `use a::{b as c}`, and Gleam
 `import m.{f as g}`. The call graph reads those records and nothing else
 (`import_renames`): the caller scan matches the local name too, and a called
 local name that resolves to nothing resolves through it, so the callee is
-reported under its own name. Prose, a cast, `with ... as`, a PHP trait `use` and
-a Python `import a.b as c` (a module) record no alias, so they rename nothing.
+reported under its own name. Prose, a cast, `with ... as`, a PHP trait `use`,
+a Python `import a.b as c` (a module), a JS re-export (`export { a as b } from`)
+and `_` as the local name record no alias, so they rename nothing.
 `get_impact_preview` reads the same caller scan and lists the aliased caller
 too (on the fixture: `cart_total` and `quote` before, `refund` as well now);
 `get_blast_radius` already confirmed the file and is unchanged.

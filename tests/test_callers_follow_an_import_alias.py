@@ -172,6 +172,12 @@ def test_the_import_extractor_records_each_alias(path, language, text, aliases):
         ("t.php", "php", "<?php\nclass A { use T { T::bigTalk as talk; } }\n"),
         # `a as a` renames nothing (a re-export spelling some code uses).
         ("s.py", "python", "from m import a as a\n"),
+        # A re-export binds no local name (review round 2).
+        ("i.js", "javascript", "export { computeFee as fee } from './pricing';\n"),
+        ("i.ts", "typescript", "export { type Fee as F } from './pricing';\n"),
+        # `_` is never a local name (review round 2).
+        ("u.py", "python", "from shop.pricing import compute_fee as _\n"),
+        ("u.rs", "rust", "use crate::a::Trait as _;\nuse crate::b::{x as _, y};\n"),
         ("e.ts", "typescript", "export function keep(): unknown {\n  return computeFee as Fee;\n}\n"),
     ],
 )
@@ -226,3 +232,22 @@ def test_rust_alias_callee_is_found_by_its_own_name(tmp_path):
     # The caller direction is L-362: a `crate::` use resolves to no file, so
     # Rust has no importer to scan, aliased or not.
     assert _callee_names(tmp_path, RUST, "src/returns.rs::refund#function") == {"compute_fee"}
+
+
+def test_a_re_export_alias_makes_no_caller(tmp_path):
+    # Review round 2: a barrel re-exporting `computeFee as fee` made a body
+    # that holds the word `fee` a caller of computeFee.
+    files = {
+        "pricing.js": "export function computeFee(w) {\n  return w * 5;\n}\n",
+        "index.js": "export { computeFee as fee } from './pricing';\n\nexport function feeLabel() {\n  return 'fee';\n}\n",
+    }
+    assert _caller_names(tmp_path, files, "pricing.js::computeFee#function") == set()
+
+
+def test_an_underscore_alias_makes_no_caller(tmp_path):
+    files = {
+        "shop/__init__.py": "",
+        "shop/pricing.py": PY_PRICING,
+        "shop/label.py": "from shop.pricing import compute_fee as _\n\n\ndef label(xs):\n    for _ in xs:\n        pass\n",
+    }
+    assert _caller_names(tmp_path, files, "shop/pricing.py::compute_fee#function") == set()

@@ -232,6 +232,8 @@ def _clean_aliases(raw: str) -> dict[str, str]:
     local name. It reads the same clause the language's own extractor
     matched, so it is gated by language and by statement like the names
     are. An item whose two names agree renames nothing.
+    `_` is never a local name: Rust's `use Trait as _` binds none, and a
+    body that uses `_` would read as a caller (L-360 review).
     """
     out: dict[str, str] = {}
     for part in raw.split(","):
@@ -243,6 +245,7 @@ def _clean_aliases(raw: str) -> dict[str, str]:
             and bits[0] != bits[2]
             and _ALIAS_IDENT.match(bits[0])
             and _ALIAS_IDENT.match(bits[2])
+            and bits[2] != "_"
         ):
             out.setdefault(bits[2], bits[0])
     return out
@@ -367,7 +370,13 @@ def _extract_js_imports(content: str) -> list[dict]:
             names.append(default_group)
         if extra_named:
             names.extend(_clean_names(extra_named))
-        aliases = {**_clean_aliases(named_group or ""), **_clean_aliases(extra_named or "")}
+        # (L-360 review) A re-export (`export { a as b } from`) binds no local
+        # name, so only an `import` records an alias.
+        aliases = (
+            {**_clean_aliases(named_group or ""), **_clean_aliases(extra_named or "")}
+            if m.group(0).lstrip().startswith("import")
+            else {}
+        )
         add(specifier, names, aliases=aliases)
 
     for m in _JS_SIDE_EFFECT.finditer(content):
@@ -1096,7 +1105,7 @@ def _extract_java_imports(content: str, language: str) -> list[dict]:
         parts = qualified.rsplit(".", 1)
         names = [parts[-1]] if len(parts) > 1 else []
         edge = {"specifier": qualified, "names": names}
-        if m.group(2) and m.group(2) != parts[-1]:
+        if m.group(2) and m.group(2) not in (parts[-1], "_"):
             edge["aliases"] = {m.group(2): parts[-1]}  # (L-360)
         edges.append(edge)
     own = _JVM_PACKAGE.search(_JVM_NOISE.sub(" ", content))
@@ -1212,7 +1221,7 @@ def _extract_rust_imports(content: str) -> list[dict]:
         single = re.match(r"^([\w:]+)\s+as\s+(\w+)$", raw)
         if single and not brace_m:
             last = single.group(1).rsplit("::", 1)[-1]
-            if last != single.group(2):
+            if last != single.group(2) and single.group(2) != "_":
                 aliases = {single.group(2): last}
         if base not in seen:
             seen.add(base)
