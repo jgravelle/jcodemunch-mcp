@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### `get_dead_code_v2` does not count an unmapped Go file as unreachable (L-59)
+
+`get_dead_code_v2`'s first signal, `unreachable_file`, asks whether any entry
+point reaches a file through the import graph. A Go import names a module
+path, and only `go.mod` maps a module path to a directory, so where no
+`go.mod` the index read covers a Go file, its import graph could not be built.
+The signal still fired there and voted: in a tree with a Go program and no
+`go.mod`, a function the program calls through its import scored as if
+nothing reached its file (0.33 where the same tree with a `go.mod` scores 0.0),
+and an orphan scored 0.67, the score a `go.mod` earns it. Both now score on
+what the tool can see: 0.0 and 0.33. `find_dead_code` has capped the same files as
+`go_module_unknown` since 1.108.482; this tool reads the same rule
+(`go_file_outside_module_map`, the module map the index built its Go edges
+from). The signal is undecided for such a file and for every file it imports (an
+unmapped file can import a mapped package of a nested module), its other
+signals still vote, and a new `go_module_unknown` block (`files`, `symbols`,
+`note`) says how many files and symbols it covers.
+
+Other files can move too, either way. A signal votes only while its fire
+rate sits between two cutoffs (outside them it accuses everything or
+nothing), and the rate is now measured over the symbols it could decide, so
+leaving out the unmapped Go symbols can switch `unreachable_file` off or on
+for the whole repository. A dead Python function beside a few unmapped Go
+files fell from 0.67 to 0.33; beside sixty, where those files had held the
+rate above the upper cutoff, one rose from 0.33 to 0.67. `get_repo_health`'s
+dead-code count can move either way with it. A repository with every Go file
+under a `go.mod`, or with no Go, scores as before.
+
 ## [1.108.501] - 2026-11-28 - a compact answer keeps every key at every depth
 
 ### A compact answer keeps every key at every depth (L-340)
