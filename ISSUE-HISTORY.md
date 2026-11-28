@@ -3614,3 +3614,9 @@ The 1.108.497 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.498 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.498):** **a long caller or importer list arrives capped and says so**: `check_references` lists at most 50 importing files per name and `get_call_hierarchy` at most 100 callers and 100 callees, with the whole counts and `*_truncated` keys beside them. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-28, release 1.108.502)
+
+The 1.108.499 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.499):** **init leaves a config it could not read untouched** (L-355): a client config that fails to parse is refused and left as it was, never read as empty; also `get_blast_radius` and `get_endpoint_impact` cap their callers at 100 (L-353, L-354). Full text: `CHANGELOG.md`.
