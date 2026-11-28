@@ -3620,3 +3620,9 @@ The 1.108.498 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.499 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.499):** **init leaves a config it could not read untouched** (L-355): a client config that fails to parse is refused and left as it was, never read as empty; also `get_blast_radius` and `get_endpoint_impact` cap their callers at 100 (L-353, L-354). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-28, release 1.108.503)
+
+The 1.108.500 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.500):** **a compact answer carries every key its schema did not name** (L-341): an undeclared top-level key rides as JSON inside the compact answer, and the dispatcher ships JSON when a decoded answer lacks one; also `check_edit_safe` returns `file_import_only` for a file-level import that names no symbol (L-349). Full text: `CHANGELOG.md`.
