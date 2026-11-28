@@ -1803,4 +1803,16 @@ def _call_graph_only_dead_code(
     }
     if text_callers.files_read:
         result["callers_read_as_text"] = _text_reading_disclosure(index, text_callers.files_read)
+    if _CALL_GRAPH_ONLY_CONFIDENCE < min_confidence:
+        # (L-358 review) No candidate can reach this threshold, so the empty
+        # list is a refusal, not a finding; `get_repo_health` withholds the
+        # grade on this key, as it does for the three-signal mode's ceiling.
+        result["signal_warning"] = (
+            "This repository has no import graph, so call-graph-only mode "
+            f"publishes every candidate at {_CALL_GRAPH_ONLY_CONFIDENCE}, which is "
+            f"below your min_confidence of {min_confidence} - nothing can be "
+            "returned. This is a limit of the evidence, not a claim that the "
+            "repository has no dead code. Lower min_confidence to "
+            f"{_CALL_GRAPH_ONLY_CONFIDENCE} to see the candidates."
+        )
     return result

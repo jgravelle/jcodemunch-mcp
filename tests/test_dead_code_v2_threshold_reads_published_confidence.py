@@ -66,9 +66,12 @@ def test_the_call_graph_only_fallback_applies_min_confidence(tmp_path):
     assert low["_meta"].get("mode") == "call_graph_only", low["_meta"]
     assert low["dead_symbols"], low
     assert all(e["confidence"] == 0.5 for e in low["dead_symbols"])
+    assert "signal_warning" not in low
     high = get_dead_code_v2(repo=repo, storage_path=store, min_confidence=0.67)
     assert high["dead_symbols"] == [], high["dead_symbols"]
     assert high["_meta"]["total_matches"] == 0
+    # Nothing can reach 0.67 here: the empty list is a refusal and says so.
+    assert "not a claim that the repository has no dead code" in high["signal_warning"]
 
 
 def test_repo_health_counts_a_two_signal_symbol(tmp_path):
@@ -78,3 +81,16 @@ def test_repo_health_counts_a_two_signal_symbol(tmp_path):
     out = get_repo_health(repo=repo, storage_path=store)
     assert "error" not in out, out
     assert out["dead_code_pct"] > 0, out
+
+
+def test_repo_health_withholds_the_grade_where_the_fallback_cannot_answer(tmp_path):
+    """Review of L-358: an empty fallback answer at 0.67 graded as no dead
+    code (dead_code 100) would be a refusal rendered as a zero (#559)."""
+    from jcodemunch_mcp.tools.get_repo_health import get_repo_health
+
+    repo, store = _build(tmp_path, NO_IMPORT_FILES)
+    out = get_repo_health(repo=repo, storage_path=store)
+    assert "error" not in out, out
+    radar = out["radar"]
+    assert "dead_code" in (radar.get("unmeasurable_axes") or []), radar
+    assert radar.get("grade") is None and radar.get("composite") is None, radar

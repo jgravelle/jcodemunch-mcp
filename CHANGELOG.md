@@ -16,17 +16,21 @@ The call-graph-only mode, which runs when a repository has no import graph,
 shows every candidate at 0.5 and never read `min_confidence` at all, so a
 caller asking for 0.67 there got every 0.5 candidate, and `get_repo_health`
 counted them. It now applies the threshold too, and its answer carries
-`min_confidence` like the three-signal mode's.
+`min_confidence` like the three-signal mode's. No candidate there can reach a
+threshold above 0.5, so the empty answer is a refusal, and it now says so
+in `signal_warning`, as the three-signal mode does when its ceiling sits
+below the threshold.
 
-The health grade moves only where the dead-code axis is graded: the tool
-withholds the grade whenever a signal fails to discriminate, and a symbol
-can carry two counted signals only where all three discriminate. On this
-repository's own tree, indexed whole and as `src/` alone, one signal
-discriminates, no symbol is shown above 0.33, and nothing moves. Where all
-three discriminate, `dead_code_pct` now counts the two-signal symbols, so it
-can rise and the dead-code axis fall. A no-import repository's
-`dead_code_pct` falls to zero, and its grade stays withheld, because that
-mode has always sent a warning.
+`get_repo_health`'s `dead_code_pct` now counts two-signal symbols wherever
+two signals discriminate, so it can rise: on the test fixture, from 0.0 to
+14.3. Its grade withholds the dead-code axis whenever `get_dead_code_v2`
+sends a `signal_warning`, which it does whenever a signal fails to
+discriminate, so the graded dead-code axis moves only where all three
+discriminate. On a repository with no import graph the grade used to count
+every 0.5 candidate as dead (a one-file fixture graded D at 60.0) and is now
+withheld with the dead-code axis named unmeasurable. On this repository's
+own tree, indexed whole and as `src/` alone, no symbol is shown above 0.33
+and nothing moves.
 
 ## [1.108.501] - 2026-11-28 - a compact answer keeps every key at every depth
 
