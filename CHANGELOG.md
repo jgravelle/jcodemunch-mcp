@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+### `get_call_hierarchy` finds a caller that imports the function under another name (L-360)
+
+A caller that wrote `from shop.pricing import compute_fee as fee` and called
+`fee(weight)` was missing from `get_call_hierarchy`'s callers of
+`compute_fee`, and `compute_fee` was missing from that caller's callees.
+`find_references` and `check_references` named the file all along. An import
+record keeps the imported name with its alias stripped, and the caller scan
+and both callee paths matched only the function's own name, so an aliased call
+matched nothing. Found by a navigator subagent that asked for the callers of
+`compute_fee` and got two of three. The call graph now reads each file's
+renaming imports (`import_renames`): Python `from m import a as b` (one line or
+parenthesised over several), JS and TS `import { a as b } from`, Rust
+`use a::b as c` and `use a::{b as c}`, Kotlin `import a.b as c`, and JS
+`const { a: b } = require(...)`. The caller scan matches the local name too,
+and a called local name that resolves to nothing resolves through it, so the
+callee is reported under its own name. Only import statements are read: a TS
+cast (`x as T`) in a body, `with ... as` and a re-export bind no local name and
+rename nothing, and a Python `import a.b as c` names a module, so `c(...)` is
+not read as a call to a function named `b`. `get_impact_preview` reads the
+same caller scan and lists the aliased caller too (on the fixture: `cart_total`
+and `quote` before, `refund` as well now); `get_blast_radius` already confirmed
+the file and is unchanged. A Rust caller in another file is
+still missing, aliased or not, because a `crate::` use resolves to no file
+(L-362); its callee direction works.
+
 ## [1.108.502] - 2026-11-28 - an unmapped Go file is undecided in both dead-code tools
 
 ### `get_dead_code_v2` does not count an unmapped Go file as unreachable (L-59)
