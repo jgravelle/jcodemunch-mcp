@@ -1187,6 +1187,7 @@ def get_dead_code_v2(
             include_tests=include_tests,
             max_results=max_results,
             file_pattern=file_pattern,
+            min_confidence=min_confidence,
         )
         # ⚠⚠ v1.108.275 (#446). This exit never received `entry_point_patterns` and
         # still does not use them — call-graph-only mode has no notion of a live
@@ -1486,7 +1487,10 @@ def get_dead_code_v2(
         # repository where nothing discriminates returns nothing through the
         # caller's existing ``min_confidence`` rather than through a second,
         # invisible suppression rule.
-        confidence = len(counted) / 3.0
+        # (L-358) Judged on the value this tool publishes, rounded to two
+        # places. The description tells a caller to pass 0.67 for two
+        # signals, and the unrounded 2/3 (0.6667) failed `>= 0.67`.
+        confidence = round(len(counted) / 3.0, 2)
         if confidence >= min_confidence:
             seen_ids.add(sid)
             entry = {
@@ -1495,7 +1499,7 @@ def get_dead_code_v2(
                 "kind": sym.get("kind", ""),
                 "file": sym.get("file", ""),
                 "line": sym.get("line", 0),
-                "confidence": round(confidence, 2),
+                "confidence": confidence,
                 "signals": signals,
             }
             if len(counted) != len(signals):
@@ -1635,6 +1639,10 @@ def get_dead_code_v2(
     return result
 
 
+#: The one confidence the call-graph-only mode publishes: a single signal.
+_CALL_GRAPH_ONLY_CONFIDENCE = 0.5
+
+
 def _call_graph_only_dead_code(
     index,
     owner: str,
@@ -1644,6 +1652,7 @@ def _call_graph_only_dead_code(
     max_results: int = 100,
     file_pattern: Optional[str] = None,
     store=None,
+    min_confidence: float = 0.0,
 ) -> dict:
     """Fallback dead-code detection when ``index.imports`` is empty.
 
@@ -1749,13 +1758,17 @@ def _call_graph_only_dead_code(
         ):
             continue
         seen.add(sid)
+        # (L-358) This mode never read the caller's threshold, so a caller
+        # asking for two signals (0.67) was handed every 0.5 candidate.
+        if _CALL_GRAPH_ONLY_CONFIDENCE < min_confidence:
+            continue
         dead_symbols.append({
             "id": sid,
             "name": sym_name,
             "kind": sym.get("kind", ""),
             "file": sym_file,
             "line": sym.get("line", 0),
-            "confidence": 0.5,
+            "confidence": _CALL_GRAPH_ONLY_CONFIDENCE,
             "signals": ["no_callers"],
         })
 
@@ -1771,6 +1784,7 @@ def _call_graph_only_dead_code(
         "repo": f"{owner}/{name}",
         "dead_symbols": dead_symbols,
         "total_analysed": total_analysed,
+        "min_confidence": min_confidence,
         "_meta": {
             "mode": "call_graph_only",
             "warning": (
