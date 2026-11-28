@@ -1,6 +1,12 @@
 {
-  "current": "1.108.500",
+  "current": "1.108.501",
   "entries": [
+    {
+      "version": "1.108.501",
+      "date": "2026-11-28",
+      "title": "a compact answer keeps every key at every depth",
+      "summary": "With the compact format chosen, a table row lost every key its schema did not name: get_ranked_context items arrived without their source, get_signal_chains chains without their symbols and get_tectonic_map plates without their files, and find_references lost each match's imported names. Every such key now rides as JSON inside the compact answer, and the server checks that every key came back at every depth before it sends one."
+    },
     {
       "version": "1.108.500",
       "date": "2026-11-28",

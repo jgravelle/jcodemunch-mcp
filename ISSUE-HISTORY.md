@@ -3608,3 +3608,9 @@ The 1.108.496 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.497 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.497):** **a dead-code answer over withheld files reads them instead of refusing** (L-352): when withheld files are the only blocker, `read_withheld_files` reads them through `security.resolve_within` with the indexer's `extract_imports` and the graph's `resolve_specifier`, and `withheld_view` runs every edge family over them; anything a read cannot stand in for keeps the 0.6 cap. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-28, release 1.108.501)
+
+The 1.108.498 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.498):** **a long caller or importer list arrives capped and says so**: `check_references` lists at most 50 importing files per name and `get_call_hierarchy` at most 100 callers and 100 callees, with the whole counts and `*_truncated` keys beside them. Full text: `CHANGELOG.md`.

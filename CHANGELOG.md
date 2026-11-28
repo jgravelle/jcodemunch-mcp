@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.501] - 2026-11-28 - a compact answer keeps every key at every depth
+
 ### A compact answer keeps every key at every depth (L-340)
 
 The compact encoders wrote each table row from the columns its schema names,
