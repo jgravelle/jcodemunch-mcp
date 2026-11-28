@@ -1319,10 +1319,13 @@ def get_dead_code_v2(
     # (LEDGER L-59) A Go file no `go.mod` the index read covers: only
     # `go.mod` maps a Go import to a directory, so its import graph could not
     # be built and "no entry point reaches it" is unknown, not true. The rule
-    # `find_dead_code` caps the same files by. Its imports resolve to nothing
-    # and its package peers are unmapped too, so no closure is needed.
+    # `find_dead_code` caps the same files by. What such a file imports may
+    # be reached through it, so the closure is the one the other two take:
+    # an unmapped file can still import a mapped package of a nested module
+    # (`augment_go_module_edges` adds that edge for any importer).
     go_unmapped = {f for f in source_files if go_file_outside_module_map(index, f)}
-    maybe_loaded = dynamic_loaded | unseen_loaded | go_unmapped
+    go_loaded = _with_what_they_import(go_unmapped)
+    maybe_loaded = dynamic_loaded | unseen_loaded | go_loaded
 
     # Pre-compute barrel exports (Signal 3 input). Recursively follows CJS
     # ``module.exports = require(...)`` / ESM ``export * from`` so that
@@ -1545,7 +1548,7 @@ def get_dead_code_v2(
     if text_callers.files_read:
         result["callers_read_as_text"] = _text_reading_disclosure(index, text_callers.files_read)
     by_dynamic_import = undecided_files & dynamic_loaded
-    by_go_module = (undecided_files & go_unmapped) - dynamic_loaded - unseen_loaded
+    by_go_module = (undecided_files & go_loaded) - dynamic_loaded - unseen_loaded
     by_unseen_consumer = undecided_files - dynamic_loaded - by_go_module
     if by_unseen_consumer:
         kinds: dict[str, int] = {}
@@ -1572,9 +1575,10 @@ def get_dead_code_v2(
             "files": len(by_go_module),
             "symbols": sum(undecided_symbols_in[f] for f in by_go_module),
             "note": (
-                "unreachable_file was not decided for these Go files: no go.mod "
-                "the index read maps their imports, so whether an entry point "
-                "reaches them is unknown. Their other signals still vote."
+                "unreachable_file was not decided for these files: Go files no "
+                "go.mod the index read maps, and the files they import, so "
+                "whether an entry point reaches them is unknown. Their other "
+                "signals still vote."
             ),
         }
     if by_dynamic_import:

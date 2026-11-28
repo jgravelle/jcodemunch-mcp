@@ -15,10 +15,20 @@ and an orphan scored 0.67, the score a `go.mod` earns it. Both now score on
 what the tool can see: 0.0 and 0.33. `find_dead_code` has capped the same files as
 `go_module_unknown` since 1.108.482; this tool reads the same rule
 (`go_file_outside_module_map`, the module map the index built its Go edges
-from). The signal is undecided for such a file, its other signals still vote,
-and a new `go_module_unknown` block (`files`, `symbols`, `note`) says how many
-files and symbols it covers. Non-Go files and Go files under a `go.mod` score
-as before.
+from). The signal is undecided for such a file and for every file it imports (an
+unmapped file can import a mapped package of a nested module), its other
+signals still vote, and a new `go_module_unknown` block (`files`, `symbols`,
+`note`) says how many files and symbols it covers.
+
+Other files can move too, in one direction. A signal's fire rate is measured
+only over the symbols it could decide, so removing the unmapped Go symbols
+from that count can take `unreachable_file` past the cutoff below which it
+accuses everything or nothing, and then it votes for no symbol in the
+repository: a dead Python function beside unmapped Go code can fall from
+0.67 to 0.33. The change only removes votes, so `get_repo_health`'s dead-code
+count can only fall and its dead-code axis only rise on such a repository;
+the votes it removes were never proven. A repository with every Go file
+under a `go.mod`, or with no Go, scores as before.
 
 ## [1.108.501] - 2026-11-28 - a compact answer keeps every key at every depth
 

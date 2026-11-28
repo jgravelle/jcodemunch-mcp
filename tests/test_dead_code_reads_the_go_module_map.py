@@ -244,3 +244,24 @@ def test_v2_under_a_go_mod_decides_unreachable_as_before(tmp_path):
     assert "unreachable_file" in dead["Unused"]["signals"]
     assert "undecided_signals" not in dead["Unused"]
     assert dead["Unused"]["confidence"] == round(2 / 3, 2)
+
+
+def test_v2_leaves_unreachable_undecided_for_what_an_unmapped_go_file_imports(tmp_path):
+    """Review of the v2 change: `augment_go_module_edges` adds a module-path
+    edge for any Go importer, so an unmapped file can import a mapped package
+    of a nested module. Whether that package is reached is as unknown as
+    whether its importer is."""
+    files = {
+        "svc/go.mod": "module example.com/svc\n\ngo 1.22\n",
+        "svc/x/x.go": "package x\n\nfunc X() int { return 1 }\n",
+        "lib/lib.go": 'package lib\n\nimport "example.com/svc/x"\n\nfunc L() int { return x.X() }\n',
+        "main.py": "from pl import a, b, c, d\n\n\ndef main():\n    return a() + b() + c() + d()\n",
+        "pl.py": "".join(f"def {n}():\n    return 1\n\n\n" for n in "abcde"),
+        "lonely.py": "def lonely():\n    return 2\n",
+    }
+    out, dead = _v2(*_build(tmp_path, files))
+    for name in ("L", "X"):
+        assert "unreachable_file" not in dead[name]["signals"], dead[name]
+        assert dead[name]["undecided_signals"] == ["unreachable_file"]
+    assert out["go_module_unknown"]["files"] == 2
+    assert out["go_module_unknown"]["symbols"] == 2
