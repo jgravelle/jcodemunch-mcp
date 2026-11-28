@@ -1094,69 +1094,27 @@ def c_text_reach(
     return files, cap_reached
 
 
-# (L-360) The statements that can rename an imported name, one pattern per
-# syntax. An import record keeps the imported name with its alias stripped
-# (`parser.imports._clean_names`), so a caller that wrote
-# `from shop.pricing import compute_fee as fee` and called `fee(...)` was
-# matched on `compute_fee` and never found. Only these clauses are read: an
-# `x as y` anywhere else is a cast, a `with`, an `except` or a module alias.
-_RENAMING_IMPORTS = (
-    # Python `from m import a as b` and the parenthesised form over lines.
-    re.compile(r"^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(\([^)]*\)|[^\n]*)", re.M),
-    # JS/TS `import { a as b } from` and `import d, { a as b } from`. A
-    # re-export (`export { a as b }`) binds no local name, and an `as` in a
-    # body is a TS cast, so the clause must be an import's and end in `from`.
-    re.compile(r"\bimport\b[^;{}]*?(\{[^}]*\})[ \t\r\n]*from\b", re.S),
-    # Rust `use a::b as c;` and `use a::{b as c, d};`.
-    re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+([^;]*);", re.M),
-    # Kotlin `import a.b.c as d`, PHP `use A\\B as C;`.
-    re.compile(r"^[ \t]*(?:import|use)[ \t]+([^\n;]*)", re.M),
-)
-# In Python a plain `import a.b as c` names a MODULE, so `c(...)` is never a
-# call to a function named `b`; a Python file skips the last pattern above.
-_PYTHON_SUFFIXES = (".py", ".pyi")
-# One renaming item: an identifier at a token start, `as`, the local name.
-_AS_RENAME = re.compile(r"(?<![\w$])([A-Za-z_$][\w$]*)[ \t\r\n]+as[ \t\r\n]+([A-Za-z_$][\w$]*)")
-# JS `const { a: b } = require(...)`: the one renaming that is not `as`.
-_REQUIRE_DESTRUCTURE = re.compile(r"\{([^}]*)\}[ \t\r\n]*=[ \t\r\n]*require[ \t]*\(")
-_COLON_RENAME = re.compile(r"(?<![\w$])([A-Za-z_$][\w$]*)[ \t\r\n]*:[ \t\r\n]*([A-Za-z_$][\w$]*)")
+def import_renames(index: "CodeIndex", file_path: str) -> dict[str, str]:
+    """``{local name: imported name}`` for the renaming imports of *file_path* (L-360).
 
-
-def import_renames(file_content: str, path: str = "") -> dict[str, str]:
-    """``{local name: imported name}`` for every renaming import in a file (L-360).
-
-    THE one reading of an import alias for the call graph: the caller scan
-    asks which local names stand for a symbol, and both callee paths ask
-    which symbol a called local name stands for. Read from the import
-    statements in `_RENAMING_IMPORTS` only, so a cast or a `with ... as`
-    renames nothing. An item whose two names are the same is not a rename.
-    *path* is the file's own path; a Python file skips the plain-import form.
+    Read from the ``aliases`` the language's import extractor recorded on
+    each import edge (`parser.imports._clean_aliases`), never from the file
+    text: the extractor is gated by language and by statement, so prose, a
+    cast or a module alias renames nothing. Before L-360 the edge kept the
+    imported name with the alias stripped, so a caller that wrote
+    `from shop.pricing import compute_fee as fee` and called `fee(...)` was
+    matched on `compute_fee` and never found.
     """
-    if not file_content or ("as" not in file_content and "require" not in file_content):
-        return {}
     out: dict[str, str] = {}
-    patterns = _RENAMING_IMPORTS[:-1] if path.endswith(_PYTHON_SUFFIXES) else _RENAMING_IMPORTS
-    for pattern in patterns:
-        for clause in pattern.finditer(file_content):
-            for m in _AS_RENAME.finditer(clause.group(1)):
-                if m.group(1) != m.group(2) and m.group(1) != "as":
-                    out.setdefault(m.group(2), m.group(1))
-    for clause in _REQUIRE_DESTRUCTURE.finditer(file_content):
-        for m in _COLON_RENAME.finditer(clause.group(1)):
-            if m.group(1) != m.group(2):
-                out.setdefault(m.group(2), m.group(1))
+    for edge in (getattr(index, "imports", None) or {}).get(file_path) or []:
+        for local, imported in (edge.get("aliases") or {}).items():
+            out.setdefault(local, imported)
     return out
 
 
-def import_aliases(file_content: str, name: str, path: str = "") -> set[str]:
-    """The other names *file_content* imports *name* under (L-360).
-
-    Derived from `import_renames`, never a second reading. Empty when the
-    file imports *name* under its own name or not at all.
-    """
-    if not name or name not in file_content:
-        return set()
-    return {local for local, imported in import_renames(file_content, path).items() if imported == name}
+def import_aliases(index: "CodeIndex", file_path: str, name: str) -> set[str]:
+    """The other names *file_path* imports *name* under, from `import_renames` (L-360)."""
+    return {local for local, imported in import_renames(index, file_path).items() if imported == name}
 
 
 def find_direct_callers(
@@ -1236,7 +1194,7 @@ def find_direct_callers(
             continue
         # The names this file calls the symbol by: its own, and any alias
         # its import statements give it (L-360).
-        local_names = [sym_name, *sorted(import_aliases(file_content, sym_name, imp_file))]
+        local_names = [sym_name, *sorted(import_aliases(index, imp_file, sym_name))]
 
         file_lines = (
             content_cache.lines(imp_file)
@@ -1299,17 +1257,10 @@ def find_direct_callees(
     if call_refs:
         if callee_index is None or not callee_index.matches(symbols_by_file):
             callee_index = _CalleeNameIndex(symbols_by_file)
+        # (L-360) Only a name that resolves to nothing can be an alias.
         renames: Optional[dict[str, str]] = None
-        sym_file_for_renames = sym.get("file", "")
-        if sym_file_for_renames and any(not callee_index.get(n) for n in call_refs):
-            # (L-360) Only a name that resolves to nothing can be an alias,
-            # so the file is read only then. A builtin resolves to nothing
-            # too, so this is most nodes; *content_cache* shares the read.
-            if content_cache is not None:
-                text = content_cache.content(sym_file_for_renames) or ""
-            else:
-                text = store.get_file_content(owner, repo_name, sym_file_for_renames) or ""
-            renames = import_renames(text, sym_file_for_renames)
+        if any(not callee_index.get(n) for n in call_refs):
+            renames = import_renames(index, sym.get("file", ""))
         ast_callees = _callees_from_references(
             index, sym, symbols_by_file, callee_index, renames
         )
@@ -1359,7 +1310,7 @@ def find_direct_callees(
     seen_ids: set[str] = set(lsp_ids)
     # (L-360) The local names this file gave what it imports.
     aliases_of: dict[str, list[str]] = {}
-    for local, imported in import_renames(file_content, sym_file).items():
+    for local, imported in import_renames(index, sym_file).items():
         aliases_of.setdefault(imported, []).append(local)
 
     for imported_file in imported_files:

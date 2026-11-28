@@ -134,29 +134,66 @@ def test_js_alias_callee_is_found_by_its_own_name(tmp_path):
     assert _callee_names(tmp_path, files, "returns.js::refund#function") == {"computeFee"}
 
 
-def test_import_renames_reads_import_statements_only():
+@pytest.mark.parametrize(
+    "path,language,text,aliases",
+    [
+        ("a.py", "python", "from shop.pricing import (\n    compute_fee_v2,\n    compute_fee as fee,\n)\n", {"fee": "compute_fee"}),
+        ("c.js", "javascript", "import { computeFee as cf, other } from './p';\n", {"cf": "computeFee"}),
+        ("c.ts", "typescript", "import { type Fee as F, computeFee } from './p';\n", {"F": "Fee"}),
+        ("d.js", "javascript", "const { parse: p, keep } = require('./parse');\n", {"p": "parse"}),
+        ("R.kt", "kotlin", "import com.shop.pricing.computeFee as fee\n", {"fee": "computeFee"}),
+        ("r.rs", "rust", "use crate::pricing::rate as r;\nuse crate::x::{a as b, c};\n", {"r": "rate", "b": "a"}),
+        ("g.gleam", "gleam", "import gleam/list.{map as m, fold}\n", {"m": "map"}),
+    ],
+)
+def test_the_import_extractor_records_each_alias(path, language, text, aliases):
+    from jcodemunch_mcp.parser.imports import extract_imports
     from jcodemunch_mcp.tools._call_graph import import_renames
 
-    text = (
-        "from shop.pricing import (\n    compute_fee_v2,\n    compute_fee as fee,\n)\n"
-        "import { computeFee as cf, other } from './p';\n"
-        "use crate::pricing::{rate as r, base};\n"
-        "const { parse: p } = require('./parse');\n"
-        "with open(x) as handle:\n    pass\n"
-        "y = value as Other\n"
-    )
-    assert import_renames(text) == {"fee": "compute_fee", "cf": "computeFee", "r": "rate", "p": "parse"}
-    # Kotlin and PHP name a class or function in a plain `import`/`use`.
-    assert import_renames("import com.shop.pricing.computeFee as fee\n", "Returns.kt") == {"fee": "computeFee"}
-    assert import_renames("use App\\Pricing\\FeeCalc as Calc;\n", "returns.php") == {"Calc": "FeeCalc"}
+    edges = extract_imports(text, path, language)
+    recorded: dict = {}
+    for e in edges:
+        recorded.update(e.get("aliases") or {})
+    assert recorded == aliases
+
+    class _Index:
+        imports = {path: edges}
+
+    assert import_renames(_Index(), path) == aliases
 
 
-def test_a_python_module_alias_renames_no_function():
-    # `import os.path as p` names a module; `p(...)` is not a call to `path`.
-    from jcodemunch_mcp.tools._call_graph import import_renames
+@pytest.mark.parametrize(
+    "path,language,text",
+    [
+        # The review's probes: a docstring line, a trailing comment, a
+        # module alias, `with ... as`, a PHP trait `use`, a TS cast.
+        ("b.py", "python", '"""use compute_fee as the default;"""\nfrom m import a  # treat x as y\n'),
+        ("b.py", "python", "import os.path as p\nwith open(x) as handle:\n    pass\n"),
+        ("t.php", "php", "<?php\nclass A { use T { T::bigTalk as talk; } }\n"),
+        # `a as a` renames nothing (a re-export spelling some code uses).
+        ("s.py", "python", "from m import a as a\n"),
+        ("e.ts", "typescript", "export function keep(): unknown {\n  return computeFee as Fee;\n}\n"),
+    ],
+)
+def test_prose_a_cast_and_a_module_alias_record_no_alias(path, language, text):
+    from jcodemunch_mcp.parser.imports import extract_imports
 
-    assert import_renames("import os.path as p\nfrom m import a as b\n", "x.py") == {"b": "a"}
-    assert import_renames("import os.path as p\n", "x.pyi") == {}
+    assert [e["aliases"] for e in extract_imports(text, path, language) if e.get("aliases")] == []
+
+
+def test_a_docstring_alias_makes_no_caller(tmp_path):
+    # The review's end-to-end probe: `the` read as an alias made every body
+    # holding the word a caller of compute_fee.
+    files = {
+        "shop/__init__.py": "",
+        "shop/pricing.py": PY_PRICING,
+        "shop/notes.py": (
+            '"""Notes.\n\nuse compute_fee as the default;\n"""\n'
+            "from shop.pricing import compute_fee\n\n\n"
+            "def describe():\n    return \"the cart\"\n"
+        ),
+    }
+    assert _caller_names(tmp_path, files, "shop/pricing.py::compute_fee#function") == set()
 
 
 def test_a_python_module_alias_is_not_a_callee(tmp_path):

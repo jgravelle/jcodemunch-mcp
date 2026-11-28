@@ -108,7 +108,7 @@ _GO_IMPORT_ENTRY = re.compile(r"""(?:\w+\s+)?["']([^"']+)["']""")
 # `;?$` lost every `;`-terminated import followed by a carriage return (a
 # CRLF checkout) or by trailing spaces. That is every Java import; Kotlin
 # without `;` was unaffected.
-_JAVA_IMPORT = re.compile(r"""^import\s+(?:static\s+)?([\w.]+)(?:\s+as\s+\w+)?\s*;?[ \t\r]*$""", re.MULTILINE)
+_JAVA_IMPORT = re.compile(r"""^import\s+(?:static\s+)?([\w.]+)(?:\s+as\s+(\w+))?\s*;?[ \t\r]*$""", re.MULTILINE)
 
 # (#1375) `import a.b.*` names a package, `import static a.b.C.*` a class's
 # members. `_JAVA_IMPORT` cannot match either: `[\w.]+` stops at the `*`.
@@ -221,6 +221,42 @@ def _clean_names(raw: str) -> list[str]:
     return [n for n in names if n]
 
 
+_ALIAS_IDENT = re.compile(r"^[A-Za-z_$][\w$]*$")
+
+
+def _clean_aliases(raw: str) -> dict[str, str]:
+    """(L-360) ``{local name: imported name}`` for each `name as local` item of a clause.
+
+    `_clean_names` keeps the imported name and drops the alias; this keeps
+    what it drops, so the call graph can match a call written under the
+    local name. It reads the same clause the language's own extractor
+    matched, so it is gated by language and by statement like the names
+    are. An item whose two names agree renames nothing.
+    """
+    out: dict[str, str] = {}
+    for part in raw.split(","):
+        part = re.sub(r"^type\s+", "", part.strip().strip("()").strip())
+        bits = part.split()
+        if (
+            len(bits) == 3
+            and bits[1] == "as"
+            and bits[0] != bits[2]
+            and _ALIAS_IDENT.match(bits[0])
+            and _ALIAS_IDENT.match(bits[2])
+        ):
+            out.setdefault(bits[2], bits[0])
+    return out
+
+
+def _merge_aliases(edge: dict, aliases: dict[str, str]) -> None:
+    """Add *aliases* to *edge*'s, the first spelling of a local name winning (L-360)."""
+    if not aliases:
+        return
+    held = edge.setdefault("aliases", {})
+    for local, imported in aliases.items():
+        held.setdefault(local, imported)
+
+
 def _js_destructured_names(raw: str) -> list[str]:
     """The names a destructuring `require` binds, or [] when the pattern is not plain (LEDGER L-177).
 
@@ -244,6 +280,23 @@ def _js_destructured_names(raw: str) -> list[str]:
     return names
 
 
+def _js_destructured_aliases(raw: str) -> dict[str, str]:
+    """(L-360) ``{local: imported}`` for each `a: b` of a destructuring `require`.
+
+    Empty whenever `_js_destructured_names` cannot read the pattern whole.
+    """
+    if not _js_destructured_names(raw):
+        return {}
+    raw = re.sub(r"/\*.*?\*/", " ", raw, flags=re.DOTALL)
+    raw = re.sub(r"//[^\n]*", " ", raw)
+    out: dict[str, str] = {}
+    for item in raw.split(","):
+        m = re.match(r"^\s*([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)", item)
+        if m and m.group(1) != m.group(2):
+            out.setdefault(m.group(2), m.group(1))
+    return out
+
+
 def _extract_js_imports(content: str) -> list[dict]:
     edges: list[dict] = []
     seen: set[str] = set()
@@ -255,10 +308,13 @@ def _extract_js_imports(content: str) -> list[dict]:
         is_re_export: bool = False,
         re_export_kind: Optional[str] = None,
         re_export_origins: Optional[list[dict]] = None,
+        aliases: Optional[dict[str, str]] = None,
     ) -> None:
         if specifier not in seen:
             seen.add(specifier)
             edge: dict = {"specifier": specifier, "names": names}
+            if aliases:
+                edge["aliases"] = dict(aliases)
             if is_re_export:
                 edge["is_re_export"] = True
                 if re_export_kind:
@@ -280,6 +336,8 @@ def _extract_js_imports(content: str) -> list[dict]:
             # type-position `import()` or a commented `require` (L-177 review).
             # The whole-module fact needs its own field: LEDGER L-201.
             e["names"] = sorted(set(e["names"]) | set(names))
+            if aliases:
+                _merge_aliases(e, aliases)
             if not is_re_export:
                 return
             e["is_re_export"] = True
@@ -309,7 +367,8 @@ def _extract_js_imports(content: str) -> list[dict]:
             names.append(default_group)
         if extra_named:
             names.extend(_clean_names(extra_named))
-        add(specifier, names)
+        aliases = {**_clean_aliases(named_group or ""), **_clean_aliases(extra_named or "")}
+        add(specifier, names, aliases=aliases)
 
     for m in _JS_SIDE_EFFECT.finditer(content):
         add(m.group(1), [])
@@ -317,7 +376,7 @@ def _extract_js_imports(content: str) -> list[dict]:
     destructured: set[int] = set()
     for m in _JS_REQUIRE_DESTRUCTURE.finditer(content):
         destructured.add(m.end())
-        add(m.group(2), _js_destructured_names(m.group(1)))
+        add(m.group(2), _js_destructured_names(m.group(1)), aliases=_js_destructured_aliases(m.group(1)))
 
     for m in _JS_REQUIRE.finditer(content):
         if m.end() in destructured:
@@ -454,9 +513,18 @@ def _extract_python_imports(content: str) -> list[dict]:
         # Handle 'from foo import (A, B)' — strip parens
         names = [n.strip("()") for n in names]
         names = [n for n in names if n and n != "*"]
+        aliases = _clean_aliases(names_str)
         if specifier not in seen:
             seen.add(specifier)
-            edges.append({"specifier": specifier, "names": names})
+            edge = {"specifier": specifier, "names": names}
+            if aliases:
+                edge["aliases"] = aliases
+            edges.append(edge)
+        elif aliases:
+            for prior in edges:
+                if prior["specifier"] == specifier:
+                    _merge_aliases(prior, aliases)
+                    break
 
         # ⚠⚠ `from . import receipts` is a dependency on the SIBLING MODULE
         # `receipts`, not on the package's `__init__.py` (#550, @rknighton).
@@ -1027,7 +1095,10 @@ def _extract_java_imports(content: str, language: str) -> list[dict]:
         # Last component is the type name
         parts = qualified.rsplit(".", 1)
         names = [parts[-1]] if len(parts) > 1 else []
-        edges.append({"specifier": qualified, "names": names})
+        edge = {"specifier": qualified, "names": names}
+        if m.group(2) and m.group(2) != parts[-1]:
+            edge["aliases"] = {m.group(2): parts[-1]}  # (L-360)
+        edges.append(edge)
     own = _JVM_PACKAGE.search(_JVM_NOISE.sub(" ", content))
     own_package = own.group(1).replace("`", "") if own else None
     edges.extend(_jvm_wildcard_edges(content, edges, own_package))
@@ -1131,18 +1202,31 @@ def is_unresolved_wildcard_edge(imp: dict, importer_path: str, source_files) -> 
 def _extract_rust_imports(content: str) -> list[dict]:
     edges = []
     seen: set[str] = set()
+    by_base: dict[str, dict] = {}
     for m in _RUST_USE.finditer(content):
         raw = m.group(1).strip()
         # Simplify: use the first path segment as specifier
         base = raw.split("::")[0].strip()
+        brace_m = re.search(r"\{([^}]+)\}", raw)
+        aliases = _clean_aliases(brace_m.group(1)) if brace_m else {}
+        single = re.match(r"^([\w:]+)\s+as\s+(\w+)$", raw)
+        if single and not brace_m:
+            last = single.group(1).rsplit("::", 1)[-1]
+            if last != single.group(2):
+                aliases = {single.group(2): last}
         if base not in seen:
             seen.add(base)
             # Extract names from braces if present
             names = []
-            brace_m = re.search(r"\{([^}]+)\}", raw)
             if brace_m:
                 names = _clean_names(brace_m.group(1))
-            edges.append({"specifier": raw.split("{")[0].rstrip(":").strip(), "names": names})
+            edge = {"specifier": raw.split("{")[0].rstrip(":").strip(), "names": names}
+            if aliases:
+                edge["aliases"] = aliases
+            edges.append(edge)
+            by_base[base] = edge
+        elif aliases:
+            _merge_aliases(by_base[base], aliases)
     return edges
 
 
@@ -1348,7 +1432,11 @@ def _extract_gleam_imports(content: str) -> list[dict]:
             continue
         seen.add(specifier)
         names = _clean_names(names_raw) if names_raw else []
-        edges.append({"specifier": specifier, "names": names})
+        edge = {"specifier": specifier, "names": names}
+        aliases = _clean_aliases(names_raw) if names_raw else {}
+        if aliases:
+            edge["aliases"] = aliases  # (L-360)
+        edges.append(edge)
     return edges
 
 
