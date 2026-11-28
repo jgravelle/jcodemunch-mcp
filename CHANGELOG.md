@@ -32,6 +32,8 @@ withheld with the dead-code axis named unmeasurable. On this repository's
 own tree, indexed whole and as `src/` alone, no symbol is shown above 0.33
 and nothing moves.
 
+## [1.108.502] - 2026-11-28 - an unmapped Go file is undecided in both dead-code tools
+
 ### `get_dead_code_v2` does not count an unmapped Go file as unreachable (L-59)
 
 `get_dead_code_v2`'s first signal, `unreachable_file`, asks whether any entry
