@@ -242,7 +242,7 @@ def render_repo_page(
     withheld_html = ""
     if latest_composite is None:
         unmeasured = (health.get("radar") or {}).get("unmeasurable_axes") or []
-        names = ", ".join(_AXIS_LABELS.get(a, a) for a in unmeasured)
+        names = ", ".join(str(_AXIS_LABELS.get(a) or a) for a in unmeasured)
         reason = (
             f"Withheld: {names} could not be measured." if names
             else "Withheld: the radar could not measure every axis."
