@@ -1,6 +1,12 @@
 {
-  "current": "1.108.504",
+  "current": "1.108.505",
   "entries": [
+    {
+      "version": "1.108.505",
+      "date": "2026-11-29",
+      "title": "servers in different folders share one index-write lock",
+      "summary": "Two jcodemunch servers started in different folders did not exclude each other's index writes, because the lock file's name was worked out from the folder each server started in. A server now also takes a lock file named from the repository alone, so servers of this version exclude each other from any folder, and an older server in the same folder still excludes a new one."
+    },
     {
       "version": "1.108.504",
       "date": "2026-11-29",
