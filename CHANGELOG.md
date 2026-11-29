@@ -17,14 +17,12 @@ an importer from 28 to 67. Eleven `crate` edges to a crate root are gone:
 each came from a group that imports nothing from the root. syn and
 serde_json are unchanged at 342 and 91.
 
-Three smaller cases from the same review are fixed too:
+Two smaller cases from the same review are fixed too:
 - a `tests/` directory of a crate nested under a top-level `src/` is that
   crate's own test root, where it climbed to the outer `src/lib.rs`;
 - in a crate with both `lib.rs` and `main.rs`, an item of "the crate root"
   no longer resolves to `lib.rs` by default, because the path cannot say
-  which root declares the module;
-- a path that starts with a child module in scope (Rust 2018) resolves to
-  that module's file.
+  which root declares the module.
 
 A path into a sibling workspace crate still resolves to nothing, and is
 recorded as L-367. Its crate name is its `Cargo.toml` package name, and the

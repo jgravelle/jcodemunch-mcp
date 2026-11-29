@@ -2,10 +2,10 @@
 
 - a path inside a brace group (`use crate::{pricing::compute_fee}`), nested
   groups included, is its own edge;
-- a head naming a child module in scope (Rust 2018) resolves to its file,
-  and any other head is another crate and resolves to nothing, a sibling
-  workspace crate included: its name is a `Cargo.toml` package name, and a
-  directory name is not one;
+- any head other than `crate`, `self` or `super` resolves to nothing, a
+  sibling workspace crate included: its name is a `Cargo.toml` package name,
+  and a directory name is not one;
+- an indented `self::`/`super::` path is no edge, inside a brace group too;
 - a `tests/` directory of a crate nested under a top-level `src/` is a crate
   root of its own, not a module of the outer crate;
 - in a crate with both `lib.rs` and `main.rs`, an item of "the crate root"
@@ -85,8 +85,6 @@ def test_a_brace_path_resolves_to_the_file_it_names():
 WS = {
     "crates/app/src/main.rs",
     "crates/app/src/cmd.rs",
-    "crates/app/src/fmt/mod.rs",
-    "crates/app/src/fmt/table.rs",
     "crates/billing/src/lib.rs",
     "crates/billing/src/fee.rs",
     # ripgrep's layout: the package `grep-regex` lives in `crates/regex/`.
@@ -115,27 +113,49 @@ def test_another_crates_path_resolves_to_nothing(specifier, importer):
 
 
 @pytest.mark.parametrize(
-    "specifier,importer,expected",
+    "specifier,importer",
     [
-        # Rust 2018: a path may start with a module in scope.
-        ("cmd::run", "crates/app/src/main.rs", "crates/app/src/cmd.rs"),
-        ("fmt::table::draw", "crates/app/src/main.rs", "crates/app/src/fmt/table.rs"),
-        ("table::draw", "crates/app/src/fmt/mod.rs", "crates/app/src/fmt/table.rs"),
+        # A head that is a child module's name is not resolved either: inside
+        # an inline `mod` or a Cargo target root the file-level child is not
+        # in scope, so it may name an extern crate (L-366 review).
+        ("cmd::run", "crates/app/src/main.rs"),
+        ("billing::fee::compute", "crates/app/src/main.rs"),
     ],
 )
-def test_a_child_module_in_scope_resolves(specifier, importer, expected):
-    assert resolve_specifier(specifier, importer, WS) == expected
-
-
-def test_a_child_module_shadows_a_crate_of_that_name():
+def test_a_child_module_head_resolves_to_nothing(specifier, importer):
     files = WS | {"crates/app/src/billing.rs"}
-    got = resolve_specifier("billing::fee::compute", "crates/app/src/main.rs", files)
-    assert got == "crates/app/src/billing.rs"
+    assert resolve_specifier(specifier, importer, files) is None
+
+
+def test_a_leading_double_colon_is_kept():
+    # `::helper` names an extern crate only (Rust 2018), never a local file.
+    edges = _edges("use ::helper::x;\nuse ::std::{fmt, io};\n")
+    assert [e["specifier"] for e in edges] == ["::helper::x", "::std"]
 
 
 def test_a_bare_crate_name_still_falls_through_unchanged():
     # `use billing;` is not a `::` path and keeps the resolution it had.
     assert resolve_specifier("billing", "crates/app/src/main.rs", WS) is None
+
+
+# ------------------------------------------------------------ indented uses
+
+
+@pytest.mark.parametrize(
+    "text,specs",
+    [
+        # The guard reads every path a brace group emits, not the statement's
+        # first token: `{super::*, ...}` starts with a brace (ripgrep writes
+        # this style inside `mod tests`).
+        ("mod tests {\n    use {super::*, std::fmt};\n}\n", ["std::fmt"]),
+        ("mod tests {\n    use {self::a::B, crate::pricing::f};\n}\n", ["crate::pricing::f"]),
+        ("fn f() {\n    use crate::{super_x::y};\n}\n", ["crate::super_x::y"]),
+        # Unindented, the same group keeps its `super` path.
+        ("use {super::*, std::fmt};\n", ["super", "std::fmt"]),
+    ],
+)
+def test_an_indented_relative_path_inside_a_group_makes_no_edge(text, specs):
+    assert [e["specifier"] for e in _edges(text)] == specs
 
 
 # ------------------------------------------------------------ nested crates

@@ -1231,9 +1231,12 @@ def _rust_split_top(text: str) -> list[str]:
 
 
 def _rust_join(prefix: str, path: str) -> str:
-    path = path.strip().strip(":").strip()
+    """`prefix::path`. A statement's own leading `::` (extern crates only,
+    Rust 2018) is kept: only a group's trailing `::` is joining syntax."""
+    path = path.strip().rstrip(":").strip()
     if not prefix:
         return path
+    path = path.lstrip(":").strip()
     return f"{prefix}::{path}" if path else prefix
 
 
@@ -1261,9 +1264,15 @@ def _extract_rust_imports(content: str) -> list[dict]:
     edges: list[dict] = []
     by_spec: dict[str, dict] = {}
 
+    indented = False
+
     def emit(spec, names=(), aliases=None, rename=None, glob=False):
         spec = spec.strip()
         if not spec:
+            return
+        # Checked per emitted path, not per statement: an indented
+        # `use {super::*, std::fmt};` starts with a brace, not `super`.
+        if indented and spec.split("::", 1)[0] in ("self", "super"):
             return
         edge = by_spec.get(spec)
         if edge is None:
@@ -1316,11 +1325,8 @@ def _extract_rust_imports(content: str) -> list[dict]:
             tree(group, part)
 
     for m in _RUST_USE.finditer(content):
-        indent = m.group(1)
-        raw = re.sub(r"\s+", " ", m.group(2)).strip()
-        if indent and raw.split("::", 1)[0].strip() in ("self", "super"):
-            continue
-        tree("", raw)
+        indented = bool(m.group(1))
+        tree("", re.sub(r"\s+", " ", m.group(2)).strip())
     return edges
 
 
@@ -2842,7 +2848,7 @@ _RUST_MODULE_FILES = ("mod.rs", "lib.rs", "main.rs")
 _RUST_TARGET_DIRS = ("tests", "benches", "examples")
 
 
-def _rust_target_dir(d: str, source_files=()) -> bool:
+def _rust_target_dir(d: str, source_files) -> bool:
     """Is `d` a Cargo target directory, where each file is a crate root?
 
     `tests/`, `benches/` and `examples/` outside any `src` tree, and
@@ -2885,7 +2891,7 @@ def _rust_crate_root(importer_path: str, source_files) -> Optional[str]:
 
 
 def _rust_module_file(
-    module_dir: str, crate_root: str, source_files, importer_path: str = ""
+    module_dir: str, crate_root: str, source_files, importer_path: str
 ) -> Optional[str]:
     """The file that defines the module whose children live in `module_dir`.
 
@@ -2931,13 +2937,11 @@ def _rust_resolve_from(
 def _resolve_rust_use(specifier: str, importer_path: str, source_files) -> Optional[str]:
     """(L-362) Resolve a `crate::`, `self::` or `super::` path to a file.
 
-    (L-366) Any other head is a child module of the importer's module when
-    one is on disk (Rust 2018 paths may start with a name in scope), and
-    otherwise another crate: no edge. A sibling workspace crate is not
-    resolved, because its crate name is its `Cargo.toml` package name, which
-    the resolver cannot read, and a directory name is not one (ripgrep keeps
-    the package `grep-regex` in `crates/regex/`, beside uses of the registry
-    crate `regex`).
+    (L-366) Any other head names another crate: no edge. A sibling
+    workspace crate is not resolved, because its crate name is its
+    `Cargo.toml` package name, which the resolver cannot read, and a
+    directory name is not one (ripgrep keeps the package `grep-regex` in
+    `crates/regex/`, beside imports of the registry crate `regex`), L-367.
 
     The longest prefix of the path that names a module file wins; the
     segments after it are items of that module. A path that names no module
@@ -2974,12 +2978,6 @@ def _resolve_rust_use(specifier: str, importer_path: str, source_files) -> Optio
             base = posixpath.dirname(base)
             rest = rest[1:]
         return _rust_resolve_from(base, rest, crate_root, importer_path, source_files)
-    # (L-366) A child module in scope shadows nothing: rustc refuses a name
-    # that is both a local module and an extern crate, so a local module file
-    # is the answer when there is one.
-    child = posixpath.join(module_dir, head) if module_dir else head
-    if child + ".rs" in source_files or child + "/mod.rs" in source_files:
-        return _rust_resolve_from(module_dir, segs, crate_root, importer_path, source_files)
     return None
 
 
@@ -3859,16 +3857,11 @@ def _resolve_specifier_uncached(
     if importer_path.endswith(_JVM_IMPORTER_EXTENSIONS) and not specifier.startswith("."):
         return _resolve_jvm_import(specifier, importer_path, source_files)
 
-    # (L-362, L-366) A Rust `use` path. ⚠ A miss returns None without falling
-    # through: the later steps read `a::b` as nothing Rust means, and before
-    # L-362 a Rust path resolved to nothing at all. `crate`/`self`/`super`
-    # resolve within the crate; any other head is a child module in scope,
-    # else another crate (std, a registry or workspace crate): no edge.
-    # ⚠ A bare `crate`/`self`/`super` is a path too: `use crate::{A, B}`
-    # records the group's path, `crate`, with the names A and B.
-    if importer_path.endswith(".rs") and not specifier.startswith(".") and (
-        "::" in specifier or specifier in ("crate", "self", "super")
-    ):
+    # (L-362) A Rust `use crate::`/`self::`/`super::` path. ⚠ Only those
+    # three heads, and a miss returns None without falling through: before
+    # this they resolved to nothing, and any other head names another crate.
+    # A bare `crate` is a path too: `use crate::{A, B}` records `crate`.
+    if importer_path.endswith(".rs") and specifier.split("::", 1)[0] in ("crate", "self", "super"):
         return _resolve_rust_use(specifier, importer_path, source_files)
 
     # Relative import

@@ -725,7 +725,8 @@ INDEX_VERSION = 17
 #   nested groups included) is an edge of its own, where the whole tree
 #   recorded the specifier before the first brace. `files.imports` changes
 #   on UNCHANGED content (the generation-25 shape). The resolver half
-#   (sibling workspace crates, nested crates, lib.rs+main.rs) needs none.
+#   (a nested crate's `tests/`, a crate with lib.rs and main.rs) needs
+#   none. Sibling workspace crates are NOT resolved (L-367).
 PARSER_GENERATION = 35
 
 
