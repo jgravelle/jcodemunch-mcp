@@ -168,6 +168,10 @@ def compute_radar(
 
     Returns:
         ``{axes: {axis: {score, raw}}, composite, grade, omitted_axes}``
+
+        An axis named in ``unmeasurable_axes`` carries ``score: None`` and
+        ``measured: False``; ``partial_composite`` is the mean of the
+        measured axes only (``None`` when none was measured) (L-359).
     """
     axes: dict[str, dict] = {
         "complexity": {
@@ -239,6 +243,17 @@ def compute_radar(
     # low axis raises a mean. **Withholding the grade is the only honest answer;
     # a repaired number would still be a number nobody measured.**
     if unmeasurable_axes:
+        # ⚠⚠ (L-359) An unmeasurable axis carries NO score. A caller may still
+        # pass its raw input (`get_repo_health` passes `dead_code_pct` 0.0 from
+        # an empty refusal), and scoring that gave the refused axis full marks
+        # in `axes`, where `diff_radar` compares it, and in `partial_composite`.
+        # The raw value stays, marked unmeasured, because a caller asking for
+        # the number should still see what was computed.
+        for axis in unmeasurable_axes:
+            if axis in axes:
+                axes[axis]["score"] = None
+                axes[axis]["measured"] = False
+        measured_scores = [a["score"] for a in axes.values() if a["score"] is not None]
         out["composite"] = None
         out["grade"] = None
         out["unmeasurable_axes"] = list(unmeasurable_axes)
@@ -249,8 +264,11 @@ def compute_radar(
         # ⚠ Kept for callers that want the partial figure knowingly. It is NOT
         # `composite` and must never be renamed into it: a consumer reaching for
         # this has asked for a number missing an axis, which is a different
-        # question from "how healthy is this repo".
-        out["partial_composite"] = composite
+        # question from "how healthy is this repo". It is the mean of the
+        # MEASURED axes only.
+        out["partial_composite"] = (
+            round(sum(measured_scores) / len(measured_scores), 1) if measured_scores else None
+        )
     return out
 
 
@@ -288,7 +306,11 @@ def diff_radar(baseline: dict, current: dict) -> dict:
                 "from": b_score,
                 "to": c_score,
                 "delta": None,
-                "note": "axis missing from one side",
+                "note": (
+                    "axis not measured on one side"
+                    if b.get("measured") is False or c.get("measured") is False
+                    else "axis missing from one side"
+                ),
             }
             continue
         delta = round(c_score - b_score, 1)

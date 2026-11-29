@@ -276,8 +276,10 @@ def append_run(
         "total_files": int(health.get("total_files", 0) or 0),
         "total_symbols": int(health.get("total_symbols", 0) or 0),
         "runtime_evidence": has_runtime_evidence,
+        # (L-359) An axis the radar could not measure has score None and is
+        # recorded as None: 0.0 would publish it at the bottom of the scale.
         "axes": {
-            axis: round(float(d.get("score", 0.0) or 0.0), 1)
+            axis: (None if d.get("score") is None else round(float(d["score"]), 1))
             for axis, d in radar_axes.items()
         },
     }
