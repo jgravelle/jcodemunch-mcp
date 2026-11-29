@@ -31,6 +31,37 @@ now read.
 
 `PARSER_GENERATION` moves to 34, so an index built before this release
 re-parses its Rust files on the next `index_folder`.
+## [1.108.506] - 2026-11-29 - the health radar scores no axis it could not measure
+
+### The health radar scores no axis it could not measure (L-359)
+
+`get_repo_health` withholds its composite and grade when an axis could not be
+measured, and `grade_withheld` says the per-axis scores listed are the axes
+that were measured. The radar still scored the unmeasured axis. When
+`get_dead_code_v2` refuses (too few of its signals discriminate), the refusal
+is an empty list, `dead_code_pct` comes out 0.0, and the radar read the
+`dead_code` axis as 100. It also counted that 100 in `partial_composite`, and
+`diff_health_radar` compared it against a baseline. Measured on a one-file
+repository with no import graph: `axes.dead_code` `{score: 100.0}` and
+`partial_composite` 80.0, an axis nobody measured at full marks. The
+same call now returns `axes.dead_code` `{score: null, measured: false}`
+and `partial_composite` 75.0.
+
+An unmeasurable axis now carries `score: null` and `measured: false`, with its
+raw input kept. `partial_composite` is the mean of the measured axes only, and
+`diff_health_radar` reports no delta for an axis one side could not measure.
+The weekly scorecard's recorder had the same shape one step further on. It
+turned a missing score into 0.0, so this fix would have moved the refused axis
+from the top of the scale to the bottom; it records `null` now, and the page
+says "not measured" instead of drawing a bar. A measured radar is unchanged.
+
+The same shape is closed at a second exit as hardening. `get_dead_code_v2`'s
+fallback returns an empty list when the index it is given has no
+call-reference lookup at all, and that list carried no `signal_warning`, so
+`get_repo_health` would have graded the dead-code axis 100 from it. A loaded
+index always has the lookup, so no call through `get_repo_health` is known
+to reach that exit; it now says in `signal_warning` that no signal could run,
+so a caller that does reach it gets a withheld grade.
 
 ## [1.108.505] - 2026-11-29 - servers in different folders share one index-write lock
 

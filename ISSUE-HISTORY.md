@@ -3638,3 +3638,9 @@ The 1.108.501 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.502 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.502):** **an unmapped Go file is undecided in both dead-code tools** (L-59): `get_dead_code_v2` leaves `unreachable_file` undecided for a Go file outside every `go.mod` the index read and for what it imports, the rule `find_dead_code` already applied, and counts them in `go_module_unknown`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-29, release 1.108.506)
+
+The 1.108.503 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.503):** **a dead-code threshold judges the confidence it shows** (L-358): `get_dead_code_v2` compares `min_confidence` with the rounded confidence it publishes (0.67 now meets 0.67), and its call-graph-only mode applies the threshold and says in `signal_warning` when no candidate can reach it, so `get_repo_health` withholds the grade. Full text: `CHANGELOG.md`.

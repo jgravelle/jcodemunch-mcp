@@ -1,6 +1,12 @@
 {
-  "current": "1.108.505",
+  "current": "1.108.506",
   "entries": [
+    {
+      "version": "1.108.506",
+      "date": "2026-11-29",
+      "title": "the health radar scores no axis it could not measure",
+      "summary": "When the dead-code check could not reach a verdict, the health radar still scored that axis at full marks and counted it in the partial composite, while saying the listed scores were the measured ones. An axis the radar could not measure now has no score and is marked unmeasured, the partial composite averages only the measured axes, and the weekly scorecard shows it as not measured instead of a bar."
+    },
     {
       "version": "1.108.505",
       "date": "2026-11-29",
