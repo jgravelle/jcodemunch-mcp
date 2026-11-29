@@ -3626,3 +3626,9 @@ The 1.108.499 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.500 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.500):** **a compact answer carries every key its schema did not name** (L-341): an undeclared top-level key rides as JSON inside the compact answer, and the dispatcher ships JSON when a decoded answer lacks one; also `check_edit_safe` returns `file_import_only` for a file-level import that names no symbol (L-349). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-29, release 1.108.504)
+
+The 1.108.501 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.501):** **a compact answer keeps every key at every depth** (L-340): a table-row key no column names rides as a `__json.<key>` column, and the dispatcher ships JSON when a decoded answer lacks a key at any depth (`get_ranked_context` had been served without its `source`). Full text: `CHANGELOG.md`.
