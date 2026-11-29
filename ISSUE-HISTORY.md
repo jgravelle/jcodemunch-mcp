@@ -3656,3 +3656,9 @@ The 1.108.504 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.505 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.505):** **servers in different folders share one index-write lock** (L-363): a relative lock target (the `indexwrite` slug `owner/name`) takes the legacy cwd-resolved file and then one hashed from the target as written, in that order, so servers started in different folders exclude each other; dropping the legacy file is L-364. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-29, release 1.108.509)
+
+The 1.108.506 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.506):** **the health radar scores no axis it could not measure** (L-359): an axis in `unmeasurable_axes` carries `score: null` and `measured: false`, `partial_composite` is the mean of the measured axes, `diff_health_radar` reports no delta for it, and the observatory records `null` and draws "not measured"; a withheld composite recorded as 0.0 is L-365. Full text: `CHANGELOG.md`.
