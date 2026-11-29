@@ -710,7 +710,13 @@ INDEX_VERSION = 17
 #   import, so each type name the file uses becomes a `<package>.Name` edge
 #   marked `same_package`. `files.imports` changes on UNCHANGED content (the
 #   generation-25 shape).
-PARSER_GENERATION = 32
+# 33 (L-360): an import edge keeps the aliases its statement wrote, as
+#   `aliases: {local: imported}` (Python `from m import a as b`, JS/TS
+#   `import { a as b }` and a destructured `require`, Kotlin `import a.B as C`,
+#   Rust `use a::b as c`, Gleam `import m.{f as g}`), so the call graph can
+#   match a call written under the local name. `files.imports` changes on
+#   UNCHANGED content (the generation-25 shape).
+PARSER_GENERATION = 33
 
 
 @dataclass(frozen=True)

@@ -585,6 +585,7 @@ def _callees_from_references(
     sym: dict,
     symbols_by_file: dict[str, list[dict]],
     callee_index: Optional["_CalleeNameIndex"] = None,
+    renames: Optional[dict[str, str]] = None,
 ) -> list[dict]:
     """Return callees using stored call_references data (AST-based).
 
@@ -607,10 +608,15 @@ def _callees_from_references(
     results: list[dict] = []
 
     for called_name in call_refs:
+        definitions = callee_index.get(called_name)
+        if not definitions and renames and called_name in renames:
+            # (L-360) A local alias names nothing; the name it was imported
+            # under does. Report the callee by its own name.
+            called_name = renames[called_name]
+            definitions = callee_index.get(called_name)
         # Skip self-recursion
         if called_name == sym_name:
             continue
-        definitions = callee_index.get(called_name)
         # Look up in the same file first (local calls). EVERY same-named
         # definition in that file is emitted — the duplicate-name behavior here
         # is deliberately asymmetric with the cross-file branch below, and
@@ -1088,6 +1094,29 @@ def c_text_reach(
     return files, cap_reached
 
 
+def import_renames(index: "CodeIndex", file_path: str) -> dict[str, str]:
+    """``{local name: imported name}`` for the renaming imports of *file_path* (L-360).
+
+    Read from the ``aliases`` the language's import extractor recorded on
+    each import edge (`parser.imports._clean_aliases`), never from the file
+    text: the extractor is gated by language and by statement, so prose, a
+    cast or a module alias renames nothing. Before L-360 the edge kept the
+    imported name with the alias stripped, so a caller that wrote
+    `from shop.pricing import compute_fee as fee` and called `fee(...)` was
+    matched on `compute_fee` and never found.
+    """
+    out: dict[str, str] = {}
+    for edge in (getattr(index, "imports", None) or {}).get(file_path) or []:
+        for local, imported in (edge.get("aliases") or {}).items():
+            out.setdefault(local, imported)
+    return out
+
+
+def import_aliases(index: "CodeIndex", file_path: str, name: str) -> set[str]:
+    """The other names *file_path* imports *name* under, from `import_renames` (L-360)."""
+    return {local for local, imported in import_renames(index, file_path).items() if imported == name}
+
+
 def find_direct_callers(
     index: "CodeIndex",
     store: "IndexStore",
@@ -1163,6 +1192,9 @@ def find_direct_callers(
         # Fast gate: skip file if sym_name not present anywhere
         if not _word_match(file_content, sym_name):
             continue
+        # The names this file calls the symbol by: its own, and any alias
+        # its import statements give it (L-360).
+        local_names = [sym_name, *sorted(import_aliases(index, imp_file, sym_name))]
 
         file_lines = (
             content_cache.lines(imp_file)
@@ -1178,7 +1210,7 @@ def find_direct_callers(
             body = _same_named_declarations_removed(
                 file_lines, candidate, decl_lines.get(imp_file), sym_name
             )
-            if body and _word_match(body, sym_name):
+            if body and any(_word_match(body, n) for n in local_names):
                 seen_ids.add(cid)
                 callers.append({
                     "id": cid,
@@ -1223,8 +1255,14 @@ def find_direct_callees(
     # Fast path: use AST-derived call_references if available
     call_refs = sym.get("call_references", [])
     if call_refs:
+        if callee_index is None or not callee_index.matches(symbols_by_file):
+            callee_index = _CalleeNameIndex(symbols_by_file)
+        # (L-360) Only a name that resolves to nothing can be an alias.
+        renames: Optional[dict[str, str]] = None
+        if any(not callee_index.get(n) for n in call_refs):
+            renames = import_renames(index, sym.get("file", ""))
         ast_callees = _callees_from_references(
-            index, sym, symbols_by_file, callee_index
+            index, sym, symbols_by_file, callee_index, renames
         )
         # Merge: dispatch + LSP results override AST results for same symbol
         merged = list(dispatch_cls) + list(lsp_callees)
@@ -1270,6 +1308,10 @@ def find_direct_callees(
 
     callees: list[dict] = []
     seen_ids: set[str] = set(lsp_ids)
+    # (L-360) The local names this file gave what it imports.
+    aliases_of: dict[str, list[str]] = {}
+    for local, imported in import_renames(index, sym_file).items():
+        aliases_of.setdefault(imported, []).append(local)
 
     for imported_file in imported_files:
         for candidate in symbols_by_file.get(imported_file, []):
@@ -1277,7 +1319,7 @@ def find_direct_callees(
             cname = candidate.get("name", "")
             if not cid or not cname or cid in seen_ids:
                 continue
-            if _word_match(sym_body, cname):
+            if any(_word_match(sym_body, n) for n in (cname, *aliases_of.get(cname, ()))):
                 seen_ids.add(cid)
                 callees.append({
                     "id": cid,
