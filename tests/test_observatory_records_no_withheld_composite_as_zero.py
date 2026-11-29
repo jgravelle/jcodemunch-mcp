@@ -88,7 +88,13 @@ def test_repo_page_shows_not_measured_and_no_zero(tmp_path: Path):
     assert not re.search(r"not measured<span[^>]*> / 100", page)
     assert "Withheld: Dead code could not be measured." in page
     feed = (tmp_path / "o--r" / "feed.xml").read_text(encoding="utf-8")
-    assert "0.0" not in feed
+    # Read the item titles, not the whole feed: each guid carries the run's
+    # ISO timestamp, and a time like `20:51:30.046687` holds "0.0" (failed
+    # on CI, release PR #1619).
+    titles = re.findall(r"<title>([^<]*)</title>", feed)
+    assert "? (not measured) at sha2" in titles
+    assert "B (81.0) at sha1" in titles
+    assert not any("(0.0)" in t for t in titles)
     assert "None" not in feed
 
 
