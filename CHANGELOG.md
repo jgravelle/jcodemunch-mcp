@@ -26,6 +26,40 @@ caller holds neither file. An absolute target, such as a watcher's folder, is
 unchanged and takes one file. The fix is in `process_locks` itself, so all eight
 index-write call sites and the `refresh_on_read` holder check inherit it.
 
+## [1.108.504] - 2026-11-29 - a caller is found through an import alias
+
+### `get_call_hierarchy` finds a caller that imports the function under another name (L-360)
+
+A caller that wrote `from shop.pricing import compute_fee as fee` and called
+`fee(weight)` was missing from `get_call_hierarchy`'s callers of
+`compute_fee`, and `compute_fee` was missing from that caller's callees.
+`find_references` and `check_references` named the file all along. The import
+extractor parsed the alias and dropped it (`_clean_names` keeps the imported
+name), and the caller scan and both callee paths matched only the function's
+own name, so an aliased call matched nothing. Found by a navigator subagent
+that asked for the callers of `compute_fee` and got two of three.
+
+An import edge now keeps the aliases its statement wrote, as
+`aliases: {local: imported}`, read by the same per-language extractor that
+reads the names: Python `from m import a as b` (one line or parenthesised over
+several), JS and TS `import { a as b } from` and `const { a: b } = require(...)`,
+Kotlin `import a.B as C`, Rust `use a::b as c` and `use a::{b as c}`, and Gleam
+`import m.{f as g}`. The call graph reads those records and nothing else
+(`import_renames`): the caller scan matches the local name too, and a called
+local name that resolves to nothing resolves through it, so the callee is
+reported under its own name. Prose, a cast, `with ... as`, a PHP trait `use`,
+a Python `import a.b as c` (a module), a JS re-export (`export { a as b } from`)
+and `_` as the local name record no alias, so they rename nothing.
+`get_impact_preview` reads the same caller scan and lists the aliased caller
+too (on the fixture: `cart_total` and `quote` before, `refund` as well now);
+`get_blast_radius` already confirmed the file and is unchanged.
+
+`files.imports` changes on unchanged content, so `PARSER_GENERATION` is 33 and
+an existing index re-parses its files once, on the first index run after the
+upgrade. A Rust caller in another file is still missing, aliased or not,
+because a `crate::` use resolves to no file (L-362); its callee direction
+works.
+
 ## [1.108.503] - 2026-11-28 - a dead-code threshold judges the confidence it shows
 
 ### `get_dead_code_v2` judges `min_confidence` on the confidence it shows (L-358)
