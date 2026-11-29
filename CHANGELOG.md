@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.508] - 2026-11-29 - the observatory records a withheld composite as not measured
+
 ### The observatory records a withheld composite as not measured (L-365)
 
 When `get_repo_health` withholds a repository's composite and grade because an
