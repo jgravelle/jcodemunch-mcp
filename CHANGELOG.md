@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.504] - 2026-11-29 - a caller is found through an import alias
+
 ### `get_call_hierarchy` finds a caller that imports the function under another name (L-360)
 
 A caller that wrote `from shop.pricing import compute_fee as fee` and called

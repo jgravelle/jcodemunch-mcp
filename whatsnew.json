@@ -1,6 +1,12 @@
 {
-  "current": "1.108.503",
+  "current": "1.108.504",
   "entries": [
+    {
+      "version": "1.108.504",
+      "date": "2026-11-29",
+      "title": "a caller is found through an import alias",
+      "summary": "get_call_hierarchy missed a caller that imported the function under another name, such as `from shop.pricing import compute_fee as fee`, and missed the function among that caller's callees. Import edges now keep the aliases they wrote (Python, JS and TS, Kotlin, Rust, Gleam), and the call graph reads them. Indexes re-parse their files once after the upgrade, on the first index run."
+    },
     {
       "version": "1.108.503",
       "date": "2026-11-28",
