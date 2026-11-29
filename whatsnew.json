@@ -1,6 +1,12 @@
 {
-  "current": "1.108.506",
+  "current": "1.108.507",
   "entries": [
+    {
+      "version": "1.108.507",
+      "date": "2026-11-29",
+      "title": "a Rust use crate:: path reaches the file it names",
+      "summary": "A Rust function called from another file had no caller in the call hierarchy, because a `use crate::...` line resolved to no file. A `crate::`, `self::` or `super::` path now resolves to the module file it names, and every `use` line is read as its own import, so the call hierarchy, importer lists, blast radius and dead-code checks see Rust callers across files. Rust files are re-parsed once after the upgrade."
+    },
     {
       "version": "1.108.506",
       "date": "2026-11-29",

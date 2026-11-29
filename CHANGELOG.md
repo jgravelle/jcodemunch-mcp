@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.507] - 2026-11-29 - a Rust use crate:: path reaches the file it names
+
 ### A Rust `use crate::` path reaches the file it names (L-362)
 
 `get_call_hierarchy` found no Rust caller in another file. The import
