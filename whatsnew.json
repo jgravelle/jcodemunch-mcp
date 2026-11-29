@@ -1,6 +1,12 @@
 {
-  "current": "1.108.502",
+  "current": "1.108.503",
   "entries": [
+    {
+      "version": "1.108.503",
+      "date": "2026-11-28",
+      "title": "a dead-code threshold judges the confidence it shows",
+      "summary": "get_dead_code_v2 compared min_confidence with the unrounded vote, so a symbol shown at 0.67 failed min_confidence=0.67 and get_repo_health counted three-signal symbols only. Its call-graph-only mode, on a repository with no import graph, ignored the threshold and the health grade counted every candidate as dead. The threshold now judges the shown confidence, both modes apply it, and an answer no candidate can reach says so, so the grade is withheld rather than graded on nothing."
+    },
     {
       "version": "1.108.502",
       "date": "2026-11-28",

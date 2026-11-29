@@ -34,6 +34,38 @@ upgrade. A Rust caller in another file is still missing, aliased or not,
 because a `crate::` use resolves to no file (L-362); its callee direction
 works.
 
+## [1.108.503] - 2026-11-28 - a dead-code threshold judges the confidence it shows
+
+### `get_dead_code_v2` judges `min_confidence` on the confidence it shows (L-358)
+
+`get_dead_code_v2` shows each symbol's confidence rounded to two places (0.33,
+0.67, 1.0), and its description tells a caller to pass `min_confidence=0.67`
+for results with two signals. The threshold was compared against the
+unrounded vote, and 2/3 is 0.6667, so a symbol shown at 0.67 failed `>= 0.67`:
+every caller who followed the advice got three-signal symbols only.
+`get_repo_health` is one of them; its dead-code count asks for 0.67 and its
+own comment reads "2 of 3 signals". The compare now uses the shown value.
+
+The call-graph-only mode, which runs when a repository has no import graph,
+shows every candidate at 0.5 and never read `min_confidence` at all, so a
+caller asking for 0.67 there got every 0.5 candidate, and `get_repo_health`
+counted them. It now applies the threshold too, and its answer carries
+`min_confidence` like the three-signal mode's. No candidate there can reach a
+threshold above 0.5, so the empty answer is a refusal, and it now says so
+in `signal_warning`, as the three-signal mode does when its ceiling sits
+below the threshold.
+
+`get_repo_health`'s `dead_code_pct` now counts two-signal symbols wherever
+two signals discriminate, so it can rise: on the test fixture, from 0.0 to
+14.3. Its grade withholds the dead-code axis whenever `get_dead_code_v2`
+sends a `signal_warning`, which it does whenever a signal fails to
+discriminate, so the graded dead-code axis moves only where all three
+discriminate. On a repository with no import graph the grade used to count
+every 0.5 candidate as dead (a one-file fixture graded D at 60.0) and is now
+withheld with the dead-code axis named unmeasurable. On this repository's
+own tree, indexed whole and as `src/` alone, no symbol is shown above 0.33
+and nothing moves.
+
 ## [1.108.502] - 2026-11-28 - an unmapped Go file is undecided in both dead-code tools
 
 ### `get_dead_code_v2` does not count an unmapped Go file as unreachable (L-59)
