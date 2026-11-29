@@ -29,6 +29,7 @@ def _withheld_health() -> dict:
             "composite": None,
             "grade": None,
             "grade_withheld": "dead_code could not be measured",
+            "unmeasurable_axes": ["dead_code"],
             "axes": {
                 "complexity": {"score": 80.0},
                 "dead_code": {"score": None, "measured": False},
@@ -83,6 +84,9 @@ def test_repo_page_shows_not_measured_and_no_zero(tmp_path: Path):
     assert "not measured" in page
     assert not _ZERO_SHOWN.search(page)
     assert ">None<" not in page
+    # No scale beside a composite that does not exist, and the reason is shown.
+    assert not re.search(r"not measured<span[^>]*> / 100", page)
+    assert "Withheld: Dead code could not be measured." in page
     feed = (tmp_path / "o--r" / "feed.xml").read_text(encoding="utf-8")
     assert "0.0" not in feed
     assert "None" not in feed
@@ -110,6 +114,15 @@ def test_a_pre_fix_history_row_reads_as_not_measured(tmp_path: Path):
     assert "points=" not in spark  # one measured run left: drawn as a dot, not a line to zero
 
 
+def test_a_measured_page_keeps_its_scale_and_no_withheld_line(tmp_path: Path):
+    obs.append_run(tmp_path, "o--r", "sha1", _measured_health(81.0, "B"))
+    history = obs.load_history(tmp_path, "o--r")
+    render.render_repo_page(tmp_path, "o--r", "OR", _config(), history, _measured_health(81.0, "B"))
+    page = (tmp_path / "o--r" / "index.html").read_text(encoding="utf-8")
+    assert re.search(r"81\.0<span[^>]*> / 100", page)
+    assert "Withheld:" not in page
+
+
 def test_a_real_zero_with_a_grade_is_still_drawn():
     assert render.measured_composite({"composite": 0.0, "grade": "F"}) == 0.0
     assert render.measured_composite({"composite": 0.0, "grade": None}) is None
@@ -131,6 +144,9 @@ def test_leaderboard_puts_a_withheld_repo_after_every_measured_one(tmp_path: Pat
     held_tile = held_tile[: held_tile.find("</a>")]
     assert "not measured" in held_tile
     assert "0.0" not in held_tile and ">None<" not in held_tile
+    assert "/ 100" not in held_tile
+    low_tile = page[page.find("Low</h3>"):]
+    assert "/ 100" in low_tile[: low_tile.find("</a>")]
     payload = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
     held = next(s for s in payload["summaries"] if s["slug"] == "held--held")
     assert held["composite"] is None

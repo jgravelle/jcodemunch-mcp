@@ -11,9 +11,10 @@ bottom of the scale, and the leaderboard sorted it below every scored
 repository, as if it had scored zero. The same refusal-as-zero shape L-359
 fixed for the axes, one level up: the recorder read `composite` through
 `float(... or 0.0)`. Now a withheld composite is recorded as None. The page,
-the leaderboard tile and both RSS feeds say "not measured", the sparkline
-leaves the run out instead of drawing it at zero, and the leaderboard sorts an
-unmeasured repository after every measured one. A history written before this
+the leaderboard tile and both RSS feeds say "not measured" with no "/ 100"
+beside it, and the page names the axes that could not be measured. The
+sparkline leaves the run out instead of drawing it at zero, and the
+leaderboard sorts an unmeasured repository after every measured one. A history written before this
 fix holds such a run as 0.0 beside grade None; the renderer reads that pair as
 not measured too, since a real 0.0 is always graded F, so the published
 history does not need rewriting.

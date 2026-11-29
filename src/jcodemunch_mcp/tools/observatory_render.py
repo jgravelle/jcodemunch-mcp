@@ -233,6 +233,21 @@ def render_repo_page(
     repo_url = getattr(repo, "url", "")
     grade_color = _grade_color(latest.get("grade", "?"))
     latest_composite = measured_composite(latest)
+    # (L-365) No "/ 100" beside a composite that does not exist, and the
+    # radar's reason for withholding it is part of the answer.
+    scale_html = (
+        "" if latest_composite is None
+        else '<span class="muted" style="font-size:1.25rem"> / 100</span>'
+    )
+    withheld_html = ""
+    if latest_composite is None:
+        unmeasured = (health.get("radar") or {}).get("unmeasurable_axes") or []
+        names = ", ".join(_AXIS_LABELS.get(a, a) for a in unmeasured)
+        reason = (
+            f"Withheld: {names} could not be measured." if names
+            else "Withheld: the radar could not measure every axis."
+        )
+        withheld_html = f'<div class="muted" style="font-size:0.85rem">{_esc(reason)}</div>'
 
     page = f"""<!doctype html>
 <html lang="en">
@@ -253,8 +268,9 @@ def render_repo_page(
   <div>
     <div class="muted" style="font-size:0.85rem">Composite</div>
     <div style="font-size:2.25rem;font-weight:700;color:{_composite_color(latest_composite)}">
-      {_fmt_composite(latest_composite)}<span class="muted" style="font-size:1.25rem"> / 100</span>
+      {_fmt_composite(latest_composite)}{scale_html}
     </div>
+    {withheld_html}
     <div><span class="grade" style="background:{grade_color};color:#fff;font-size:1rem">{_esc(_fmt_grade(latest.get('grade')))}</span></div>
   </div>
   <div style="flex:1 1 12rem;min-width:12rem">
@@ -375,8 +391,8 @@ def render_index_page(output_dir: Path, summaries: list[dict]) -> None:
             f'</div>'
             f'<div style="display:flex;align-items:center;gap:0.75rem;margin-top:0.5rem">'
             f'<span style="font-variant-numeric:tabular-nums;font-size:1.25rem;font-weight:600;color:{_composite_color(composite)}">{_fmt_composite(composite)}</span>'
-            f'<span class="muted">/ 100</span>'
-            f'<span style="margin-left:auto">{spark}</span>'
+            + ('' if composite is None else '<span class="muted">/ 100</span>')
+            + f'<span style="margin-left:auto">{spark}</span>'
             f'</div>'
             f'</a>'
         )
