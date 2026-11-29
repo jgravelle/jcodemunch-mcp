@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+### A path inside a Rust `use` brace group reaches the file it names (L-366)
+
+1.108.507 resolved `use crate::pricing::compute_fee;` to `src/pricing.rs`,
+but not the same import written inside braces. `use crate::{pricing::compute_fee};`
+recorded the path before the first brace, `crate`, so the edge reached the
+crate root and `src/pricing.rs` gained no importer. Groups like
+`use crate::{color::ColorSpecs, util::PrinterPath};` are the usual style in
+larger crates. Now each path inside a brace group, nested groups included, is
+an edge of its own, read as if it were written alone, and plain names stay on
+their group's path as before. On ripgrep (a Cargo workspace, pinned commit
+3fce3b5b), use edges that reach a `.rs` file go from 76 to 174, and files with
+an importer from 28 to 67. Eleven `crate` edges to a crate root are gone:
+each came from a group that imports nothing from the root. syn and
+serde_json are unchanged at 342 and 91.
+
+Two smaller cases from the same review are fixed too:
+- a `tests/` directory of a crate nested under a top-level `src/` is that
+  crate's own test root, where it climbed to the outer `src/lib.rs`;
+- in a crate with both `lib.rs` and `main.rs`, an item of "the crate root"
+  no longer resolves to `lib.rs` by default, because the path cannot say
+  which root declares the module.
+
+A path into a sibling workspace crate still resolves to nothing, and is
+recorded as L-367. Its crate name is its `Cargo.toml` package name, and the
+resolver sees paths only. A directory-name guess was tried and dropped:
+ripgrep keeps the package `grep-regex` in `crates/regex/`, while
+`crates/matcher/tests/` and `crates/searcher/src/testutil.rs` import
+`regex::bytes::Regex` from the registry crate `regex`, so the guess would
+have bound those imports to the wrong library. `PARSER_GENERATION` is 35, so an existing index re-parses its Rust
+files once.
+
 ## [1.108.508] - 2026-11-29 - the observatory records a withheld composite as not measured
 
 ### The observatory records a withheld composite as not measured (L-365)
