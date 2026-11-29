@@ -716,7 +716,12 @@ INDEX_VERSION = 17
 #   Rust `use a::b as c`, Gleam `import m.{f as g}`), so the call graph can
 #   match a call written under the local name. `files.imports` changes on
 #   UNCHANGED content (the generation-25 shape).
-PARSER_GENERATION = 33
+# 34 (L-362): a Rust file records one import edge per `use` path, keyed on
+#   the whole path rather than its first segment, and the specifier drops
+#   ` as c` and a trailing `::*`. `files.imports` changes on UNCHANGED
+#   content (the generation-25 shape). The resolver half (`crate::`,
+#   `self::`, `super::` to a file) needs no re-parse.
+PARSER_GENERATION = 34
 
 
 @dataclass(frozen=True)

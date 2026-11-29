@@ -136,8 +136,11 @@ _JVM_DECLARED_TYPE = re.compile(
     r"""(?<![\w.:$])(?:class|interface|enum|record|object|typealias)[ \t]+([A-Z][A-Za-z0-9_]*)"""
 )
 
-# Rust: use crate::foo::{Bar, Baz}
-_RUST_USE = re.compile(r"""^use\s+([\w::{},\s*]+)\s*;""", re.MULTILINE)
+# Rust: use crate::foo::{Bar, Baz}. (L-362) `pub use`, `pub(crate) use` and an
+# indented `use` (inside a `mod` block or a function) are imports too.
+_RUST_USE = re.compile(
+    r"""^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use\s+([\w::{},\s*]+)\s*;""", re.MULTILINE
+)
 
 # C/C++/ObjC: #include <foo>  or  #include "foo"
 # (#1315) Every spelling a preprocessor accepts: indented, with space after the
@@ -1209,33 +1212,41 @@ def is_unresolved_wildcard_edge(imp: dict, importer_path: str, source_files) -> 
 
 
 def _extract_rust_imports(content: str) -> list[dict]:
+    # (L-362) One edge per distinct path. Keying on the first segment kept a
+    # file's first `use crate::...` and dropped every later one, so a function
+    # imported on the second line had no importer. The specifier is the path
+    # without ` as c`, the braces or a trailing `::*`, i.e. what the resolver
+    # reads.
     edges = []
-    seen: set[str] = set()
-    by_base: dict[str, dict] = {}
+    by_spec: dict[str, dict] = {}
     for m in _RUST_USE.finditer(content):
         raw = m.group(1).strip()
-        # Simplify: use the first path segment as specifier
-        base = raw.split("::")[0].strip()
         brace_m = re.search(r"\{([^}]+)\}", raw)
         aliases = _clean_aliases(brace_m.group(1)) if brace_m else {}
         single = re.match(r"^([\w:]+)\s+as\s+(\w+)$", raw)
+        spec = raw.split("{")[0]
         if single and not brace_m:
+            spec = single.group(1)
             last = single.group(1).rsplit("::", 1)[-1]
             if last != single.group(2) and single.group(2) != "_":
                 aliases = {single.group(2): last}
-        if base not in seen:
-            seen.add(base)
-            # Extract names from braces if present
-            names = []
-            if brace_m:
-                names = _clean_names(brace_m.group(1))
-            edge = {"specifier": raw.split("{")[0].rstrip(":").strip(), "names": names}
+        spec = spec.strip()
+        if spec.endswith("*"):
+            spec = spec[:-1]
+        spec = spec.rstrip(":").strip()
+        if spec not in by_spec:
+            names = _clean_names(brace_m.group(1)) if brace_m else []
+            edge = {"specifier": spec, "names": names}
             if aliases:
                 edge["aliases"] = aliases
             edges.append(edge)
-            by_base[base] = edge
-        elif aliases:
-            _merge_aliases(by_base[base], aliases)
+            by_spec[spec] = edge
+        else:
+            if brace_m:
+                known = by_spec[spec]["names"]
+                known.extend(n for n in _clean_names(brace_m.group(1)) if n not in known)
+            if aliases:
+                _merge_aliases(by_spec[spec], aliases)
     return edges
 
 
@@ -2750,6 +2761,112 @@ def _jvm_packages(source_files) -> frozenset:
     return result
 
 
+_RUST_CRATE_ROOTS = ("lib.rs", "main.rs")
+_RUST_MODULE_FILES = ("mod.rs", "lib.rs", "main.rs")
+
+
+_RUST_TARGET_DIRS = ("tests", "benches", "examples")
+
+
+def _rust_target_dir(d: str) -> bool:
+    """Is `d` a Cargo target directory, where each file is a crate root?
+
+    `tests/`, `benches/` and `examples/` outside any `src` tree, and
+    `src/bin/`. A `src/tests/` module is an ordinary module of its crate.
+    """
+    parts = d.split("/") if d else []
+    if not parts:
+        return False
+    if parts[-1] in _RUST_TARGET_DIRS and "src" not in parts[:-1]:
+        return True
+    return parts[-1] == "bin" and len(parts) >= 2 and parts[-2] == "src"
+
+
+def _rust_crate_root(importer_path: str, source_files) -> Optional[str]:
+    """The directory of the importer's crate root.
+
+    The nearest `lib.rs`/`main.rs` at or above the importer, or a Cargo
+    target directory (`tests/`, `src/bin/`, ...), whichever comes first: a
+    test or binary file is its own crate root, so `crate::` there names its
+    siblings, not the library beside it.
+    """
+    d = posixpath.dirname(importer_path)
+    while True:
+        if _rust_target_dir(d):
+            return d
+        for name in _RUST_CRATE_ROOTS:
+            if posixpath.join(d, name) in source_files:
+                return d
+        if not d:
+            return None
+        d = posixpath.dirname(d)
+
+
+def _rust_module_file(module_dir: str, crate_root: str, source_files) -> Optional[str]:
+    """The file that defines the module whose children live in `module_dir`."""
+    if module_dir == crate_root:
+        for name in _RUST_CRATE_ROOTS:
+            cand = posixpath.join(crate_root, name)
+            if cand in source_files:
+                return cand
+        return None
+    for cand in (module_dir + ".rs", module_dir + "/mod.rs"):
+        if cand in source_files:
+            return cand
+    return None
+
+
+def _resolve_rust_use(specifier: str, importer_path: str, source_files) -> Optional[str]:
+    """(L-362) Resolve a `crate::`, `self::` or `super::` path to a file.
+
+    The longest prefix of the path that names a module file wins; the
+    segments after it are items of that module. A path that names no module
+    below its base is an item of the base module itself. Errs toward no
+    edge: a path that climbs above the crate root, an importer with no
+    `lib.rs`/`main.rs` above it, and `self::` naming an item of the importer
+    itself all return None.
+    """
+    segs = [s.strip() for s in specifier.split("::") if s.strip()]
+    if not segs:
+        return None
+    crate_root = _rust_crate_root(importer_path, source_files)
+    if crate_root is None:
+        return None
+    name = posixpath.basename(importer_path)
+    own_dir = posixpath.dirname(importer_path)
+    if name in _RUST_MODULE_FILES or (own_dir == crate_root and _rust_target_dir(crate_root)):
+        module_dir = own_dir
+    else:
+        module_dir = importer_path[: -len(".rs")]
+    head = segs[0]
+    if head == "crate":
+        base = crate_root
+        rest = segs[1:]
+    elif head in ("self", "super"):
+        base = module_dir
+        rest = segs
+        while rest and rest[0] == "self":
+            rest = rest[1:]
+        while rest and rest[0] == "super":
+            if base == crate_root:
+                return None
+            base = posixpath.dirname(base)
+            rest = rest[1:]
+    else:
+        return None
+    for k in range(len(rest), 0, -1):
+        prefix = posixpath.join(base, *rest[:k]) if base else posixpath.join(*rest[:k])
+        for cand in (prefix + ".rs", prefix + "/mod.rs"):
+            if cand in source_files:
+                # A path naming the importer's own module is no edge, and is
+                # not an item of the module above it either.
+                return None if cand == importer_path else cand
+    found = _rust_module_file(base, crate_root, source_files)
+    if found == importer_path:
+        return None
+    return found
+
+
 def _resolve_jvm_import(specifier: str, importer_path: str, source_files) -> Optional[str]:
     """Resolve a Java or Kotlin import to the file that declares the class.
 
@@ -3625,6 +3742,12 @@ def _resolve_specifier_uncached(
     # `java/util/List.ts` while a real `Hosts.java` resolved to nothing.
     if importer_path.endswith(_JVM_IMPORTER_EXTENSIONS) and not specifier.startswith("."):
         return _resolve_jvm_import(specifier, importer_path, source_files)
+
+    # (L-362) A Rust `use crate::`/`self::`/`super::` path. ⚠ Only those
+    # three heads, and a miss returns None without falling through: before
+    # this they resolved to nothing, and any other head names another crate.
+    if importer_path.endswith(".rs") and specifier.split("::", 1)[0] in ("crate", "self", "super"):
+        return _resolve_rust_use(specifier, importer_path, source_files)
 
     # Relative import
     if specifier.startswith("."):

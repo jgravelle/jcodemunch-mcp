@@ -229,9 +229,12 @@ def test_kotlin_alias_both_directions(tmp_path):
 
 
 def test_rust_alias_callee_is_found_by_its_own_name(tmp_path):
-    # The caller direction is L-362: a `crate::` use resolves to no file, so
-    # Rust has no importer to scan, aliased or not.
     assert _callee_names(tmp_path, RUST, "src/returns.rs::refund#function") == {"compute_fee"}
+
+
+def test_rust_alias_caller_is_found(tmp_path):
+    # (L-362) A `crate::` use resolves to its file, so the aliased caller is found.
+    assert _caller_names(tmp_path, RUST, "src/pricing.rs::compute_fee#function") == {"refund"}
 
 
 def test_a_re_export_alias_makes_no_caller(tmp_path):
