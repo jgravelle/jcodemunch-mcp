@@ -60,8 +60,9 @@ _SLOW_WAIT_SECONDS = 1.0
 
 # Module-level registry of open file descriptors held for Unix flock. Keyed by
 # (scope, target) so the same process can hold an index_write lock on a repo
-# while another thread holds the watcher lock.
-_held_fds: dict[tuple[str, str], int] = {}
+# while another thread holds the watcher lock; a relative target's second,
+# cwd-independent file is keyed (scope, target, "target") (L-363).
+_held_fds: dict[tuple[str, ...], int] = {}
 
 
 def _client_id() -> str:
@@ -120,6 +121,30 @@ def lock_path(scope: str, target: str, storage_path: Optional[str]) -> Path:
     """
     safe_scope = scope.replace("/", "_").replace("\\", "_")
     return _lock_dir(storage_path) / f"_{safe_scope}_{_path_hash(target)}.lock"
+
+
+def target_lock_path(scope: str, target: str, storage_path: Optional[str]) -> Optional[Path]:
+    """The cwd-independent lock file for a relative target, or None (L-363).
+
+    ⚠⚠ ``lock_path`` resolves its target as a filesystem path, so a relative
+    target such as the index-write slug ``owner/name`` named a different file
+    in every working directory, and two servers started in different folders
+    did not exclude each other. This name hashes the target as written, in
+    the storage directory, so every process sharing a store agrees on it.
+
+    ⚠ It is a SECOND file, never a replacement: an older server reads only
+    the ``lock_path`` name, so a new holder keeps that file too and a new and
+    an old server in the same folder still exclude each other. Dropping the
+    legacy name is undecided (LEDGER L-364).
+
+    An absolute target (a watcher folder) already names one file from any
+    working directory, so it gets None and takes one file as before.
+    """
+    if not target or Path(target).is_absolute():
+        return None
+    safe_scope = scope.replace("/", "_").replace("\\", "_")
+    digest = hashlib.sha256(target.encode("utf-8")).hexdigest()[:12]
+    return _lock_dir(storage_path) / f"_{safe_scope}_t_{digest}.lock"
 
 
 @dataclass(frozen=True)
@@ -540,11 +565,27 @@ def _is_live_holder(
 def inspect(scope: str, target: str, storage_path: Optional[str] = None) -> Optional[LockHolder]:
     """Read the holder of a lock without acquiring it.
 
+    Returns ``None`` if no lock file exists, or every one is corrupted or
+    names a PID that is no longer alive or has been recycled (jcm#450).
+
+    The cwd-independent file is read first (L-363), so a holder started in
+    another folder is seen; the legacy file names an older server's hold.
+    """
+    second = target_lock_path(scope, target, storage_path)
+    if second is not None:
+        holder = _inspect_file(scope, target, second)
+        if holder is not None:
+            return holder
+    return _inspect_file(scope, target, lock_path(scope, target, storage_path))
+
+
+def _inspect_file(scope: str, target: str, lock_fp: Path) -> Optional[LockHolder]:
+    """Read the holder named by one lock file, without acquiring it.
+
     Returns ``None`` if the lock file does not exist, is corrupted, or names
     a PID that is no longer alive — or that has been recycled to a different
     process (creation-time mismatch, jcm#450). Stale either way.
     """
-    lock_fp = lock_path(scope, target, storage_path)
     if not lock_fp.exists():
         return None
     try:
@@ -575,11 +616,34 @@ def acquire(scope: str, target: str, storage_path: Optional[str] = None) -> bool
     Caller is responsible for matching :func:`release` on the way out — or
     use :func:`held` as a context manager.
 
+    ⚠⚠ A relative target takes TWO files, always in this order (L-363): the
+    legacy cwd-resolved ``lock_path`` name, which an older server in the same
+    folder reads, then ``target_lock_path``, which every new server reads from
+    any folder. If the second is refused, the first is released, so a refused
+    caller holds nothing.
+    """
+    if not _acquire_file(scope, target, lock_path(scope, target, storage_path), (scope, target)):
+        return False
+    second = target_lock_path(scope, target, storage_path)
+    if second is None:
+        return True
+    if _acquire_file(scope, target, second, (scope, target, "target")):
+        return True
+    _release_file(lock_path(scope, target, storage_path), (scope, target))
+    return False
+
+
+def _acquire_file(scope: str, target: str, lock_fp: Path, fd_key: tuple[str, ...]) -> bool:
+    """Take one lock file for (scope, target).
+
+    Returns True on success, False if another live process holds the lock.
+    Caller is responsible for matching :func:`release` on the way out — or
+    use :func:`held` as a context manager.
+
     Implementation: atomic O_EXCL create with PID+client_id+started_at
     metadata, plus an fcntl.flock layer on Unix so OS-level lock release
     fires automatically if the holder dies without unlinking.
     """
-    lock_fp = lock_path(scope, target, storage_path)
 
     metadata = {
         "scope": scope,
@@ -664,7 +728,7 @@ def acquire(scope: str, target: str, storage_path: Optional[str] = None) -> bool
             except OSError:
                 pass
             return False
-        _held_fds[(scope, target)] = fd
+        _held_fds[fd_key] = fd
         return True
 
     # Fast path: atomic create succeeds outright.
@@ -726,16 +790,25 @@ def acquire(scope: str, target: str, storage_path: Optional[str] = None) -> bool
 
 
 def release(scope: str, target: str, storage_path: Optional[str] = None) -> None:
-    """Release the (scope, target) lock and remove the lock file."""
-    key = (scope, target)
-    if key in _held_fds:
+    """Release the (scope, target) lock and remove its lock files.
+
+    The cwd-independent file goes first, the reverse of :func:`acquire`.
+    """
+    second = target_lock_path(scope, target, storage_path)
+    if second is not None:
+        _release_file(second, (scope, target, "target"))
+    _release_file(lock_path(scope, target, storage_path), (scope, target))
+
+
+def _release_file(lock_fp: Path, fd_key: tuple[str, ...]) -> None:
+    if fd_key in _held_fds:
         try:
-            os.close(_held_fds[key])
+            os.close(_held_fds[fd_key])
         except OSError:
             pass
-        del _held_fds[key]
+        del _held_fds[fd_key]
     try:
-        lock_path(scope, target, storage_path).unlink()
+        lock_fp.unlink()
     except OSError:
         pass
 

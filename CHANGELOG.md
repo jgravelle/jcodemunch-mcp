@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Two servers started in different folders exclude each other's index writes (L-363)
+
+The index-write lock is a file in the storage directory named from a hash of
+its target, and the hash resolved the target as a filesystem path. The
+index-write callers pass the relative slug `owner/name`, so the name depended
+on the working directory: a server started in one folder and a server started
+in another took two different files and did not exclude each other. SQLite
+still serialized the transactions, so no database was damaged. What was lost
+is the guarantee the store relies on, that no other writer commits between a
+save's commit and the re-key of its cached copy; a write from the other folder
+in that gap stayed hidden from the first process until its next write. Found
+by the review of Pro PR #4, which reproduced it on this line's code.
+
+A relative target now takes two files, in a fixed order: the cwd-resolved
+name it always had, then a name hashed from the target as written. Every
+server of this version agrees on the second name from any folder, so two of
+them exclude each other wherever they start. The first name is kept so that a
+server of an earlier version in the same folder, which reads only that name,
+still excludes a new one and is excluded by it. Two earlier-version servers in
+different folders keep the old behavior until they are upgraded. A refused
+caller holds neither file. An absolute target, such as a watcher's folder, is
+unchanged and takes one file. The fix is in `process_locks` itself, so all eight
+index-write call sites and the `refresh_on_read` holder check inherit it.
+
 ## [1.108.504] - 2026-11-29 - a caller is found through an import alias
 
 ### `get_call_hierarchy` finds a caller that imports the function under another name (L-360)
