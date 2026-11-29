@@ -1714,6 +1714,15 @@ def _call_graph_only_dead_code(
                 ),
                 "timing_ms": round((time.monotonic() - t0) * 1000, 1),
             },
+            # (L-359) The empty list is a refusal: no signal ran. Saying so
+            # in `signal_warning` is what makes `get_repo_health` withhold
+            # the grade instead of scoring the dead_code axis at 100.
+            "signal_warning": (
+                "This index has no import data and no call-reference index, so "
+                "no dead-code signal could run. This is not a claim that the "
+                "repository has no dead code. Re-index with jcodemunch-mcp >= "
+                "1.78.0 (INDEX_VERSION 8) to enable call-reference indexing."
+            ),
         }
 
     callers_by_name = get_callers() or {}

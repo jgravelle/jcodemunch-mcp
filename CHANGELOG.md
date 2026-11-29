@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+### The health radar scores no axis it could not measure (L-359)
+
+`get_repo_health` withholds its composite and grade when an axis could not be
+measured, and `grade_withheld` says the per-axis scores listed are the axes
+that were measured. The radar still scored the unmeasured axis. When
+`get_dead_code_v2` refuses (too few of its signals discriminate), the refusal
+is an empty list, `dead_code_pct` comes out 0.0, and the radar read the
+`dead_code` axis as 100. It also counted that 100 in `partial_composite`, and
+`diff_health_radar` compared it against a baseline. Measured on a one-file
+repository with no import graph: `axes.dead_code` `{score: 100.0}` and
+`partial_composite` 80.0, an axis nobody measured at full marks.
+
+An unmeasurable axis now carries `score: null` and `measured: false`, with its
+raw input kept. `partial_composite` is the mean of the measured axes only, and
+`diff_health_radar` reports no delta for an axis one side could not measure.
+The weekly scorecard's recorder had the same shape one step further on. It
+turned a missing score into 0.0, so this fix would have moved the refused axis
+from the top of the scale to the bottom; it records `null` now, and the page
+says "not measured" instead of drawing a bar. A measured radar is unchanged.
+
+The same refusal had a second door. `get_dead_code_v2`'s fallback for an
+index with no import data and no call-reference index returned an empty list
+with no `signal_warning`, so `get_repo_health` graded its dead-code axis 100.
+That exit now says in `signal_warning` that no signal could run, and the grade
+is withheld.
+
 ## [1.108.505] - 2026-11-29 - servers in different folders share one index-write lock
 
 ### Two servers started in different folders exclude each other's index writes (L-363)

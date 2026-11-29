@@ -15,6 +15,7 @@ import json
 import xml.sax.saxutils as _sax
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 
 _GRADE_COLOR = {
@@ -104,8 +105,17 @@ def _format_iso_date(ts: str) -> str:
         return ts
 
 
-def render_axis_bar(label: str, score: float) -> str:
-    """One axis row: name, bar, score."""
+def render_axis_bar(label: str, score: Optional[float]) -> str:
+    """One axis row: name, bar, score. A None score reads "not measured"."""
+    if score is None:
+        # (L-359) An axis with no score is drawn as no bar, never as 0.
+        return (
+            f'<tr class="axis-row">'
+            f'<td style="width:30%">{_esc(label)}</td>'
+            f'<td><span class="muted">not measured</span></td>'
+            f'<td style="width:5rem;text-align:right">-</td>'
+            f'</tr>'
+        )
     score = max(0.0, min(100.0, score))
     color = _composite_color(score)
     pct = round(score, 1)
@@ -175,8 +185,10 @@ def render_repo_page(
     for key in ("complexity", "dead_code", "cycles", "coupling", "test_gap", "churn_surface"):
         score = latest["axes"].get(key)
         if score is None:
-            score = float((radar_axes.get(key) or {}).get("score", 0.0) or 0.0)
-        axis_rows.append(render_axis_bar(_AXIS_LABELS.get(key, key), float(score)))
+            score = (radar_axes.get(key) or {}).get("score")
+        axis_rows.append(
+            render_axis_bar(_AXIS_LABELS.get(key, key), None if score is None else float(score))
+        )
 
     composites = [float(r["composite"]) for r in history]
     spark = render_sparkline(composites, width=180, height=32)
