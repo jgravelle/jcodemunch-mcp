@@ -1,6 +1,12 @@
 {
-  "current": "1.108.507",
+  "current": "1.108.508",
   "entries": [
+    {
+      "version": "1.108.508",
+      "date": "2026-11-29",
+      "title": "the observatory records a withheld composite as not measured",
+      "summary": "When the health check withheld a repository's overall score, the observatory recorded it as 0.0, so the repository showed 0.0 / 100, its trend line dropped to zero and it sorted last. A withheld score is now recorded as not measured: the page, leaderboard and feeds say so and name the axes that could not be measured, the trend line skips the run, and the repository sorts after every scored one."
+    },
     {
       "version": "1.108.507",
       "date": "2026-11-29",

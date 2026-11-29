@@ -3650,3 +3650,9 @@ The 1.108.503 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.504 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.504):** **a caller is found through an import alias** (L-360): an import edge keeps the aliases its statement wrote (`aliases: {local: imported}`) and `get_call_hierarchy` reads them in both directions; `PARSER_GENERATION` is 33, so an existing index re-parses once after the upgrade. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-29, release 1.108.508)
+
+The 1.108.505 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.505):** **servers in different folders share one index-write lock** (L-363): a relative lock target (the `indexwrite` slug `owner/name`) takes the legacy cwd-resolved file and then one hashed from the target as written, in that order, so servers started in different folders exclude each other; dropping the legacy file is L-364. Full text: `CHANGELOG.md`.
