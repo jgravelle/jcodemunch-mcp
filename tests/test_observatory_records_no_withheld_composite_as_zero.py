@@ -132,14 +132,18 @@ def test_a_real_zero_with_a_grade_is_still_drawn():
 def test_leaderboard_puts_a_withheld_repo_after_every_measured_one(tmp_path: Path):
     obs.append_run(tmp_path, "low--low", "s", _measured_health(5.0, "F"))
     obs.append_run(tmp_path, "held--held", "s", _withheld_health())
+    obs.append_run(tmp_path, "zero--zero", "s", _measured_health(0.0, "F"))
+    # A measured 0.0 listed AFTER the withheld repo: it still sorts first, so
+    # the test fails if an unmeasured composite is ranked as 0.0.
     summaries = [
         {"slug": "held--held", "label": "Held", "status": "ok", "grade": None, "composite": None},
         {"slug": "low--low", "label": "Low", "status": "ok", "grade": "F", "composite": 5.0},
+        {"slug": "zero--zero", "label": "Zero", "status": "ok", "grade": "F", "composite": 0.0},
     ]
     render.render_index_page(tmp_path, summaries)
     render.render_index_feed(tmp_path, summaries)
     page = (tmp_path / "index.html").read_text(encoding="utf-8")
-    assert page.find("Low</h3>") < page.find("Held</h3>")
+    assert page.find("Low</h3>") < page.find("Zero</h3>") < page.find("Held</h3>")
     held_tile = page[page.find("Held</h3>"):]
     held_tile = held_tile[: held_tile.find("</a>")]
     assert "not measured" in held_tile
@@ -151,4 +155,6 @@ def test_leaderboard_puts_a_withheld_repo_after_every_measured_one(tmp_path: Pat
     held = next(s for s in payload["summaries"] if s["slug"] == "held--held")
     assert held["composite"] is None
     feed = (tmp_path / "feed.xml").read_text(encoding="utf-8")
-    assert "None" not in feed and "(0.0)" not in feed
+    assert "None" not in feed
+    assert "Held: ? (not measured)" in feed and "Held: ? (0.0)" not in feed
+    assert "Zero: F (0.0)" in feed
