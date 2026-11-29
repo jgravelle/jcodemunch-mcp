@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.505] - 2026-11-29 - servers in different folders share one index-write lock
+
 ### Two servers started in different folders exclude each other's index writes (L-363)
 
 The index-write lock is a file in the storage directory named from a hash of

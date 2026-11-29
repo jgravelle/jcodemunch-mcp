@@ -3632,3 +3632,9 @@ The 1.108.500 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.501 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.501):** **a compact answer keeps every key at every depth** (L-340): a table-row key no column names rides as a `__json.<key>` column, and the dispatcher ships JSON when a decoded answer lacks a key at any depth (`get_ranked_context` had been served without its `source`). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-29, release 1.108.505)
+
+The 1.108.502 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.502):** **an unmapped Go file is undecided in both dead-code tools** (L-59): `get_dead_code_v2` leaves `unreachable_file` undecided for a Go file outside every `go.mod` the index read and for what it imports, the rule `find_dead_code` already applied, and counts them in `go_module_unknown`. Full text: `CHANGELOG.md`.
