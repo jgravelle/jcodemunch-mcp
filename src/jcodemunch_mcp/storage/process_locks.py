@@ -60,7 +60,8 @@ _SLOW_WAIT_SECONDS = 1.0
 
 # Module-level registry of open file descriptors held for Unix flock. Keyed by
 # (scope, target) so the same process can hold an index_write lock on a repo
-# while another thread holds the watcher lock.
+# while another thread holds the watcher lock; a relative target's second,
+# cwd-independent file is keyed (scope, target, "target") (L-363).
 _held_fds: dict[tuple[str, ...], int] = {}
 
 
@@ -563,6 +564,9 @@ def _is_live_holder(
 
 def inspect(scope: str, target: str, storage_path: Optional[str] = None) -> Optional[LockHolder]:
     """Read the holder of a lock without acquiring it.
+
+    Returns ``None`` if no lock file exists, or every one is corrupted or
+    names a PID that is no longer alive or has been recycled (jcm#450).
 
     The cwd-independent file is read first (L-363), so a holder started in
     another folder is seen; the legacy file names an older server's hold.
