@@ -1131,8 +1131,16 @@ def _format_import_line(imp_dict, language):
         return f"import '{spec}';"
     elif language == "rust":
         rust_spec = spec.replace("/", "::")
+        # (L-362) The extractor keeps ` as c` and `::*` out of the specifier
+        # and records them as `rename`, `aliases` and `glob`; write them back.
+        local_of = {imported: local for local, imported in (imp_dict.get("aliases") or {}).items()}
         if names:
-            return f"use {rust_spec}::{{{', '.join(names)}}};"
+            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
+            return f"use {rust_spec}::{{{', '.join(parts)}}};"
+        if imp_dict.get("glob"):
+            return f"use {rust_spec}::*;"
+        if imp_dict.get("rename"):
+            return f"use {rust_spec} as {imp_dict['rename']};"
         return f"use {rust_spec};"
     elif language == "go":
         return f'import "{spec}"'

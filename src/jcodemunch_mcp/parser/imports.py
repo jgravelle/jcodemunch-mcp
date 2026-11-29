@@ -137,9 +137,11 @@ _JVM_DECLARED_TYPE = re.compile(
 )
 
 # Rust: use crate::foo::{Bar, Baz}. (L-362) `pub use`, `pub(crate) use` and an
-# indented `use` (inside a `mod` block or a function) are imports too.
+# indented `use` (inside a `mod` block or a function) are imports too. Group 1
+# is the indent: an indented `self::`/`super::` path is relative to an inline
+# module the resolver cannot see, so the extractor drops it.
 _RUST_USE = re.compile(
-    r"""^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use\s+([\w::{},\s*]+)\s*;""", re.MULTILINE
+    r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+([\w::{},\s*]+)\s*;""", re.MULTILINE
 )
 
 # C/C++/ObjC: #include <foo>  or  #include "foo"
@@ -1217,21 +1219,35 @@ def _extract_rust_imports(content: str) -> list[dict]:
     # imported on the second line had no importer. The specifier is the path
     # without ` as c`, the braces or a trailing `::*`, i.e. what the resolver
     # reads.
+    # The statement's ` as c` and `::*` leave the specifier, so the edge keeps
+    # them as `rename` and `glob` for a consumer that writes the line back
+    # (`plan_refactoring`).
+    #
+    # ⚠ An INDENTED `self::`/`super::` path is dropped: inside an inline
+    # `mod tests { use super::*; }` it names this file's own module, and read
+    # at file scope it resolves one module too high, a false edge. An
+    # indented `crate::` path is absolute and kept.
     edges = []
     by_spec: dict[str, dict] = {}
     for m in _RUST_USE.finditer(content):
-        raw = m.group(1).strip()
+        indent = m.group(1)
+        raw = m.group(2).strip()
+        if indent and raw.split("::", 1)[0].strip() in ("self", "super"):
+            continue
         brace_m = re.search(r"\{([^}]+)\}", raw)
         aliases = _clean_aliases(brace_m.group(1)) if brace_m else {}
         single = re.match(r"^([\w:]+)\s+as\s+(\w+)$", raw)
         spec = raw.split("{")[0]
+        rename = None
         if single and not brace_m:
             spec = single.group(1)
+            rename = single.group(2)
             last = single.group(1).rsplit("::", 1)[-1]
             if last != single.group(2) and single.group(2) != "_":
                 aliases = {single.group(2): last}
         spec = spec.strip()
-        if spec.endswith("*"):
+        glob = spec.endswith("*")
+        if glob:
             spec = spec[:-1]
         spec = spec.rstrip(":").strip()
         if spec not in by_spec:
@@ -1239,9 +1255,15 @@ def _extract_rust_imports(content: str) -> list[dict]:
             edge = {"specifier": spec, "names": names}
             if aliases:
                 edge["aliases"] = aliases
+            if rename:
+                edge["rename"] = rename
+            if glob:
+                edge["glob"] = True
             edges.append(edge)
             by_spec[spec] = edge
         else:
+            if glob:
+                by_spec[spec]["glob"] = True
             if brace_m:
                 known = by_spec[spec]["names"]
                 known.extend(n for n in _clean_names(brace_m.group(1)) if n not in known)

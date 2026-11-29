@@ -144,6 +144,38 @@ def test_a_comment_or_a_word_is_no_edge(text):
     assert extract_imports(text, "src/returns.rs", "rust") == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The commonest Rust test idiom: inside the inline module, `super` is
+        # this file's own module, so no edge (review of L-362).
+        "pub fn f() {}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    use super::f;\n}\n",
+        "mod inner {\n    use self::deep::X;\n}\n",
+    ],
+)
+def test_an_indented_relative_use_makes_no_edge(text):
+    assert extract_imports(text, "src/shop/cart.rs", "rust") == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "use crate::pricing::compute_fee as fee;",
+        "use crate::pricing::Trait as _;",
+        "use crate::tax::*;",
+        "use crate::shop::{helpers, cart as c};",
+        "use crate::pricing::compute_fee;",
+    ],
+)
+def test_plan_refactoring_writes_the_use_line_back(line):
+    # The specifier no longer carries ` as c` or `::*`; the edge does, and
+    # the rebuilt line keeps them (review of L-362).
+    from jcodemunch_mcp.tools.plan_refactoring import _format_import_line
+
+    (edge,) = extract_imports(line + "\n", "src/returns.rs", "rust")
+    assert _format_import_line(edge, "rust") == line
+
+
 RUST = {
     "src/lib.rs": "mod pricing;\nmod returns;\nmod shop;\n",
     "src/pricing.rs": "pub fn compute_fee(w: i32) -> i32 { w * 5 }\n",

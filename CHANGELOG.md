@@ -19,9 +19,13 @@ file, `foo.rs` or `foo/mod.rs`, measured from the crate root. A file under
 `tests/`, `benches/`, `examples/` or `src/bin/` is its own crate root. Every
 `use` path is its own edge. The resolver errs toward no edge: another
 crate's path, a `super::` above the crate root, and a path that names the
-importer's own module resolve to nothing. Measured on two crates from the
+importer's own module resolve to nothing. An indented `self::` or `super::`
+use makes no edge, because inside `#[cfg(test)] mod tests { use super::*; }`
+it names the file's own module and read at file scope it would name the
+module above. `plan_refactoring` writes a moved `use` line back with its
+` as c` and `::*`. Measured on two crates from the
 local Cargo cache, `crate`/`self`/`super` edges that resolve to a file went
-from 0 of 43 to 342 of 364 in syn 2.0.119, and from 0 of 34 to 93 of 102 in
+from 0 of 43 to 342 of 364 in syn 2.0.119, and from 0 of 34 to 91 of 98 in
 serde_json 1.0.151. The edge counts rose because every `use` statement is
 now read.
 
