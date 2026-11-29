@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### A Rust `use crate::` path reaches the file it names (L-362)
+
+`get_call_hierarchy` found no Rust caller in another file. The import
+resolver had no Rust rule, so `use crate::pricing::compute_fee;` resolved to
+no file, `src/pricing.rs` had no importer, and the caller scan had nothing to
+read. The same gap reached every tool that reads the import graph, including
+`find_importers`, `get_blast_radius`, `get_dependency_graph` and the
+dead-code checks. The extractor had a second hole. It kept one edge per
+first path segment, so a file's second `use crate::...` recorded no edge,
+and a `pub use` or an indented `use` was not read at all.
+
+A `crate::`, `self::` or `super::` path now resolves to the file that
+defines the module it names. That is the longest prefix that is a module
+file, `foo.rs` or `foo/mod.rs`, measured from the crate root. A file under
+`tests/`, `benches/`, `examples/` or `src/bin/` is its own crate root. Every
+`use` path is its own edge. The resolver errs toward no edge: another
+crate's path, a `super::` above the crate root, and a path that names the
+importer's own module resolve to nothing. An indented `self::` or `super::`
+use makes no edge, because inside `#[cfg(test)] mod tests { use super::*; }`
+it names the file's own module and read at file scope it would name the
+module above. `plan_refactoring` writes a moved `use` line back with its
+` as c` and `::*`. Measured on two crates from the
+local Cargo cache, `crate`/`self`/`super` edges that resolve to a file went
+from 0 of 43 to 342 of 364 in syn 2.0.119, and from 0 of 34 to 91 of 98 in
+serde_json 1.0.151. The edge counts rose because every `use` statement is
+now read.
+
+`PARSER_GENERATION` moves to 34, so an index built before this release
+re-parses its Rust files on the next `index_folder`.
 ## [1.108.506] - 2026-11-29 - the health radar scores no axis it could not measure
 
 ### The health radar scores no axis it could not measure (L-359)
