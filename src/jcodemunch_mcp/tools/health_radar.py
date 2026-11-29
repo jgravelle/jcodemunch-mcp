@@ -168,6 +168,10 @@ def compute_radar(
 
     Returns:
         ``{axes: {axis: {score, raw}}, composite, grade, omitted_axes}``
+
+        An axis named in ``unmeasurable_axes`` carries ``score: None`` and
+        ``measured: False``; ``partial_composite`` is the mean of the
+        measured axes only (``None`` when none was measured) (L-359).
     """
     axes: dict[str, dict] = {
         "complexity": {
@@ -302,7 +306,11 @@ def diff_radar(baseline: dict, current: dict) -> dict:
                 "from": b_score,
                 "to": c_score,
                 "delta": None,
-                "note": "axis missing from one side",
+                "note": (
+                    "axis not measured on one side"
+                    if b.get("measured") is False or c.get("measured") is False
+                    else "axis missing from one side"
+                ),
             }
             continue
         delta = round(c_score - b_score, 1)

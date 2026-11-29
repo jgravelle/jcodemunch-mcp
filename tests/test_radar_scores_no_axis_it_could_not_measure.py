@@ -66,6 +66,7 @@ def test_diff_radar_compares_no_unmeasured_axis():
     assert d["axis_deltas"]["dead_code"]["delta"] is None
     assert "dead_code" not in d["improvements"]
     assert "dead_code" not in d["regressions"]
+    assert d["axis_deltas"]["dead_code"]["note"] == "axis not measured on one side"
 
 
 def test_the_unavailable_fallback_says_it_refused():

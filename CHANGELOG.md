@@ -12,7 +12,9 @@ is an empty list, `dead_code_pct` comes out 0.0, and the radar read the
 `dead_code` axis as 100. It also counted that 100 in `partial_composite`, and
 `diff_health_radar` compared it against a baseline. Measured on a one-file
 repository with no import graph: `axes.dead_code` `{score: 100.0}` and
-`partial_composite` 80.0, an axis nobody measured at full marks.
+`partial_composite` 80.0, an axis nobody measured at full marks. The
+same call now returns `axes.dead_code` `{score: null, measured: false}`
+and `partial_composite` 75.0.
 
 An unmeasurable axis now carries `score: null` and `measured: false`, with its
 raw input kept. `partial_composite` is the mean of the measured axes only, and
@@ -22,11 +24,13 @@ turned a missing score into 0.0, so this fix would have moved the refused axis
 from the top of the scale to the bottom; it records `null` now, and the page
 says "not measured" instead of drawing a bar. A measured radar is unchanged.
 
-The same refusal had a second door. `get_dead_code_v2`'s fallback for an
-index with no import data and no call-reference index returned an empty list
-with no `signal_warning`, so `get_repo_health` graded its dead-code axis 100.
-That exit now says in `signal_warning` that no signal could run, and the grade
-is withheld.
+The same shape is closed at a second exit as hardening. `get_dead_code_v2`'s
+fallback returns an empty list when the index it is given has no
+call-reference lookup at all, and that list carried no `signal_warning`, so
+`get_repo_health` would have graded the dead-code axis 100 from it. A loaded
+index always has the lookup, so no call through `get_repo_health` is known
+to reach that exit; it now says in `signal_warning` that no signal could run,
+so a caller that does reach it gets a withheld grade.
 
 ## [1.108.505] - 2026-11-29 - servers in different folders share one index-write lock
 
