@@ -3644,3 +3644,9 @@ The 1.108.502 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.503 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.503):** **a dead-code threshold judges the confidence it shows** (L-358): `get_dead_code_v2` compares `min_confidence` with the rounded confidence it publishes (0.67 now meets 0.67), and its call-graph-only mode applies the threshold and says in `signal_warning` when no candidate can reach it, so `get_repo_health` withholds the grade. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-29, release 1.108.507)
+
+The 1.108.504 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.504):** **a caller is found through an import alias** (L-360): an import edge keeps the aliases its statement wrote (`aliases: {local: imported}`) and `get_call_hierarchy` reads them in both directions; `PARSER_GENERATION` is 33, so an existing index re-parses once after the upgrade. Full text: `CHANGELOG.md`.
