@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### The observatory records a withheld composite as not measured (L-365)
+
+When `get_repo_health` withholds a repository's composite and grade because an
+axis could not be measured, the observatory recorder stored the composite as
+0.0. The repository's page then showed 0.0 / 100, its sparkline dropped to the
+bottom of the scale, and the leaderboard sorted it below every scored
+repository, as if it had scored zero. The same refusal-as-zero shape L-359
+fixed for the axes, one level up: the recorder read `composite` through
+`float(... or 0.0)`. Now a withheld composite is recorded as None. The page,
+the leaderboard tile and both RSS feeds say "not measured" with no "/ 100"
+beside it, and the page names the axes that could not be measured. The
+sparkline leaves the run out instead of drawing it at zero, and the
+leaderboard sorts an unmeasured repository after every measured one. A history written before this
+fix holds such a run as 0.0 beside grade None; the renderer reads that pair as
+not measured too, since a real 0.0 is always graded F, so the published
+history does not need rewriting.
+
 ## [1.108.507] - 2026-11-29 - a Rust use crate:: path reaches the file it names
 
 ### A Rust `use crate::` path reaches the file it names (L-362)

@@ -272,7 +272,9 @@ def append_run(
         "sha": sha,
         "summary": health.get("summary", ""),
         "grade": radar.get("grade", "?"),
-        "composite": float(radar.get("composite", 0.0) or 0.0),
+        # (L-365) A withheld composite is None and is recorded as None, the
+        # axis rule of L-359: 0.0 would sort and draw it as a zero score.
+        "composite": (None if radar.get("composite") is None else float(radar["composite"])),
         "total_files": int(health.get("total_files", 0) or 0),
         "total_symbols": int(health.get("total_symbols", 0) or 0),
         "runtime_evidence": has_runtime_evidence,

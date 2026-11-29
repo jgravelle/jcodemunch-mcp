@@ -82,7 +82,29 @@ def _grade_color(grade: str) -> str:
     return _GRADE_COLOR.get(grade, _GRADE_COLOR["?"])
 
 
-def _composite_color(composite: float) -> str:
+def measured_composite(run: dict) -> float | None:
+    """A run's composite, or None when the radar withheld it (L-365).
+
+    The recorder writes a withheld composite as None. A history written
+    before that fix holds it as 0.0 beside grade None, so a composite whose
+    grade is missing reads as not measured too: a real 0.0 is graded F.
+    """
+    value = run.get("composite")
+    if value is None or run.get("grade") in (None, "?"):
+        return None
+    return float(value)
+
+
+def _fmt_composite(value: float | None) -> str:
+    return "not measured" if value is None else f"{value:.1f}"
+
+
+def _fmt_grade(grade) -> str:
+    return "?" if grade is None else str(grade)
+
+
+def _composite_color(composite: float | None) -> str:
+    if composite is None: return _GRADE_COLOR["?"]
     if composite >= 90: return _GRADE_COLOR["A"]
     if composite >= 80: return _GRADE_COLOR["B"]
     if composite >= 70: return _GRADE_COLOR["C"]
@@ -128,14 +150,15 @@ def render_axis_bar(label: str, score: Optional[float]) -> str:
     )
 
 
-def render_sparkline(values: list[float], width: int = 120, height: int = 24) -> str:
+def render_sparkline(values: list[float | None], width: int = 120, height: int = 24) -> str:
     """Inline SVG sparkline of composite scores over time.
 
     Newest-first input is reversed so left-to-right reads oldest-to-newest.
+    A None (an unmeasured run, L-365) is left out rather than drawn at 0.
     """
-    if not values:
+    series = [v for v in reversed(values) if v is not None]
+    if not series:
         return ""
-    series = list(reversed(values))
     if len(series) == 1:
         # Degenerate one-point case: draw a horizontal dot at mid-height.
         x = width // 2
@@ -190,7 +213,7 @@ def render_repo_page(
             render_axis_bar(_AXIS_LABELS.get(key, key), None if score is None else float(score))
         )
 
-    composites = [float(r["composite"]) for r in history]
+    composites = [measured_composite(r) for r in history]
     spark = render_sparkline(composites, width=180, height=32)
 
     history_rows: list[str] = []
@@ -200,8 +223,8 @@ def render_repo_page(
             f'<tr>'
             f'<td><span class="muted">{_esc(_format_iso_date(r.get("timestamp", "")))}</span></td>'
             f'<td><code>{_esc(sha_short)}</code></td>'
-            f'<td><span class="grade" style="background:{_grade_color(r.get("grade","?"))};color:#fff">{_esc(r.get("grade","?"))}</span></td>'
-            f'<td style="font-variant-numeric:tabular-nums">{float(r.get("composite",0)):.1f}</td>'
+            f'<td><span class="grade" style="background:{_grade_color(r.get("grade","?"))};color:#fff">{_esc(_fmt_grade(r.get("grade")))}</span></td>'
+            f'<td style="font-variant-numeric:tabular-nums">{_fmt_composite(measured_composite(r))}</td>'
             f'</tr>'
         )
 
@@ -209,6 +232,22 @@ def render_repo_page(
 
     repo_url = getattr(repo, "url", "")
     grade_color = _grade_color(latest.get("grade", "?"))
+    latest_composite = measured_composite(latest)
+    # (L-365) No "/ 100" beside a composite that does not exist, and the
+    # radar's reason for withholding it is part of the answer.
+    scale_html = (
+        "" if latest_composite is None
+        else '<span class="muted" style="font-size:1.25rem"> / 100</span>'
+    )
+    withheld_html = ""
+    if latest_composite is None:
+        unmeasured = (health.get("radar") or {}).get("unmeasurable_axes") or []
+        names = ", ".join(str(_AXIS_LABELS.get(a) or a) for a in unmeasured)
+        reason = (
+            f"Withheld: {names} could not be measured." if names
+            else "Withheld: the radar could not measure every axis."
+        )
+        withheld_html = f'<div class="muted" style="font-size:0.85rem">{_esc(reason)}</div>'
 
     page = f"""<!doctype html>
 <html lang="en">
@@ -228,10 +267,11 @@ def render_repo_page(
 <div class="card" style="display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap">
   <div>
     <div class="muted" style="font-size:0.85rem">Composite</div>
-    <div style="font-size:2.25rem;font-weight:700;color:{_composite_color(latest['composite'])}">
-      {float(latest['composite']):.1f}<span class="muted" style="font-size:1.25rem"> / 100</span>
+    <div style="font-size:2.25rem;font-weight:700;color:{_composite_color(latest_composite)}">
+      {_fmt_composite(latest_composite)}{scale_html}
     </div>
-    <div><span class="grade" style="background:{grade_color};color:#fff;font-size:1rem">{_esc(latest.get('grade','?'))}</span></div>
+    {withheld_html}
+    <div><span class="grade" style="background:{grade_color};color:#fff;font-size:1rem">{_esc(_fmt_grade(latest.get('grade')))}</span></div>
   </div>
   <div style="flex:1 1 12rem;min-width:12rem">
     <div class="muted" style="font-size:0.85rem">Composite trend</div>
@@ -274,7 +314,7 @@ def _write_repo_feed(target_dir: Path, label: str, repo_url: str, history: list[
     """Per-repo RSS 2.0 feed of the last 24 runs."""
     items: list[str] = []
     for r in history[:24]:
-        title = f"{r.get('grade','?')} ({float(r.get('composite',0)):.1f}) at {(r.get('sha') or '')[:7]}"
+        title = f"{_fmt_grade(r.get('grade'))} ({_fmt_composite(measured_composite(r))}) at {(r.get('sha') or '')[:7]}"
         desc = _sax.escape(r.get("summary", ""))
         guid = f"{label}::{r.get('sha','')}::{r.get('timestamp','')}"
         # RFC 822 pubDate; fall back to current time if parsing fails.
@@ -311,14 +351,18 @@ def render_index_page(output_dir: Path, summaries: list[dict]) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     ok_summaries = [s for s in summaries if s.get("status") == "ok"]
     failed = [s for s in summaries if s.get("status") != "ok"]
-    ok_summaries.sort(key=lambda s: float(s.get("composite", 0)), reverse=True)
+    # (L-365) An unmeasured repository sorts after every measured one.
+    ok_summaries.sort(
+        key=lambda s: (measured_composite(s) is not None, measured_composite(s) or 0.0),
+        reverse=True,
+    )
 
     tiles: list[str] = []
     for s in ok_summaries:
         slug = s["slug"]
         label = s.get("label", slug)
-        composite = float(s.get("composite", 0))
-        grade = s.get("grade", "?")
+        composite = measured_composite(s)
+        grade = _fmt_grade(s.get("grade", "?"))
         history = []
         history_path = output_dir / slug / "history.json"
         if history_path.exists():
@@ -326,7 +370,7 @@ def render_index_page(output_dir: Path, summaries: list[dict]) -> None:
                 history = json.loads(history_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 history = []
-        composites = [float(r["composite"]) for r in history]
+        composites = [measured_composite(r) for r in history]
         spark = render_sparkline(composites, width=120, height=24)
         # Phase 7: presence of runtime evidence is rare in OSS observatory
         # checkouts (most repos haven't had OTel traces ingested), so the
@@ -346,9 +390,9 @@ def render_index_page(output_dir: Path, summaries: list[dict]) -> None:
             f'<span class="grade" style="background:{_grade_color(grade)};color:#fff">{_esc(grade)}</span>'
             f'</div>'
             f'<div style="display:flex;align-items:center;gap:0.75rem;margin-top:0.5rem">'
-            f'<span style="font-variant-numeric:tabular-nums;font-size:1.25rem;font-weight:600;color:{_composite_color(composite)}">{composite:.1f}</span>'
-            f'<span class="muted">/ 100</span>'
-            f'<span style="margin-left:auto">{spark}</span>'
+            f'<span style="font-variant-numeric:tabular-nums;font-size:1.25rem;font-weight:600;color:{_composite_color(composite)}">{_fmt_composite(composite)}</span>'
+            + ('' if composite is None else '<span class="muted">/ 100</span>')
+            + f'<span style="margin-left:auto">{spark}</span>'
             f'</div>'
             f'</a>'
         )
@@ -428,7 +472,7 @@ def render_index_feed(output_dir: Path, summaries: list[dict]) -> None:
             continue
         slug = s["slug"]
         label = s.get("label", slug)
-        title = f"{label}: {s.get('grade','?')} ({float(s.get('composite',0)):.1f})"
+        title = f"{label}: {_fmt_grade(s.get('grade'))} ({_fmt_composite(measured_composite(s))})"
         guid = f"{slug}::{s.get('sha','')}"
         items.append(
             f"<item>"
