@@ -113,7 +113,10 @@ def test_every_use_statement_is_its_own_edge():
     )
     edges = extract_imports(text, "src/returns.rs", "rust")
     specs = [e["specifier"] for e in edges]
-    assert specs == ["crate::pricing::compute_fee", "crate::shop", "std::fmt", "crate::tax"]
+    # (L-366) `cart::Cart` inside the braces is a path of its own.
+    assert specs == [
+        "crate::pricing::compute_fee", "crate::shop", "crate::shop::cart::Cart", "std::fmt", "crate::tax",
+    ]
     assert edges[0]["aliases"] == {"fee": "compute_fee"}
 
 
@@ -124,7 +127,9 @@ def test_every_use_statement_is_its_own_edge():
         ("pub(crate) use crate::pricing::compute_fee;\n", "crate::pricing::compute_fee"),
         ("mod inner {\n    use crate::pricing::compute_fee;\n}\n", "crate::pricing::compute_fee"),
         ("fn f() {\n\tuse crate::pricing::compute_fee;\n}\n", "crate::pricing::compute_fee"),
-        ("use crate::{\n    pricing::compute_fee,\n};\n", "crate"),
+        # (L-366) A path inside the braces is its own edge; it used to
+        # record `crate` and reach the crate root instead.
+        ("use crate::{\n    pricing::compute_fee,\n};\n", "crate::pricing::compute_fee"),
     ],
 )
 def test_each_spelling_of_a_use_statement_is_an_edge(text, spec):

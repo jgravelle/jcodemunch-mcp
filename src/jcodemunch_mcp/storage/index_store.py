@@ -721,7 +721,12 @@ INDEX_VERSION = 17
 #   ` as c` and a trailing `::*`. `files.imports` changes on UNCHANGED
 #   content (the generation-25 shape). The resolver half (`crate::`,
 #   `self::`, `super::` to a file) needs no re-parse.
-PARSER_GENERATION = 34
+# 35 (L-366): a path inside a Rust `use` brace group (`use crate::{a::b}`,
+#   nested groups included) is an edge of its own, where the whole tree
+#   recorded the specifier before the first brace. `files.imports` changes
+#   on UNCHANGED content (the generation-25 shape). The resolver half
+#   (sibling workspace crates, nested crates, lib.rs+main.rs) needs none.
+PARSER_GENERATION = 35
 
 
 @dataclass(frozen=True)
