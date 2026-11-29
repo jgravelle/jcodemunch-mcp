@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.506] - 2026-11-29 - the health radar scores no axis it could not measure
+
 ### The health radar scores no axis it could not measure (L-359)
 
 `get_repo_health` withholds its composite and grade when an axis could not be
