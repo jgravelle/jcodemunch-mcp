@@ -1,6 +1,12 @@
 {
-  "current": "1.108.508",
+  "current": "1.108.509",
   "entries": [
+    {
+      "version": "1.108.509",
+      "date": "2026-11-29",
+      "title": "a path inside a Rust use brace group reaches the file it names",
+      "summary": "A Rust import written inside braces, such as use crate::{pricing::compute_fee}, now links the file it names. Before, the whole group was read as an import of the crate root, so the named file showed no importer. Each path in a group, nested groups included, now counts on its own. Existing indexes re-read their Rust files once."
+    },
     {
       "version": "1.108.508",
       "date": "2026-11-29",

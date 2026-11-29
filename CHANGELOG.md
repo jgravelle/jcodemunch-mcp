@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.509] - 2026-11-29 - a path inside a Rust use brace group reaches the file it names
+
 ### A path inside a Rust `use` brace group reaches the file it names (L-366)
 
 1.108.507 resolved `use crate::pricing::compute_fee;` to `src/pricing.rs`,
