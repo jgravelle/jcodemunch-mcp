@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.515] - 2026-11-30 - a .svelte import reaches the rune module Vite loads for it
+
 ### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)
 
 Vite's default extension lookup loads `./lib/state.svelte` from
