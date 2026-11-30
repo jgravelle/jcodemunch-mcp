@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)
+
+`use grep_searcher::sink::Sink;` in ripgrep's `crates/printer` names the
+package `grep-searcher` in `crates/searcher/`, and reached no file: the
+resolver reads paths, and the crate name in a `use` is a `Cargo.toml` package
+name, not a path. A function called only from another member of the workspace
+had no importer. Now each member's `Cargo.toml` is read when the index loads,
+and a `use` whose first segment names a crate the importer's own package
+depends on gains an edge to the file the path names, or to that library's
+root. The crate name is the `[lib] name` when one is set, else the package
+name with `-` read as `_`, or the dependency's key when it renames with
+`package =` (in the member's own table, or in `[workspace.dependencies]`
+behind `workspace = true`). A file in a package's `tests/`, `benches/`,
+`examples/` or `src/bin/`, or its `src/main.rs`, reaches its own library by
+crate name, as Cargo builds it. The added edge is derived on every load and
+never stored, the shape Go module paths use.
+
+A name alone binds nothing: ripgrep's `crates/matcher` imports the registry
+crate `regex` while the member in `crates/regex/` is the package
+`grep-regex`, so only a dependency the importer declares counts. On ripgrep
+(pinned commit 3fce3b5b), use edges that reach a `.rs` file go from 174 to
+219, and files with an importer from 67 to 69. On syn and serde_json the 43
+and 17 new edges all come from integration tests and benches naming their
+own library. A withheld Rust file now keeps `find_dead_code`'s confidence
+cap, as a withheld Go or Kotlin file does, because a read from disk cannot
+replay these edges.
+
 ## [1.108.509] - 2026-11-29 - a path inside a Rust use brace group reaches the file it names
 
 ### A path inside a Rust `use` brace group reaches the file it names (L-366)

@@ -956,6 +956,16 @@ class CodeIndex:
             except Exception:
                 self.go_module_dirs = ()
                 logger.debug("go module edges unavailable", exc_info=True)
+        # (L-367) A Rust `use` of a sibling workspace crate
+        # (`use grep_searcher::Searcher`) gains an edge to the file it names,
+        # read through the members' `Cargo.toml` files, the same ADDED-edge
+        # shape.
+        if self.imports and self.source_root and "rust" in langs:
+            try:
+                from ..parser.imports import augment_rust_workspace_edges
+                augment_rust_workspace_edges(self.imports, self.source_root, self._source_file_set)
+            except Exception:
+                logger.debug("rust workspace edges unavailable", exc_info=True)
 
     def get_callers_by_name(self) -> dict[tuple[str, str], list[str]]:
         """Lazy reverse lookup: (caller_file, called_name) -> [symbol IDs].
