@@ -204,3 +204,167 @@ def test_the_added_edge_is_served_and_not_stored(tmp_path):
     assert any(e.get("rust_crate_of") for e in edges["served"])
     assert edges["stored"], "the file's written edges are stored"
     assert not any(e.get("rust_crate_of") for e in edges["stored"])
+
+
+# ------------------------------------------------- review round 1 (L-367)
+#
+# Each case below is one guard of the reader or the binding rule; the test
+# fails when that guard is removed (checked by mutation before review).
+
+SEARCHER = {
+    "crates/searcher/Cargo.toml": '[package]\nname = "grep-searcher"\n',
+    "crates/searcher/src/lib.rs": "pub mod sink;\n",
+    "crates/searcher/src/sink.rs": "pub trait Sink {}\n",
+}
+
+
+def _one(tmp_path, files, importer, target):
+    repo, store = _index(tmp_path, {**SEARCHER, **files})
+    return importer in _importers(repo, store, target)
+
+
+def test_a_registry_dependency_does_not_bind_to_a_member_of_its_name(tmp_path):
+    # `regex = "1"` is the registry crate even when a member is named `regex`.
+    assert not _one(tmp_path, {
+        "third/regex/Cargo.toml": '[package]\nname = "regex"\n',
+        "third/regex/src/lib.rs": "pub fn r() {}\n",
+        "a/Cargo.toml": '[package]\nname = "a"\n\n[dependencies]\nregex = "1"\n',
+        "a/src/lib.rs": "use regex::r;\n",
+    }, "a/src/lib.rs", "third/regex/src/lib.rs")
+
+
+def test_a_trailing_comment_is_not_read_as_a_rename(tmp_path):
+    files = {
+        "g/Cargo.toml": '[package]\nname = "grep"\n',
+        "g/src/lib.rs": "pub fn x() {}\n",
+        "p/Cargo.toml": (
+            '[package]\nname = "p"\n\n[dependencies]\n'
+            'grep = { path = "../g" } # formerly package = "grep-searcher", path = "../crates/searcher"\n'
+        ),
+        "p/src/lib.rs": "use grep::x;\n",
+    }
+    repo, store = _index(tmp_path, {**SEARCHER, **files})
+    assert "p/src/lib.rs" in _importers(repo, store, "g/src/lib.rs")
+    assert "p/src/lib.rs" not in _importers(repo, store, "crates/searcher/src/lib.rs")
+
+
+def test_a_table_inside_a_multi_line_string_is_not_read(tmp_path):
+    assert not _one(tmp_path, {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\ndescription = """\n'
+            '[dependencies]\ngrep-searcher = { path = "../crates/searcher" }\n"""\n'
+        ),
+        "cli/src/lib.rs": "use grep_searcher::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
+
+
+def test_an_escaped_quote_run_does_not_end_a_multi_line_string(tmp_path):
+    bs = chr(92)
+    assert not _one(tmp_path, {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\ndescription = """\nhas ' + bs + '""" inside\n'
+            '[dependencies]\ngrep-searcher = { path = "../crates/searcher" }\n"""\n'
+        ),
+        "cli/src/lib.rs": "use grep_searcher::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
+
+
+def test_a_table_inside_a_multi_line_array_is_not_read(tmp_path):
+    assert not _one(tmp_path, {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\nmetadata = [\n["dependencies"]\n]\n'
+            'grep-searcher = { path = "../crates/searcher" }\n'
+        ),
+        "cli/src/lib.rs": "use grep_searcher::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
+
+
+def test_a_multi_line_inline_table_keeps_its_rename(tmp_path):
+    assert _one(tmp_path, {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\n\n[dependencies]\nalias = {\n'
+            '  package = "grep-searcher",\n  path = "../crates/searcher",\n}\n'
+        ),
+        "cli/src/lib.rs": "use alias::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
+
+
+def test_a_package_name_that_disagrees_with_the_path_binds_nothing(tmp_path):
+    assert not _one(tmp_path, {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\n\n[dependencies]\n'
+            'alias = { package = "something-else", path = "../crates/searcher" }\n'
+        ),
+        "cli/src/lib.rs": "use alias::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
+
+
+def test_workspace_true_reads_the_nearest_workspace(tmp_path):
+    # The outer workspace gives `foo` a path; the inner, independent one takes
+    # `foo` from the registry. A member of the inner one binds nothing.
+    assert not _one(tmp_path, {
+        "Cargo.toml": (
+            '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\n'
+            'foo = { package = "grep-searcher", path = "crates/searcher" }\n'
+        ),
+        "inner/Cargo.toml": '[workspace]\nmembers = ["m"]\n\n[workspace.dependencies]\nfoo = "1"\n',
+        "inner/m/Cargo.toml": '[package]\nname = "m"\n\n[dependencies]\nfoo = { workspace = true }\n',
+        "inner/m/src/lib.rs": "use foo::sink::Sink;\n",
+    }, "inner/m/src/lib.rs", "crates/searcher/src/sink.rs")
+
+
+def test_a_library_at_the_package_root_never_reaches_build_rs(tmp_path):
+    files = {
+        "x/Cargo.toml": '[package]\nname = "x"\n\n[lib]\npath = "lib.rs"\n',
+        "x/lib.rs": "pub struct Thing;\n",
+        "x/build.rs": "fn main() {}\n",
+        "y/Cargo.toml": '[package]\nname = "y"\n\n[dependencies]\nx = { path = "../x" }\n',
+        "y/src/lib.rs": "use x::build::Thing;\n",
+    }
+    repo, store = _index(tmp_path, files)
+    assert "y/src/lib.rs" not in _importers(repo, store, "x/build.rs")
+    assert "y/src/lib.rs" in _importers(repo, store, "x/lib.rs")
+
+
+def test_a_file_naming_itself_through_its_crate_gains_no_edge(tmp_path):
+    repo, store = _index(tmp_path, {
+        "t/Cargo.toml": '[package]\nname = "tool"\n',
+        "t/src/lib.rs": "pub mod bin;\n",
+        "t/src/bin/tool.rs": "use tool::bin::tool;\nfn main() {}\n",
+    })
+    # Read the served edges: `find_importers` drops a file importing itself.
+    edges = _stored_and_served_edges(tmp_path, repo, store, "t/src/bin/tool.rs")["served"]
+    assert not any(e.get("rust_crate_of") for e in edges), edges
+
+
+def test_main_rs_benches_and_a_multi_file_example_reach_their_own_library(tmp_path):
+    repo, store = _index(tmp_path, {
+        "t/Cargo.toml": '[package]\nname = "tool"\n',
+        "t/src/lib.rs": "pub mod core;\n",
+        "t/src/core.rs": "pub fn run() {}\n",
+        "t/src/main.rs": "use tool::core::run;\nfn main() { run() }\n",
+        "t/benches/speed.rs": "use tool::core::run;\n",
+        "t/examples/demo/main.rs": "use tool::core::run;\nfn main() {}\n",
+    })
+    got = _importers(repo, store, "t/src/core.rs")
+    assert {"t/src/main.rs", "t/benches/speed.rs", "t/examples/demo/main.rs"} <= got
+
+
+def test_a_re_derive_replaces_the_added_edges_rather_than_adding_to_them():
+    from jcodemunch_mcp.parser.imports import RUST_CRATE_EDGE_KEY, augment_rust_workspace_edges
+
+    crates = {
+        "a": {"dir": "a", "package": "a", "crate": "a", "lib_file": "a/src/lib.rs",
+              "deps": {"b": {"package": None, "path": "../b", "workspace": False}}},
+        "b": {"dir": "b", "package": "b", "crate": "b", "lib_file": "b/src/lib.rs", "deps": {}},
+    }
+    files = frozenset({"a/src/lib.rs", "b/src/lib.rs", "b/src/m.rs"})
+    imports = {"a/src/lib.rs": [{"specifier": "b::m::X", "names": []}]}
+    assert augment_rust_workspace_edges(imports, "/unused", files, crates=crates) == 1
+    first = [dict(e) for e in imports["a/src/lib.rs"]]
+    # The member moved its module: the stale edge must go, not stay beside the new one.
+    files2 = frozenset({"a/src/lib.rs", "b/src/lib.rs"})
+    assert augment_rust_workspace_edges(imports, "/unused", files2, crates=crates) == 1
+    added = [e for e in imports["a/src/lib.rs"] if RUST_CRATE_EDGE_KEY in e]
+    assert [e["specifier"] for e in added] == ["../../b/src/lib.rs"]
+    assert any(e["specifier"] == "../../b/src/m.rs" for e in first)

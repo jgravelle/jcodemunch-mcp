@@ -3310,12 +3310,15 @@ def augment_go_module_edges(
 RUST_CRATE_EDGE_KEY = "rust_crate_of"
 
 _CARGO_DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
-_TOML_HEADER = re.compile(r"^\[\[?\s*(.+?)\s*\]\]?\s*(?:#.*)?$")
+_TOML_HEADER = re.compile(r"^\[\[?\s*(.+?)\s*\]\]?$")
 _TOML_KEYVAL = re.compile(
     r"^((?:[A-Za-z0-9_\-]+|\"[^\"]*\"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_\-]+|\"[^\"]*\"|'[^']*'))*)\s*=\s*(.*)$"
 )
 _TOML_STRING = re.compile(r"^(?:\"((?:[^\"\\]|\\.)*)\"|'([^']*)')")
-_TOML_INLINE_PACKAGE = re.compile(r"(?:^|[{,\s])package\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
+_TOML_INLINE_FIELD = {
+    name: re.compile(r"(?:^|[{,\s])" + name + r"\s*=\s*(?:\"((?:[^\"\\]|\\.)*)\"|'([^']*)')")
+    for name in ("package", "path")
+}
 _TOML_INLINE_WORKSPACE = re.compile(r"(?:^|[{,\s])workspace\s*=\s*true\b")
 
 
@@ -3350,22 +3353,69 @@ def _toml_string(value: str) -> Optional[str]:
     return m.group(1) if m.group(1) is not None else m.group(2)
 
 
+def _toml_strip_comment(text: str) -> str:
+    """`text` without a `#` comment that sits outside every string."""
+    quote: Optional[str] = None
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote is None:
+            if ch == "#":
+                return text[:i].rstrip()
+            if ch in "\"'":
+                quote = ch
+        elif ch == "\\" and quote == '"':
+            i += 2
+            continue
+        elif ch == quote:
+            quote = None
+        i += 1
+    return text
+
+
+def _toml_closes(text: str, quote: str) -> bool:
+    """Does `text` hold a closing `quote` (`\"\"\"` or `'''`) that no backslash escapes?"""
+    start = 0
+    while True:
+        k = text.find(quote, start)
+        if k == -1:
+            return False
+        if quote == "'''":
+            return True
+        slashes = 0
+        j = k - 1
+        while j >= 0 and text[j] == "\\":
+            slashes += 1
+            j -= 1
+        if slashes % 2 == 0:
+            return True
+        start = k + 1
+
+
+def _toml_inline(value: str, name: str) -> Optional[str]:
+    m = _TOML_INLINE_FIELD[name].search(value)
+    if not m:
+        return None
+    return m.group(1) if m.group(1) is not None else m.group(2)
+
+
 def _read_cargo_toml(text: str) -> dict:
     """(L-367) The parts of a `Cargo.toml` that name a crate, read line by line.
 
     Returns `{"package": str|None, "lib_name": str|None, "lib_path": str|None,
-    "workspace": bool, "deps": {key: (package|None, workspace: bool)},
-    "workspace_deps": {key: package|None}}`. A dependency's key is what a
-    `use` names (with `-` read as `_`) only when it renames with `package =`;
-    otherwise the key is the package name.
+    "workspace": bool, "deps": {key: {"package", "path", "workspace"}},
+    "workspace_deps": {key: {"package", "path"}}}`. A dependency's key is
+    what a `use` names (with `-` read as `_`) only when it renames with
+    `package =`; otherwise the key is the package name.
 
     A hand reader, not `tomllib`, so Python 3.10 and 3.11+ read the same
     edges. It reads only the forms Cargo writes for these keys: a `[table]`
     header (dotted and quoted keys included, `[target.'cfg(...)'.dependencies]`
-    too), `key = "string"`, `key = { inline table }` and a dotted key
-    (`grep.workspace = true`). A multi-line string or array is skipped
-    whole, so a `[` or `name =` inside one is not read as a header or a key.
-    Anything it cannot read adds nothing.
+    too), `key = "string"`, `key = { inline table }` (one line or several),
+    a dotted key (`grep.workspace = true`) and a `[dependencies.x]` table. A
+    comment is dropped before a value is read, and a multi-line string or
+    array is skipped whole, so a `[`, `name =` or `package =` inside one is
+    not read. Anything it cannot read adds nothing.
     """
     out: dict = {
         "package": None,
@@ -3378,6 +3428,7 @@ def _read_cargo_toml(text: str) -> dict:
     section: list[str] = []
     skip_until: Optional[str] = None
     depth = 0
+    pending: Optional[tuple[list[str], str]] = None
 
     def dep_table(parts: list[str]) -> tuple[Optional[str], list[str]]:
         # ("deps"|"workspace_deps", rest) when `parts` starts a dependency table.
@@ -3389,48 +3440,13 @@ def _read_cargo_toml(text: str) -> dict:
             return "workspace_deps", parts[2:]
         return None, []
 
-    def set_dep(kind: str, key: str, package: Optional[str], workspace: bool) -> None:
-        if kind == "deps":
-            prev_pkg, prev_ws = out["deps"].get(key, (None, False))
-            out["deps"][key] = (package or prev_pkg, workspace or prev_ws)
-        else:
-            out["workspace_deps"][key] = package or out["workspace_deps"].get(key)
+    def dep(kind: str, key: str) -> dict:
+        table = out[kind]
+        if key not in table:
+            table[key] = {"package": None, "path": None, "workspace": False}
+        return table[key]
 
-    for raw in text.splitlines():
-        line = raw.strip()
-        if skip_until is not None:
-            if skip_until in line:
-                skip_until = None
-            continue
-        if depth > 0:
-            depth += line.count("[") - line.count("]")
-            continue
-        if not line or line.startswith("#"):
-            continue
-        header = _TOML_HEADER.match(line)
-        if header:
-            section = _toml_key_parts(header.group(1))
-            if section == ["workspace"]:
-                out["workspace"] = True
-            kind, rest = dep_table(section)
-            if kind and len(rest) == 1:
-                set_dep(kind, rest[0], None, False)
-            continue
-        kv = _TOML_KEYVAL.match(line)
-        if not kv:
-            continue
-        key_parts = _toml_key_parts(kv.group(1))
-        value = kv.group(2).strip()
-        for quote in ('"""', "'''"):
-            if value.startswith(quote) and value.count(quote) == 1:
-                skip_until = quote
-        if skip_until is not None:
-            continue
-        if value.startswith("[") and value.count("[") > value.count("]"):
-            depth = value.count("[") - value.count("]")
-            continue
-        if not key_parts:
-            continue
+    def take(key_parts: list[str], value: str) -> None:
         if section == ["package"] and key_parts == ["name"]:
             out["package"] = _toml_string(value)
         elif section == ["lib"] and key_parts == ["name"]:
@@ -3439,24 +3455,72 @@ def _read_cargo_toml(text: str) -> dict:
             out["lib_path"] = _toml_string(value)
         kind, rest = dep_table(section)
         if kind is None:
-            continue
+            return
         full = rest + key_parts
         if not full:
-            continue
-        dep, attr = full[0], full[1:]
+            return
+        d, attr = dep(kind, full[0]), full[1:]
         if not attr:
             if value.startswith("{"):
-                m = _TOML_INLINE_PACKAGE.search(value)
-                package = (m.group(1) if m.group(1) is not None else m.group(2)) if m else None
-                set_dep(kind, dep, package, bool(_TOML_INLINE_WORKSPACE.search(value)))
-            else:
-                set_dep(kind, dep, None, False)
+                d["package"] = _toml_inline(value, "package") or d["package"]
+                d["path"] = _toml_inline(value, "path") or d["path"]
+                d["workspace"] = d["workspace"] or bool(_TOML_INLINE_WORKSPACE.search(value))
         elif attr == ["package"]:
-            set_dep(kind, dep, _toml_string(value), False)
+            d["package"] = _toml_string(value) or d["package"]
+        elif attr == ["path"]:
+            d["path"] = _toml_string(value) or d["path"]
         elif attr == ["workspace"]:
-            set_dep(kind, dep, None, value.startswith("true"))
-        else:
-            set_dep(kind, dep, None, False)
+            d["workspace"] = d["workspace"] or value.startswith("true")
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if skip_until is not None:
+            if _toml_closes(line, skip_until):
+                skip_until = None
+            continue
+        if pending is not None:
+            joined = pending[1] + " " + _toml_strip_comment(line)
+            if joined.count("{") > joined.count("}"):
+                pending = (pending[0], joined)
+                continue
+            take(pending[0], joined)
+            pending = None
+            continue
+        if depth > 0:
+            body = _toml_strip_comment(line)
+            depth += body.count("[") - body.count("]")
+            continue
+        if not line or line.startswith("#"):
+            continue
+        header = _TOML_HEADER.match(_toml_strip_comment(line))
+        if header:
+            section = _toml_key_parts(header.group(1))
+            if section == ["workspace"]:
+                out["workspace"] = True
+            kind, rest = dep_table(section)
+            if kind and len(rest) == 1:
+                dep(kind, rest[0])
+            continue
+        kv = _TOML_KEYVAL.match(line)
+        if not kv:
+            continue
+        key_parts = _toml_key_parts(kv.group(1))
+        value = kv.group(2).strip()
+        opened = next((q for q in ('"""', "'''") if value.startswith(q)), None)
+        if opened is not None:
+            if not _toml_closes(value[3:], opened):
+                skip_until = opened
+            continue
+        value = _toml_strip_comment(value)
+        if value.startswith("[") and value.count("[") > value.count("]"):
+            depth = value.count("[") - value.count("]")
+            continue
+        if not key_parts:
+            continue
+        if value.startswith("{") and value.count("{") > value.count("}"):
+            pending = (key_parts, value)
+            continue
+        take(key_parts, value)
     return out
 
 
@@ -3467,11 +3531,11 @@ def rust_workspace_crates(source_root: str, source_files) -> dict[str, dict]:
     directories that hold `.rs` files, and their ancestors, are read: a
     package with no Rust file here is reached by no `use`. A directory is
     root-relative POSIX, `""` for the root. Each value is `_read_cargo_toml`'s
-    record plus, for a `[package]`, `lib_file`, the library root (`src/lib.rs`
-    unless `[lib] path` says otherwise; None when that file is not indexed)
-    and `crate`, the name a `use` writes for it (`[lib] name`, else the
-    package name with `-` read as `_`). A manifest with no `[package]` (a
-    virtual workspace root) holds only `workspace_deps`.
+    record plus `dir` and, for a `[package]`, `lib_file`, the library root
+    (`src/lib.rs` unless `[lib] path` says otherwise; None when that file is
+    not indexed) and `crate`, the name a `use` writes for it (`[lib] name`,
+    else the package name with `-` read as `_`). A manifest with no
+    `[package]` (a virtual workspace root) holds only `workspace_deps`.
     """
     if not source_root:
         return {}
@@ -3493,6 +3557,7 @@ def rust_workspace_crates(source_root: str, source_files) -> dict[str, dict]:
         except OSError:
             continue
         rec = _read_cargo_toml(text)
+        rec["dir"] = d
         if rec["package"]:
             lib_rel = (rec["lib_path"] or "src/lib.rs").replace("\\", "/")
             lib_file = posixpath.normpath(posixpath.join(d, lib_rel) if d else lib_rel)
@@ -3500,6 +3565,18 @@ def rust_workspace_crates(source_root: str, source_files) -> dict[str, dict]:
             rec["crate"] = (rec["lib_name"] or rec["package"]).replace("-", "_")
         crates[d] = rec
     return crates
+
+
+def _rust_rel_dir(base: str, rel: Optional[str]) -> Optional[str]:
+    """`rel` (a manifest's `path =`) joined to `base`, root-relative; None above the root."""
+    if not rel:
+        return None
+    joined = posixpath.normpath(posixpath.join(base, rel.replace("\\", "/")) if base else rel.replace("\\", "/"))
+    if joined == ".":
+        return ""
+    if joined.startswith("../") or joined == ".." or posixpath.isabs(joined):
+        return None
+    return joined
 
 
 def augment_rust_workspace_edges(
@@ -3514,22 +3591,28 @@ def augment_rust_workspace_edges(
     and one is ADDED to the file the path names, the Go `go.mod` shape: the
     resolver stays path-only.
 
-    A `use` head binds to a member only through a dependency the importer's
-    own package declares (`[dependencies]`, `[dev-dependencies]`,
-    `[build-dependencies]`, and their `[target.'cfg(..)'.*]` forms), by the
-    member's crate name, or by the dependency's key when it renames with
-    `package =` (in the member's table, or in `[workspace.dependencies]`
-    behind `workspace = true`). ⚠ A name alone binds nothing: ripgrep's
-    `crates/matcher` imports the registry crate `regex` while the member in
-    `crates/regex/` is the package `grep-regex`. A file in a package's own
-    `tests/`, `benches/`, `examples/` or `src/bin/`, or its `src/main.rs`,
-    reaches the package's library by its crate name with no dependency.
+    ⚠ A `use` head binds only through a PATH dependency the importer's own
+    package declares (`[dependencies]`, `[dev-dependencies]`,
+    `[build-dependencies]`, and their `[target.'cfg(..)'.*]` forms), or one
+    taken with `workspace = true` from the nearest `[workspace.dependencies]`
+    that gives it a `path`. The path names the member's directory, so no
+    package name is matched to a directory: a registry dependency (ripgrep's
+    `crates/matcher` takes the registry crate `regex`, while the member in
+    `crates/regex/` is `grep-regex`) binds nothing even when a member of the
+    same name exists, which Cargo would replace only through a `[patch]` this
+    does not read. The name a `use` writes is the dependency's key when it
+    renames with `package =`, else the member's crate name; a `package =`
+    that disagrees with the member at that path binds nothing. A file in a
+    package's own `tests/`, `benches/`, `examples/` (a multi-file example
+    too) or `src/bin/`, or its `src/main.rs`, reaches the package's library
+    by its crate name with no dependency.
 
     The importer's package is the nearest directory at or above it with a
     `[package]`, so the root package owns a `[[bin]]` that lives outside any
     member (`crates/core/main.rs`). The longest prefix of the rest of the
-    path that names a module file of the library wins; a path that names
-    none is an item of the library root.
+    path that names a module file of the library wins (never the package's
+    `build.rs`, which a library at the package root would otherwise find);
+    a path that names none is an item of the library root.
 
     Added edges carry `RUST_CRATE_EDGE_KEY` and are removed and derived again
     on every call, and `written_imports` keeps them out of storage. Runs at
@@ -3537,18 +3620,20 @@ def augment_rust_workspace_edges(
     """
     if not imports:
         return 0
-    rs_files = [f for f in source_files if f.endswith(".rs")]
-    if not rs_files:
+    if not any(f.endswith(".rs") for f in source_files):
         return 0
     if crates is None:
         crates = rust_workspace_crates(source_root, source_files)
     packages = {d: c for d, c in crates.items() if c.get("package")}
-    by_package = {c["package"]: c for c in packages.values()}
-    workspace_deps: dict[str, Optional[str]] = {}
-    for d in sorted(crates, key=len):
-        if crates[d].get("workspace"):
-            workspace_deps = dict(crates[d].get("workspace_deps") or {})
-            break
+
+    def _nearest_workspace(d: str) -> Optional[dict]:
+        while True:
+            rec = crates.get(d)
+            if rec is not None and rec.get("workspace"):
+                return rec
+            if not d:
+                return None
+            d = posixpath.dirname(d)
 
     def _owner(path: str) -> Optional[dict]:
         d = posixpath.dirname(path)
@@ -3562,39 +3647,51 @@ def augment_rust_workspace_edges(
     def _names_for(pkg: dict) -> dict[str, dict]:
         # The crate names a file of `pkg` may write for a sibling member.
         names: dict[str, dict] = {}
-        for key, (package, in_workspace) in (pkg.get("deps") or {}).items():
-            if package is None and in_workspace:
-                package = workspace_deps.get(key)
-            if package is not None:
-                target = by_package.get(package)
-                if target is not None and target.get("lib_file"):
-                    names.setdefault(key.replace("-", "_"), target)
+        ws = None
+        for key, d in (pkg.get("deps") or {}).items():
+            package, member_dir = d.get("package"), _rust_rel_dir(pkg["dir"], d.get("path"))
+            if member_dir is None and d.get("workspace"):
+                if ws is None:
+                    ws = _nearest_workspace(pkg["dir"]) or {}
+                wd = (ws.get("workspace_deps") or {}).get(key) or {}
+                package = package or wd.get("package")
+                member_dir = _rust_rel_dir(ws.get("dir", ""), wd.get("path"))
+            if member_dir is None:
+                continue  # a registry or git dependency: no member here
+            target = packages.get(member_dir)
+            if target is None or not target.get("lib_file"):
                 continue
-            target = by_package.get(key)
-            if target is not None and target.get("lib_file"):
-                names.setdefault(target["crate"], target)
+            if (package or key) != target["package"]:
+                continue  # the manifest names another package at that path
+            use_name = key.replace("-", "_") if package else target["crate"]
+            names.setdefault(use_name, target)
         return names
 
     def _own_target(path: str, pkg: dict) -> bool:
         lib = pkg.get("lib_file")
         if not lib or path == lib:
             return False
-        root = _rust_crate_root(path, source_files)
-        if root is not None and _rust_target_dir(root, source_files):
+        if path == posixpath.join(posixpath.dirname(lib), "main.rs"):
             return True
-        return path == posixpath.join(posixpath.dirname(lib), "main.rs")
+        d = posixpath.dirname(path)
+        while d != pkg["dir"] and d:
+            if _rust_target_dir(d, source_files):
+                return True
+            d = posixpath.dirname(d)
+        return False
 
     def _target(pkg: dict, rest: list, importer: str) -> Optional[str]:
         lib = pkg["lib_file"]
         base = posixpath.dirname(lib)
+        build = posixpath.join(pkg["dir"], "build.rs") if pkg["dir"] else "build.rs"
         for k in range(len(rest), 0, -1):
             prefix = posixpath.join(base, *rest[:k]) if base else posixpath.join(*rest[:k])
             for cand in (prefix + ".rs", prefix + "/mod.rs"):
-                if cand in source_files:
+                if cand in source_files and cand != build:
                     return None if cand == importer else cand
         return None if lib == importer else lib
 
-    names_cache: dict[int, dict[str, dict]] = {}
+    names_cache: dict[str, dict[str, dict]] = {}
     added = 0
     for importer, edges in imports.items():
         if not edges or not importer.endswith(".rs"):
@@ -3605,9 +3702,9 @@ def augment_rust_workspace_edges(
         pkg = _owner(importer)
         if pkg is None:
             continue
-        if id(pkg) not in names_cache:
-            names_cache[id(pkg)] = _names_for(pkg)
-        names = dict(names_cache[id(pkg)])
+        if pkg["dir"] not in names_cache:
+            names_cache[pkg["dir"]] = _names_for(pkg)
+        names = dict(names_cache[pkg["dir"]])
         if _own_target(importer, pkg):
             names.setdefault(pkg["crate"], pkg)
         if not names:
@@ -3643,7 +3740,6 @@ def augment_rust_workspace_edges(
         if new:
             edges.extend(new.values())
     return added
-
 
 # Every key an index-time augmentation marks its added edges with.
 _DERIVED_EDGE_KEYS = (JVM_DECLARED_EDGE_KEY, GO_MODULE_EDGE_KEY, RUST_CRATE_EDGE_KEY)
