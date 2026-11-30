@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### A moved function keeps the imports it calls through an `as` name (L-373)
+
+`plan_refactoring`'s move matched an import's names against the moved body and
+never the names they were imported as, so a function calling `rnd()` through
+`use crate::pricing::{round as rnd};`, `from helpers import round_it as rnd` or
+`import { roundIt as rnd } from './helpers.js'` moved with no import for `rnd`
+and did not compile. Each recorded `as` name is now matched too. The line
+written for Python, JavaScript/TypeScript and Kotlin also dropped the `as`
+name, so a kept import still left the call unbound; it is written back now.
+A Java or Kotlin import was written with its type twice
+(`import java.util.List.List;`), because the specifier already ends in the
+type; it is written once. When an import carries a rename, a moved function
+keeps the bindings its body calls: `a` plain if the body calls `a`, and
+`a as b` if it calls `b`, whether the plain and the renamed import sit on one
+line or on two lines of the same module. An extract of several functions
+writes the union of what each body calls in Python, JavaScript/TypeScript and
+Rust. A Kotlin line holds one binding, so an extract whose functions need
+both `C` and `C as D` still writes one of them, as before. Scala `{a => b}` renames are not recorded by its
+extractor and are not covered (L-377).
+
 ### Every published language count is the count the registry ships
 
 The README said "79+ languages", the package summary and the Serena comparison
