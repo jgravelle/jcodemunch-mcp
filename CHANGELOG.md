@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)
+
+The `grep_searcher::{Searcher, Sink, ...}` group of the `use { ... }` in
+ripgrep's `crates/printer/src/json.rs` names the package `grep-searcher` in
+`crates/searcher/`, and reached no file: the resolver reads paths, and the
+crate name in a `use` is a `Cargo.toml` package name, not a path. A function
+used only from another member of the workspace had no importer through a
+`use`. Now each member's `Cargo.toml` is read when the index loads, and a
+`use` whose first segment names a path dependency of the importer's own
+package gains an edge to the file the path names, or to that library's root.
+The dependency's `path` (or, behind `workspace = true`, the path the nearest
+`[workspace.dependencies]` gives it) names the member's directory. The crate
+name is the `[lib] name` when one is set, else the package name with `-`
+read as `_`, or the dependency's key when it renames with `package =`.
+`[build-dependencies]` reach `build.rs` alone, and each dependency table is
+read on its own, so a key's `path` in one table never binds it in another. A file in a package's own
+`tests/`, `benches/`, `examples/` or `src/bin/`, or its `src/main.rs`,
+reaches its own library by crate name, as Cargo builds it; a module of the
+library naming its own crate does not. The added edge is derived on every
+load and never stored, the shape Go module paths use.
+
+A name alone binds nothing. ripgrep's `crates/matcher` imports the registry
+crate `regex` while the member in `crates/regex/` is the package
+`grep-regex`, and a registry dependency stays unbound even when a member of
+the same package name exists. A comment, a brace or bracket inside a string,
+and a multi-line string or array in a manifest are not read as a table or a
+rename. On ripgrep (pinned commit 3fce3b5b), use edges that reach a `.rs`
+file go from 174 to 219, and files with an importer from 67 to 69. Four of
+the 45 new edges come from `use` lines inside `/*! ... */` doc blocks of
+`crates/printer/src/lib.rs` and `crates/searcher/src/lib.rs`, which the
+extractor reads as imports (L-370). On syn and serde_json the 43 and 17 new
+edges all come from integration tests and benches naming their own library.
+A withheld Rust file now keeps `find_dead_code`'s confidence cap, as a
+withheld Go or Kotlin file does, because a read from disk cannot replay these
+edges. A call by full path with no `use` (`grep_matcher::Matcher::find(..)`)
+and `extern crate` still reach no file (L-371).
+
 ## [1.108.509] - 2026-11-29 - a path inside a Rust use brace group reaches the file it names
 
 ### A path inside a Rust `use` brace group reaches the file it names (L-366)
