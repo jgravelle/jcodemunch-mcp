@@ -11,6 +11,8 @@ hir_def::{..} }` and its importers of the `cfg` crate and `hir_def::nameres`,
 and tokio's `benches/fs.rs` lost its `tokio_util::codec` import. The group may
 now hold comments, which are blanked before it is read. A body stops at the
 next `use` keyword, so a long run of lines with no `;` costs one pass.
+`PARSER_GENERATION` is 36, so an existing index re-parses its Rust files once
+and gains the edges it had dropped. Reported and fixed by @goranai (#1629).
 
 ### A Rust `use` that names an item by its full path is matched by that name (L-368)
 

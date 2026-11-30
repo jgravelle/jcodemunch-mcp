@@ -151,6 +151,12 @@ _JVM_DECLARED_TYPE = re.compile(
 # and the match then retries every split of every comment (exponential). The
 # body stops at the next `use` keyword, which no statement holds, so a run of
 # lines with no `;` costs one pass and not one pass per `use`.
+#
+# Two limits. A nested block comment (`/* a /* b */ c */`, legal Rust) is
+# not read as one: the inner `*/` closes it, so text after it can become
+# a path (`use crate::{a, /* x /* y */ tax::rate}; */ b};` gives
+# `crate::tax::rate`). A block comment longer than 1000 characters is not
+# matched, and that statement makes no edge, as before.
 _RUST_COMMENT = re.compile(r"""//[^\n]*|/\*(?:[^*]|\*(?!/)){0,1000}\*/""")
 _RUST_USE = re.compile(
     r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+"""

@@ -14,6 +14,7 @@ import time
 import pytest
 
 from jcodemunch_mcp.parser.imports import extract_imports, resolve_specifier
+from jcodemunch_mcp.storage.index_store import PARSER_GENERATION
 
 FILES = {"src/lib.rs", "src/pricing.rs", "src/tax.rs", "src/returns.rs"}
 
@@ -93,3 +94,9 @@ def test_hostile_input_of_50kb_is_read_in_linear_time(unit):
     start = time.perf_counter()
     _edges(text)
     assert time.perf_counter() - start < 2.0
+
+
+def test_an_existing_index_re_parses_its_rust_files():
+    # `files.imports` changes on unchanged content, so an index built before
+    # the fix keeps the dropped edges unless the generation moves (#1629).
+    assert PARSER_GENERATION >= 36
