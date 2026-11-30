@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### The managed watcher's log is rotated at a fixed size on every platform (#1627)
+
+`watch-install` let the service manager append the watcher's output to files
+nothing rotated: launchd's `StandardOutPath` and `StandardErrorPath`
+(`watch.log`, `watch.err`), the systemd unit's `append:` to the same two files,
+and on Windows a `--log-file watch-all.log` the pythonw trampoline opened for
+append. @mmashwani found a `watch.err` of 1.23 GB and about 9.7 million lines on
+macOS, most of them routine notices; the systemd and Windows sinks had the same
+defect. Every service now runs `python -m jcodemunch_mcp.service_log --log
+<file> watch-all`, which imports only the standard library, captures stdout,
+stderr and uncaught exceptions before the server module loads, and writes one
+`watch-service.log` that rotates at 10 MiB and keeps three older segments,
+created readable by the user's account only on Linux and macOS. A failure while
+the watcher starts reaches that log, and the newest lines are always in the
+current segment. The service managers write no file of their own (the systemd
+unit sends output to the journal; the plist names none), and on Windows the
+trampoline's child writes to a pipe its parent copies into the same log, so
+one process owns the rotation. An install from before keeps its unbounded log
+until `watch-install` is run again, and `watch-status` warns when it reads one.
+SECURITY.md's background-behavior section states the cap, and a test binds it
+to the constants.
+
 ## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
 
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)

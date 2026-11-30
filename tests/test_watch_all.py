@@ -57,7 +57,9 @@ def test_discover_deduplicates(tmp_path, monkeypatch):
 def test_exec_cmd_uses_current_interpreter():
     cmd = service_installer._exec_cmd()
     assert cmd[0].endswith("python") or cmd[0].endswith("python.exe") or "python" in cmd[0].lower()
-    assert cmd[1:] == ["-m", "jcodemunch_mcp", "watch-all"]
+    # #1627: the service runs the watcher through the bounded log entry.
+    assert cmd[1:4] == ["-m", "jcodemunch_mcp.service_log", "--log"]
+    assert cmd[-1] == "watch-all"
 
 
 def test_systemd_unit_path_under_home():

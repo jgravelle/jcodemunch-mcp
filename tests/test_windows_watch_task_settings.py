@@ -28,7 +28,10 @@ import pytest
 from jcodemunch_mcp import service_installer as si
 
 _NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
-_EXEC = [r"C:\Program Files\Python 3\python.exe", "-m", "jcodemunch_mcp", "watch-all"]
+_EXEC = [
+    r"C:\Program Files\Python 3\python.exe", "-m", "jcodemunch_mcp.service_log",
+    "--log", r"C:\Users\u\.code-index\logs\watch-service.log", "watch-all",
+]
 
 
 def _parsed(xml_text: str) -> ET.Element:
@@ -59,7 +62,9 @@ class TestTaskXml:
         exec_ = self._xml().find("t:Actions/t:Exec", _NS)
 
         assert exec_.findtext("t:Command", namespaces=_NS) == f'"{_EXEC[0]}"'
-        assert exec_.findtext("t:Arguments", namespaces=_NS).startswith("-m jcodemunch_mcp watch-all --log-file ")
+        assert exec_.findtext("t:Arguments", namespaces=_NS) == (
+            r"-m jcodemunch_mcp.service_log --log C:\Users\u\.code-index\logs\watch-service.log watch-all"
+        )
 
     def test_markup_in_the_interpreter_path_cannot_break_the_document(self):
         with patch.object(si, "_exec_cmd", lambda: [r"C:\a&b<c>\python.exe", "-m", "jcodemunch_mcp", "watch-all"]):

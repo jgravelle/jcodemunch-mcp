@@ -355,15 +355,23 @@ present:
   `launchctl bootstrap gui/$UID <plist>`.
 * **Windows (Task Scheduler entry):** task named `jcodemunch-watch` under
   the current user, configured to run at logon. It starts
-  `pythonw.exe -m jcodemunch_mcp watch-all --log-file <~/.code-index/logs/watch-all.log>`
+  `pythonw.exe -m jcodemunch_mcp.service_log --log <~/.code-index/logs/watch-service.log> watch-all`
   (`python.exe` when no `pythonw.exe` sits beside the interpreter). That
   process starts one `python.exe` child with no console window, which is the
-  watcher; it ends when the task ends.
+  watcher, and copies the child's output into the log; it ends when the task
+  ends.
 
-The service runs `jcodemunch-mcp watch-all`, which performs no network I/O.
-It writes to the per-repo SQLite stores under `~/.code-index/` and to its log
-under `~/.code-index/logs/` (`watch.log`/`watch.err` on Linux and macOS,
-`watch-all.log` on Windows), which is appended to and not rotated.
+On every platform the service runs `python -m jcodemunch_mcp.service_log
+--log <file> watch-all`, which performs no network I/O. It writes to the
+per-repo SQLite stores under `~/.code-index/` and to one log,
+`~/.code-index/logs/watch-service.log`. The log is rotated at 10 MiB and three
+older segments are kept (`watch-service.log.1` to `.3`), so it never holds more
+than 40 MiB; on Linux and macOS the files are created readable by your account
+only. The service manager writes no log file of its own: the systemd unit sends
+the process's output to the journal, and the launchd plist names no output
+file. A service installed before this (logging to `watch.log`/`watch.err` or
+`watch-all.log`, appended to and not rotated) keeps that behavior until
+`watch-install` is run again; `watch-status` says so.
 
 ---
 
