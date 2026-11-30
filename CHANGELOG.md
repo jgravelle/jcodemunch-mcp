@@ -14,6 +14,50 @@ next `use` keyword, so a long run of lines with no `;` costs one pass.
 `PARSER_GENERATION` is 36, so an existing index re-parses its Rust files once
 and gains the edges it had dropped. Reported and fixed by @goranai (#1629).
 
+### A large `JCODEMUNCH_INDEX_CACHE_TTL` no longer kills the idle timer (L-376)
+
+The idle timer added in 1.108.512 (#1626) waited for the whole TTL in one
+`threading.Timer`. A wait past about 49.7 days on Windows, or a TTL of `inf`,
+raised `OverflowError` inside the timer thread, so the thread ended at once and
+a TTL that large never released an idle index. No single wait is longer than
+one day now; a timer that fires before the expiry finds nothing stale and arms
+again. A TTL under a day behaves exactly as before. Found while fixing the
+same timer in jdocmunch (#221, @mmashwani).
+
+## [1.108.512] - 2026-11-30 - an idle process lets go of its index
+
+### `JCODEMUNCH_INDEX_CACHE_TTL` releases an idle index without waiting for another call (#1626)
+
+The idle TTL swept the index cache only inside a cache read or write, so the
+process the setting was added for, a stdio server that served a session and was
+then left running, kept its hydrated index for good: nothing ever called the
+cache again. @mmashwani showed it with a weakref: past the TTL the index was
+still alive, and it went only when a later read swept it. The sweep was
+access-only by design, on the reasoning that a leaked process makes no calls;
+that holds for a process that never loaded an index, and not for one that did.
+With a positive TTL, each process now keeps one daemon timer, set for the
+earliest expiry in the cache, which drops what has gone stale, re-arms for the
+next expiry and stops once the cache is empty. A hit before expiry still
+refreshes the interval. Unset, zero, negative or invalid values start no thread,
+so a default install is unchanged; SECURITY.md's background-behavior section
+describes the timer.
+
+### The watcher builds its hash cache without loading a symbol (#1628)
+
+Each time a watcher started, or rebuilt its hash cache after a failed reindex,
+it called `load_index` to read two values, `file_hashes` and `source_root`.
+That decodes every symbol row and fills the process cache, although both are
+meta fields the selective view copies exactly. @mmashwani measured it on an
+85.2 MiB index: 0.583 s and about 358 MiB peak RSS through `load_index`,
+against 0.096 s and about 55 MiB through the selective view, which returned the
+same values. `_stored_git_head` in the same module already asked the selective
+view first. Both reads now go through one helper that opens the selective view
+and falls back to `load_index` only when no view can be opened, and a test
+fails if any function in `watcher.py` calls `load_index` without first asking
+for the view.
+
+## [1.108.511] - 2026-11-30 - a Rust use that names an item by its full path is matched by that name
+
 ### A Rust `use` that names an item by its full path is matched by that name (L-368)
 
 `use crate::pricing::compute_fee;` is recorded with the whole path as its
