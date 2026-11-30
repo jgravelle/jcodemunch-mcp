@@ -9203,27 +9203,40 @@ def _resolve_serve_endpoint(args) -> "tuple[str, str, int]":
 def _log_file_handler(log_path: Path) -> logging.Handler:
     """The handler for a configured log file.
 
-    ⚠ #1627: under the managed watcher service (`service_log`), a
-    `log_file` key or `JCODEMUNCH_LOG_FILE` (which the installer forwards into
-    the unit and the plist) would otherwise give the service a second file
-    nothing rotates. There it gets a size-bounded log of its own; everywhere
-    else a configured log file behaves as before. "Under the service" includes
-    the Windows trampoline's child, whose stderr is a pipe to the parent: it
-    is told by `SERVICE_ENV`, not by its own streams. A configured file that IS
-    the service log is written through stderr, so one process owns it.
+    ⚠ #1627: under the managed watcher service (`service_log`) the configured
+    file is NOT opened. Its records go to stderr, which the service captures
+    into its own size-bounded log, so that log has exactly one writer.
+    "Under the service" includes the Windows trampoline's child, whose stderr
+    is a pipe to the parent: it is told by `SERVICE_ENV`, not by its own
+    streams. Everywhere else a configured log file behaves as before.
+
+    ⚠⚠ Review round 4: rotating the configured file instead was wrong. A
+    `log_file` key or `JCODEMUNCH_LOG_FILE` is global, so an MCP server started
+    by the editor holds a plain `FileHandler` on the same file; the service's
+    rotation was refused by that handle, emptied the file in place and erased
+    the other process's lines (Windows), or renamed its open file out from
+    under it (POSIX). A file another process may write is not ours to rotate.
     """
-    from .service_log import BoundedLog, service_log_path
+    from .service_log import service_log_path
+
+    if service_log_path() is None:
+        return logging.FileHandler(log_path)
+    return logging.StreamHandler()
+
+
+def _log_file_ignored_by_service(log_path: Path) -> Optional[Path]:
+    """The service log, when the service is running and `log_path` is another file."""
+    from .service_log import service_log_path
 
     service_log = service_log_path()
     if service_log is None:
-        return logging.FileHandler(log_path)
+        return None
     try:
-        same = log_path.resolve() == service_log.resolve()
+        if log_path.resolve() == service_log.resolve():
+            return None
     except OSError:
-        same = False
-    if same:
-        return logging.StreamHandler()
-    return logging.StreamHandler(BoundedLog(log_path))
+        logger.debug("could not compare the log file with the service log", exc_info=True)
+    return service_log
 
 
 def _setup_logging(args) -> None:
@@ -9243,6 +9256,14 @@ def _setup_logging(args) -> None:
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
         handlers=handlers,
     )
+    if log_file:
+        service_log = _log_file_ignored_by_service(Path(log_file).expanduser())
+        if service_log is not None:
+            logging.getLogger(__name__).warning(
+                "log file %s is not written under the login service; its records are in %s",
+                log_file,
+                service_log,
+            )
 
     extra_ext = os.environ.get("JCODEMUNCH_EXTRA_EXTENSIONS", "")
     if extra_ext:

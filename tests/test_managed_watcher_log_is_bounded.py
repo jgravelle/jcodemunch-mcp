@@ -297,7 +297,9 @@ def test_the_cut_counts_bytes_not_characters(tmp_path):
         assert p.stat().st_size <= 100, p
 
 
-def test_a_configured_log_file_is_bounded_under_the_service(tmp_path, monkeypatch):
+def test_a_configured_log_file_is_not_opened_under_the_service(tmp_path, monkeypatch):
+    # Round 4: the file is global, so another jcodemunch process may hold it;
+    # under the service its records go to stderr, which the service captures.
     import logging
 
     from jcodemunch_mcp import server
@@ -309,20 +311,61 @@ def test_a_configured_log_file_is_bounded_under_the_service(tmp_path, monkeypatc
     # The Windows trampoline's child: no sink of its own, only the marker the
     # service set before starting it (review round 2).
     monkeypatch.setenv(sl.SERVICE_ENV, str(service))
-    h = server._log_file_handler(target)
-    try:
-        assert isinstance(h, logging.StreamHandler) and isinstance(h.stream, sl.BoundedLog)
-    finally:
-        h.stream.close()
-    # A configured file that IS the service log goes through stderr: one writer.
-    h_same = server._log_file_handler(service)
-    assert type(h_same) is logging.StreamHandler and not isinstance(h_same.stream, sl.BoundedLog)
+    for path in (target, service):
+        h = server._log_file_handler(path)
+        assert type(h) is logging.StreamHandler and not isinstance(h.stream, sl.BoundedLog)
+    assert not target.exists()
+    assert server._log_file_ignored_by_service(target) == service
+    assert server._log_file_ignored_by_service(service) is None
     monkeypatch.delenv(sl.SERVICE_ENV)
+    assert server._log_file_ignored_by_service(target) is None
     h2 = server._log_file_handler(target)
     try:
         assert type(h2) is logging.FileHandler  # outside the service: unchanged
     finally:
         h2.close()
+
+
+def test_the_service_leaves_a_shared_log_file_to_its_other_writer(tmp_path):
+    # Round 4, at the entry point: the real `service_log.main` and the real
+    # `_setup_logging`, with a configured file an editor's MCP server already
+    # holds open. The service must never open it, so the other process's
+    # lines come through untouched.
+    import logging
+
+    shared = tmp_path / "jcodemunch.log"
+    other = logging.FileHandler(shared)
+    other.setFormatter(logging.Formatter("%(message)s"))
+    other.emit(logging.makeLogRecord({"msg": "mcp early"}))
+    other.flush()
+    before = shared.read_bytes()
+    service = tmp_path / "watch-service.log"
+    code = (
+        "import sys, types, logging; from jcodemunch_mcp import service_log as s;"
+        ""
+        "import jcodemunch_mcp.cli_entry as c;"
+        "from jcodemunch_mcp import server\n"
+        "def run(argv):\n"
+        "    server._setup_logging(types.SimpleNamespace(log_level='INFO', log_file=sys.argv[2]))\n"
+        "    log = logging.getLogger('jcodemunch_mcp.watcher')\n"
+        "    [log.warning('watcher line %04d', i) for i in range(60)]\n"
+        "c.cli = run;"
+        "sys.exit(s.main(['--log', sys.argv[1], 'watch-all']))"
+    )
+    try:
+        r = _run(["-c", code, str(service), str(shared)], tmp_path)
+        assert r.returncode == 0, r.stderr
+        other.emit(logging.makeLogRecord({"msg": "mcp late"}))
+        other.flush()
+    finally:
+        other.close()
+    assert shared.read_text(encoding="utf-8").splitlines() == ["mcp early", "mcp late"]
+    assert not list(tmp_path.glob("jcodemunch.log.*"))
+    segs = _segments(service)
+    current = service.read_text(encoding="utf-8")
+    assert "watcher line 0059" in current
+    everything = "".join(p.read_text(encoding="utf-8") for p in segs)
+    assert f"log file {shared} is not written under the login service" in everything
 
 
 def test_the_service_entry_marks_the_processes_it_starts(tmp_path):
@@ -479,64 +522,6 @@ def test_a_full_rotation_still_drops_the_oldest(tmp_path):
     assert path.with_name("w.log.2").read_text(encoding="utf-8") == "gen-1\n"
     assert path.with_name("w.log.3").read_text(encoding="utf-8") == "gen-2\n"
     assert not list(tmp_path.glob("*.rotating"))
-
-
-def test_the_trampoline_parent_releases_a_configured_log_file(tmp_path):
-    # Round 3: the pythonw parent ran _setup_logging first and held its own
-    # BoundedLog on a configured log_file, so the child became a second writer.
-    import logging
-
-    sl = _sl()
-    sink = sl.BoundedLog(tmp_path / "watch-service.log", max_bytes=10_000, backups=1)
-    configured = sl.BoundedLog(tmp_path / "user.log", max_bytes=10_000, backups=1)
-    handler = logging.StreamHandler(configured)
-    handler.setFormatter(logging.Formatter("FMT %(message)s"))
-    sink_handler = logging.StreamHandler(sink)
-    root = logging.getLogger()
-    root.addHandler(handler)
-    root.addHandler(sink_handler)
-    try:
-        windowless._release_configured_log_files(sink)
-        assert handler not in root.handlers and sink_handler in root.handlers
-        assert configured._fh.closed
-        added = [h for h in root.handlers if getattr(h, "stream", None) is sink and h is not sink_handler]
-        assert len(added) == 1 and added[0].formatter is handler.formatter
-    finally:
-        for h in list(root.handlers):
-            if getattr(h, "stream", None) in (sink, configured):
-                root.removeHandler(h)
-        sink.close()
-
-
-@pytest.mark.skipif(os.name != "nt", reason="the two-writer refusal is a Windows rename rule")
-def test_with_the_parent_released_the_child_rotates_the_configured_file(tmp_path):
-    sl = _sl()
-    target = tmp_path / "user.log"
-    parent = sl.BoundedLog(target, max_bytes=1000, backups=2)
-    parent.write("parent started\n")
-    import logging
-
-    handler = logging.StreamHandler(parent)
-    root = logging.getLogger()
-    root.addHandler(handler)
-    sink = sl.BoundedLog(tmp_path / "watch-service.log", max_bytes=10_000, backups=1)
-    try:
-        windowless._release_configured_log_files(sink)
-    finally:
-        for h in list(root.handlers):
-            if getattr(h, "stream", None) in (sink, parent):
-                root.removeHandler(h)
-    code = (
-        "import sys; from jcodemunch_mcp.service_log import BoundedLog;"
-        "log = BoundedLog(sys.argv[1], max_bytes=1000, backups=2);"
-        "[log.write(f'child line {i:04d}\\n') for i in range(500)]; log.close()"
-    )
-    r = _run(["-c", code, str(target)], tmp_path)
-    sink.close()
-    assert r.returncode == 0, r.stderr
-    segs = _segments(target)
-    assert len(segs) == 3, segs
-    assert all(p.stat().st_size <= 1000 for p in segs), [(p.name, p.stat().st_size) for p in segs]
 
 
 # The status readers themselves, not a mock of them.

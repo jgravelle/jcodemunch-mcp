@@ -25,8 +25,10 @@ even that is refused (a memory-mapped file), a line that would pass the cap is
 dropped. A write never raises and never waits on itself, because on Windows an
 exception there would end the watcher and a hang is never restarted. A
 `log_file` key or `JCODEMUNCH_LOG_FILE`, which the installer forwards into the
-service, gets a bounded log of its own under the service, including in the
-Windows trampoline's child, rather than a second unrotated file.
+service, is not opened under the service, including in the Windows
+trampoline's child: those records go to `watch-service.log`, with one warning
+naming the file. That file is global, so an MCP server the editor starts may
+be writing it, and rotating it there erased that server's lines.
 The service managers write no file of their own (the systemd unit sends output
 to the journal; the plist names none), and on Windows the trampoline's child
 writes to a pipe its parent copies into the same log, so one process owns the

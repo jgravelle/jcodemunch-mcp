@@ -155,7 +155,8 @@ def run_with_hidden_console(argv: list[str], default_log_file: Path) -> Optional
 
     sink = active_sink()
     if sink is not None and log_file is None:
-        _release_configured_log_files(sink)
+        # A configured log file is never opened under the service (server.
+        # _log_file_handler), so the child has no second writer to meet.
         proc = spawn_hidden(cmd, subprocess.PIPE)
         if proc.stdout is not None:
             pump(proc.stdout, sink)
@@ -165,36 +166,6 @@ def run_with_hidden_console(argv: list[str], default_log_file: Path) -> Optional
     with open(log_path, "ab") as log:
         proc = spawn_hidden(cmd, log)
         return proc.wait()
-
-
-def _release_configured_log_files(sink) -> None:
-    """Close this process's handlers on a configured log file before the child opens it.
-
-    ⚠ #1627 round 3: `_setup_logging` ran here first, so with a `log_file`
-    set this parent held its own `BoundedLog` on that file for the watcher's
-    whole life. The child then opened a second one on the same path: every
-    rotation the child tried was refused by the parent's handle, and each
-    process counted only its own bytes, so the cap no longer held. This
-    process does nothing but pump once the child starts, so the child becomes
-    the file's only writer, and the parent's own records go to `sink`.
-    """
-    import logging
-
-    from .service_log import BoundedLog
-
-    root = logging.getLogger()
-    for handler in list(root.handlers):
-        stream = getattr(handler, "stream", None)
-        if isinstance(stream, BoundedLog) and stream is not sink:
-            root.removeHandler(handler)
-            try:
-                stream.close()
-            except Exception:
-                logger.debug("could not close a configured log file", exc_info=True)
-            replacement = logging.StreamHandler(sink)
-            replacement.setFormatter(handler.formatter)
-            replacement.setLevel(handler.level)
-            root.addHandler(replacement)
 
 
 def spawn_hidden(cmd: list[str], log) -> subprocess.Popen:
