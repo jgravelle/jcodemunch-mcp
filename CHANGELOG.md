@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.511] - 2026-11-30 - a Rust use that names an item by its full path is matched by that name
+
 ### A Rust `use` that names an item by its full path is matched by that name (L-368)
 
 `use crate::pricing::compute_fee;` is recorded with the whole path as its
