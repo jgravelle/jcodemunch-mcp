@@ -94,3 +94,21 @@ def test_the_written_line_keeps_static(imp, line):
     from jcodemunch_mcp.tools.plan_refactoring import _format_import_line
 
     assert _format_import_line(imp, "java") == line
+
+
+def test_the_stored_records_are_not_marked(repo):
+    # The mark goes on a copy; the index's own records keep no `static` key.
+    from jcodemunch_mcp.storage.sqlite_store import SQLiteIndexStore
+
+    name, store = repo
+    _needed(repo, "fee", "src/shop/Fees2.java")
+    owner, repo_name = name.split("/", 1)
+    index = SQLiteIndexStore(base_path=store).load_index(owner, repo_name)
+    assert all("static" not in imp for imp in index.imports["src/shop/Fees.java"])
+
+
+def test_a_kotlin_import_is_written_as_before():
+    from jcodemunch_mcp.tools.plan_refactoring import _format_import_line
+
+    imp = {"specifier": "kotlin.math.max", "names": ["max"]}
+    assert _format_import_line(imp, "kotlin") == "import kotlin.math.max"
