@@ -844,13 +844,24 @@ async def test_retry_refreshes_hashes_when_the_failed_attempt_already_saved(tmp_
     fail_after_save = True
     fail_cache_reload = False
     real_load = type(store).load_index
+    real_open = type(store).open_selective
 
+    # The hash cache reads through `open_selective` first and `load_index` only
+    # as its fallback (#1628), so the one-shot reload failure is injected on
+    # whichever of the two the reload reaches first.
     def load_index(self, *args, **kwargs):
         nonlocal fail_cache_reload
         if fail_cache_reload:
             fail_cache_reload = False
             raise RuntimeError("post-save cache reload failed")
         return real_load(self, *args, **kwargs)
+
+    def open_selective(self, *args, **kwargs):
+        nonlocal fail_cache_reload
+        if fail_cache_reload:
+            fail_cache_reload = False
+            raise RuntimeError("post-save cache reload failed")
+        return real_open(self, *args, **kwargs)
 
     def post_save_failure(**kwargs):
         nonlocal fail_after_save, fail_cache_reload
@@ -879,11 +890,13 @@ async def test_retry_refreshes_hashes_when_the_failed_attempt_already_saved(tmp_
     monkeypatch.setattr(watcher, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(watcher, "index_folder", post_save_failure)
     monkeypatch.setattr(type(store), "load_index", load_index)
+    monkeypatch.setattr(type(store), "open_selective", open_selective)
     monkeypatch.setattr(watcher, "_safe_awatch", events)
     await watcher._watch_single(
         str(root), 200, False, storage, None, False,
         skip_initial_index=True, quiet=True, context_providers=False,
     )
+    assert fail_cache_reload is False, "the injected reload failure never fired"
     index = store.load_index(owner, name)
     assert index is not None
     assert {symbol["name"] for symbol in index.symbols} == {"before"}
