@@ -3686,3 +3686,9 @@ The 1.108.509 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.510 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.510):** **a Rust use of a sibling workspace crate reaches the file it names** (L-367): each member's `Cargo.toml` is read when the index loads, and a `use` naming a path dependency's crate gains an edge to the file it names, derived on every load and never stored. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-30, release 1.108.514)
+
+The 1.108.511 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.511):** **a Rust use that names an item by its full path is matched by that name** (L-368): a `::` path's last segment is its stem, so `use crate::pricing::compute_fee;` is found by `find_references`/`check_references` and kept by a `plan_refactoring` move; one `parser.imports.specifier_stem` replaces four copies. Full text: `CHANGELOG.md`.
