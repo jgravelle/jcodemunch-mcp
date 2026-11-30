@@ -151,7 +151,7 @@ def test_a_timer_that_cannot_start_does_not_fail_the_put(monkeypatch, caplog):
 
 def test_a_timer_that_keeps_failing_logs_its_traceback_once(monkeypatch, caplog):
     monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "30")
-    monkeypatch.setattr(store, "_idle_timer_start_failed", False)
+    monkeypatch.setattr(store, "_idle_timer_start_failed", False, raising=False)
 
     def refuse(self):
         raise RuntimeError("can't start new thread")
