@@ -8,6 +8,19 @@ A `plan_refactoring` move of a Java method that calls a statically imported memb
 
 The move now reads which of the file's Java imports are `import static` from the file itself, with the extractor's own patterns, and writes them back with `static`. A static wildcard moves with the body, as a Rust glob does (L-368). The stored import records are unchanged, so no re-index is needed and `PARSER_GENERATION` does not move. Plain type imports are written as before.
 
+### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)
+
+Vite's default extension lookup loads `./lib/state.svelte` from
+`state.svelte.ts` or `state.svelte.js` when no `state.svelte` component
+exists, and Svelte names those files as rune modules. The resolver treated
+`.svelte` as an exact filename and tried nothing else, so the import resolved
+to nothing and `get_dependency_graph`, `find_importers` and the other graph
+tools dropped a real edge, relative or through an alias such as `$lib`. A
+`.svelte` specifier now tries the exact component first, then `.svelte.js`,
+then `.svelte.ts`, the order Vite picks them in, and a missing module is still
+no edge. Python and Ruby importers are unchanged. Thanks to @mmashwani for the
+report and the Vite fixture that measured the order.
+
 ## [1.108.514] - 2026-11-30 - a moved function keeps the imports it calls by another name
 
 ### A moved function keeps the imports it calls through an `as` name (L-373)
