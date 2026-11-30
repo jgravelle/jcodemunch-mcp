@@ -2513,6 +2513,18 @@ _JS_SPECIFIER_REWRITES = {
     ".cjs": (".cts",),
 }
 
+# (#1638) Svelte rune modules are `.svelte.js` / `.svelte.ts` files, and Vite's
+# default extension lookup loads one for a specifier that names `./x.svelte`
+# when no `x.svelte` component exists. These are tried AFTER the exact path, in
+# the order Vite picks them, so a component still wins and a missing module is
+# no edge. Unlike `_JS_SPECIFIER_REWRITES` the specifier's own file is a real
+# candidate (a component), so the suffix is appended, never swapped. Skipped
+# for an importer with its own forms (Python, Ruby), whose language never
+# loads a Svelte module.
+_SPECIFIER_SUFFIX_FALLBACKS = {
+    ".svelte": (".js", ".ts"),
+}
+
 # ---------------------------------------------------------------------------
 # PSR-4 namespace resolution (PHP / Composer)
 # ---------------------------------------------------------------------------
@@ -2673,6 +2685,9 @@ def _candidates(base: str, own: tuple[str, ...] = ()) -> list[str]:
         stem = base[: -len(ext)]
         for e in _JS_SPECIFIER_REWRITES[ext]:
             cands.append(stem + e)
+    elif ext in _SPECIFIER_SUFFIX_FALLBACKS:
+        if not own:
+            cands.extend(base + e for e in _SPECIFIER_SUFFIX_FALLBACKS[ext])
     elif ext not in _ALL_EXTENSIONS:
         # Dotted basename: TS/JS convention (`*.service`, `*.decorator`,
         # `*.module`, `*.spec`, etc.). Treat the whole `base` as a stem.
