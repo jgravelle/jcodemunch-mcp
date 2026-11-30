@@ -338,7 +338,6 @@ def test_the_service_leaves_a_shared_log_file_to_its_other_writer(tmp_path):
     other.setFormatter(logging.Formatter("%(message)s"))
     other.emit(logging.makeLogRecord({"msg": "mcp early"}))
     other.flush()
-    before = shared.read_bytes()
     service = tmp_path / "watch-service.log"
     code = (
         "import sys, types, logging; from jcodemunch_mcp import service_log as s;"

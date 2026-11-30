@@ -373,7 +373,8 @@ rotating, and lines that still do not fit are
 dropped, so the cap holds then too. If a log file is configured (`log_file`, or
 `JCODEMUNCH_LOG_FILE`, which the installer copies into the service), the
 service does not open that file: its records go to `watch-service.log`, and
-one warning there names the file it skipped. The configured file stays as it
+a warning there names the file it skipped (on Windows both the task's
+process and the watcher write it). The configured file stays as it
 was for every other jcodemunch process that writes it, such as an MCP server
 your editor starts. The service manager writes no log file of its own: the
 systemd unit sends the process's output to the journal, and the launchd plist
