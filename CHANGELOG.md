@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.514] - 2026-11-30 - a moved function keeps the imports it calls by another name
+
 ### A moved function keeps the imports it calls through an `as` name (L-373)
 
 `plan_refactoring`'s move matched an import's names against the moved body and
