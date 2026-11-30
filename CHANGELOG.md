@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### A `//` or `/* */` comment inside a Rust `use` group no longer drops the statement
+
+`_RUST_USE` read the group as word characters, braces, commas and whitespace,
+so the first `/` of a comment ended the match and the whole statement made no
+edge: rust-analyzer's `crates/hir/src/lib.rs` lost its `pub use { cfg::..,
+hir_def::{..} }` and its importers of the `cfg` crate and `hir_def::nameres`,
+and tokio's `benches/fs.rs` lost its `tokio_util::codec` import. The group may
+now hold comments, which are blanked before it is read. A body stops at the
+next `use` keyword, so a long run of lines with no `;` costs one pass.
+
 ## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
 
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)

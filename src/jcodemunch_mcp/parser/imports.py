@@ -140,8 +140,22 @@ _JVM_DECLARED_TYPE = re.compile(
 # indented `use` (inside a `mod` block or a function) are imports too. Group 1
 # is the indent: an indented `self::`/`super::` path is relative to an inline
 # module the resolver cannot see, so the extractor drops it.
+#
+# A `//` or `/* */` comment inside a brace group (`use a::{b, // note` then
+# `c};`) is part of the statement: the group text may hold one, and
+# `_RUST_COMMENT` blanks it before the group is read. Before, the first `/`
+# ended the match and the whole statement made no edge.
+#
+# Each comment is matched through a lookahead and a back-reference, so it is
+# taken whole or not at all: a plain `//[^\n]*` or `/\*.*?\*/` can end early
+# and the match then retries every split of every comment (exponential). The
+# body stops at the next `use` keyword, which no statement holds, so a run of
+# lines with no `;` costs one pass and not one pass per `use`.
+_RUST_COMMENT = re.compile(r"""//[^\n]*|/\*(?:[^*]|\*(?!/)){0,1000}\*/""")
 _RUST_USE = re.compile(
-    r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+([\w::{},\s*]+)\s*;""", re.MULTILINE
+    r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+"""
+    r"""((?:(?!(?<!\w)use\b)[\w::{},\s*]|(?=(//[^\n]*))\3|(?=(/\*(?:[^*]|\*(?!/)){0,1000}\*/))\4)+)\s*;""",
+    re.MULTILINE,
 )
 
 # C/C++/ObjC: #include <foo>  or  #include "foo"
@@ -1326,7 +1340,7 @@ def _extract_rust_imports(content: str) -> list[dict]:
 
     for m in _RUST_USE.finditer(content):
         indented = bool(m.group(1))
-        tree("", re.sub(r"\s+", " ", m.group(2)).strip())
+        tree("", re.sub(r"\s+", " ", _RUST_COMMENT.sub(" ", m.group(2))).strip())
     return edges
 
 
