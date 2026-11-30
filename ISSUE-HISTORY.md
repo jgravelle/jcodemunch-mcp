@@ -3662,3 +3662,9 @@ The 1.108.505 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.506 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.506):** **the health radar scores no axis it could not measure** (L-359): an axis in `unmeasurable_axes` carries `score: null` and `measured: false`, `partial_composite` is the mean of the measured axes, `diff_health_radar` reports no delta for it, and the observatory records `null` and draws "not measured"; a withheld composite recorded as 0.0 is L-365. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-30, release 1.108.510)
+
+The 1.108.507 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.507):** **a Rust use crate:: path reaches the file it names** (L-362): a `crate::`/`self::`/`super::` path resolves to its module file from the crate root, and every `use` is its own edge; `PARSER_GENERATION` is 34. Full text: `CHANGELOG.md`.
