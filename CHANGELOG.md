@@ -18,11 +18,14 @@ created readable by the user's account only on Linux and macOS. Once the
 package has imported, a failure while the watcher starts reaches that log, and
 the newest lines are always in the current segment; a cut counts UTF-8 bytes,
 so a non-ASCII path cannot carry a segment past the cap. A rotation that is
-refused (on Windows, while another process has the file open) empties the
-current segment in place instead, and a write never raises, because on Windows
-an exception there would end the watcher. A `log_file` key or
-`JCODEMUNCH_LOG_FILE`, which the installer forwards into the service, gets a
-bounded log of its own under the service rather than a second unrotated file.
+refused (on Windows, while another process has the current segment open)
+touches no older segment and empties the current one in place instead; where
+even that is refused (a memory-mapped file), a line that would pass the cap is
+dropped. A write never raises and never waits on itself, because on Windows an
+exception there would end the watcher and a hang is never restarted. A
+`log_file` key or `JCODEMUNCH_LOG_FILE`, which the installer forwards into the
+service, gets a bounded log of its own under the service, including in the
+Windows trampoline's child, rather than a second unrotated file.
 The service managers write no file of their own (the systemd unit sends output
 to the journal; the plist names none), and on Windows the trampoline's child
 writes to a pipe its parent copies into the same log, so one process owns the

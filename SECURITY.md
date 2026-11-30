@@ -367,9 +367,11 @@ per-repo SQLite stores under `~/.code-index/` and to one log,
 `~/.code-index/logs/watch-service.log`. The log is rotated at 10 MiB and three
 older segments are kept (`watch-service.log.1` to `.3`), so it never holds more
 than 40 MiB; on Linux and macOS the files are created readable by your account
-only. If a log file is configured (`log_file`, or `JCODEMUNCH_LOG_FILE`,
-which the installer copies into the service), the service writes that file with
-the same rotation. The service manager writes no log file of its own: the
+only. While another program holds the current file open on Windows, the log
+empties it in place instead of rotating, and lines that still do not fit are
+dropped, so the cap holds then too. If a log file is configured (`log_file`, or
+`JCODEMUNCH_LOG_FILE`, which the installer copies into the service), the
+service writes that file with the same rotation. The service manager writes no log file of its own: the
 systemd unit sends the process's output to the journal, and the launchd plist
 names no output file. A failure before the `jcodemunch_mcp` package imports
 (for example an interpreter rebuilt without it) therefore reaches the journal

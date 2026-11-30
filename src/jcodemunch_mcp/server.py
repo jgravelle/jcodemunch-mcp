@@ -9207,13 +9207,23 @@ def _log_file_handler(log_path: Path) -> logging.Handler:
     `log_file` key or `JCODEMUNCH_LOG_FILE` (which the installer forwards into
     the unit and the plist) would otherwise give the service a second file
     nothing rotates. There it gets a size-bounded log of its own; everywhere
-    else a configured log file behaves as before.
+    else a configured log file behaves as before. "Under the service" includes
+    the Windows trampoline's child, whose stderr is a pipe to the parent: it
+    is told by `SERVICE_ENV`, not by its own streams. A configured file that IS
+    the service log is written through stderr, so one process owns it.
     """
-    from .service_log import BoundedLog, active_sink
+    from .service_log import BoundedLog, service_log_path
 
-    if active_sink() is not None:
-        return logging.StreamHandler(BoundedLog(log_path))
-    return logging.FileHandler(log_path)
+    service_log = service_log_path()
+    if service_log is None:
+        return logging.FileHandler(log_path)
+    try:
+        same = log_path.resolve() == service_log.resolve()
+    except OSError:
+        same = False
+    if same:
+        return logging.StreamHandler()
+    return logging.StreamHandler(BoundedLog(log_path))
 
 
 def _setup_logging(args) -> None:

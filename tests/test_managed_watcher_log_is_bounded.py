@@ -304,18 +304,133 @@ def test_a_configured_log_file_is_bounded_under_the_service(tmp_path, monkeypatc
 
     sl = _sl()
     target = tmp_path / "configured.log"
-    monkeypatch.setattr(sl, "active_sink", lambda: object())
+    service = tmp_path / "watch-service.log"
+    monkeypatch.setattr(sl, "active_sink", lambda: None)
+    # The Windows trampoline's child: no sink of its own, only the marker the
+    # service set before starting it (review round 2).
+    monkeypatch.setenv(sl.SERVICE_ENV, str(service))
     h = server._log_file_handler(target)
     try:
         assert isinstance(h, logging.StreamHandler) and isinstance(h.stream, sl.BoundedLog)
     finally:
         h.stream.close()
-    monkeypatch.setattr(sl, "active_sink", lambda: None)
+    # A configured file that IS the service log goes through stderr: one writer.
+    h_same = server._log_file_handler(service)
+    assert type(h_same) is logging.StreamHandler and not isinstance(h_same.stream, sl.BoundedLog)
+    monkeypatch.delenv(sl.SERVICE_ENV)
     h2 = server._log_file_handler(target)
     try:
         assert type(h2) is logging.FileHandler  # outside the service: unchanged
     finally:
         h2.close()
+
+
+def test_the_service_entry_marks_the_processes_it_starts(tmp_path):
+    path = tmp_path / "w.log"
+    code = (
+        "import os, sys; from jcodemunch_mcp import service_log as s;"
+        "sys.argv[1:] = ['--log', sys.argv[1], '--version'];"
+        "import jcodemunch_mcp.cli_entry as c;"
+        "c.cli = lambda argv: print('marker=' + os.environ.get(s.SERVICE_ENV, ''));"
+        "sys.exit(s.main(sys.argv[1:]))"
+    )
+    r = _run(["-c", code, str(path)], tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert f"marker={path}" in path.read_text(encoding="utf-8")
+
+
+def test_a_nested_write_is_dropped_not_deadlocked(tmp_path):
+    # sys.unraisablehook writing from a __del__ while the outer write holds the lock.
+    import threading
+
+    sl = _sl()
+    log = sl.BoundedLog(tmp_path / "w.log", max_bytes=10_000, backups=1)
+    real_write = log._fh.write
+
+    def reenter(text):
+        log.write("nested\n")
+        log.flush()
+        return real_write(text)
+
+    log._fh.write = reenter
+    t = threading.Thread(target=log.write, args=("outer\n",), daemon=True)
+    t.start()
+    t.join(10)
+    assert not t.is_alive(), "write deadlocked on its own lock"
+    log._fh.write = real_write
+    log.write("after\n")
+    log.close()
+    assert (tmp_path / "w.log").read_text(encoding="utf-8") == "outer\nafter\n"
+
+
+def _seed_segments(path, backups):
+    for n in range(backups, 0, -1):
+        path.with_name(f"{path.name}.{n}").write_text(f"gen-{n}\n", encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename a file another process holds")
+def test_a_held_current_segment_costs_no_backup(tmp_path):
+    sl = _sl()
+    path = tmp_path / "w.log"
+    _seed_segments(path, 3)
+    log = sl.BoundedLog(path, max_bytes=200, backups=3)
+    holder = open(path, "rb")
+    try:
+        for i in range(200):
+            log.write(f"line {i:04d}\n")
+    finally:
+        holder.close()
+    log.close()
+    for n in (1, 2, 3):
+        assert path.with_name(f"w.log.{n}").read_text(encoding="utf-8") == f"gen-{n}\n", n
+    assert path.stat().st_size <= 200
+    assert not path.with_name("w.log.rotating").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename or truncate a mapped file")
+def test_a_mapped_segment_never_passes_the_cap(tmp_path):
+    import mmap
+
+    sl = _sl()
+    path = tmp_path / "w.log"
+    log = sl.BoundedLog(path, max_bytes=100, backups=2)
+    log.write("x" * 90 + "\n")
+    fh = open(path, "rb")
+    m = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+    try:
+        for i in range(200):
+            assert log.write(f"line {i:04d}\n") > 0
+        assert path.stat().st_size <= 100
+    finally:
+        m.close()
+        fh.close()
+    log.write("after the map\n")
+    log.close()
+    assert path.stat().st_size <= 100
+    assert path.read_text(encoding="utf-8").endswith("after the map\n")
+
+
+def test_a_held_older_segment_does_not_stop_rotation(tmp_path, monkeypatch):
+    # An older segment that cannot move: the rotation still happens, the
+    # staged segment is dropped rather than kept, and no extra file remains.
+    sl = _sl()
+    path = tmp_path / "w.log"
+    _seed_segments(path, 2)
+    log = sl.BoundedLog(path, max_bytes=50, backups=2)
+    real_replace = sl.os.replace
+
+    def refuse_older(src, dst):
+        if str(src).endswith(".1"):
+            raise PermissionError(32, "held")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(sl.os, "replace", refuse_older)
+    for i in range(20):
+        log.write(f"line {i:04d}\n")
+    log.close()
+    assert not path.with_name("w.log.rotating").exists()
+    assert sorted(p.name for p in _segments(path)) == ["w.log", "w.log.1", "w.log.2"]
+    assert path.stat().st_size <= 50
 
 
 # The status readers themselves, not a mock of them.
