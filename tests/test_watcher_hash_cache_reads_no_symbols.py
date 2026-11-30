@@ -7,7 +7,8 @@ meta fields a selective view copies exactly (`storage/selective.py`
 55 MiB on an 85.2 MiB index. `_stored_git_head` in the same module already
 asked the selective view first. The property here: in `watcher.py`, every
 `load_index` call is the fallback of an `open_selective` call in the same
-function, so the next per-event read inherits the cheap path.
+function, inside an `if <view> is None:` fallback, so the next per-event read
+inherits the cheap path.
 """
 
 from __future__ import annotations
@@ -77,27 +78,47 @@ def test_no_index_reads_as_none(tmp_path):
     assert watcher._stored_hash_basis(store, "local", "nothing-here") is None
 
 
+def _is_none_test(test) -> bool:
+    """`x is None` (the shape a selective-view fallback takes)."""
+    return (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Is)
+        and isinstance(test.comparators[0], ast.Constant)
+        and test.comparators[0].value is None
+    )
+
+
 def _unguarded_full_loads(source: str) -> list[str]:
-    """Functions that call `load_index` with no `open_selective` call in the
-    same function body (nested functions are their own scope)."""
+    """Functions with a `load_index` call that is not the fallback of an
+    `open_selective` call: the function must call `open_selective`, and every
+    `load_index` call must sit inside an `if <x> is None:` body. Nested
+    functions are their own scope."""
     tree = ast.parse(source)
     found = []
 
     def calls(fn, attr):
+        """(call, guarded) for each call of `attr` in fn's own body."""
         out = []
-        stack = list(fn.body)
+        stack = [(n, False) for n in fn.body]
         while stack:
-            node = stack.pop()
+            node, guarded = stack.pop()
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 continue
             if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == attr:
-                out.append(node)
-            stack.extend(ast.iter_child_nodes(node))
+                out.append((node, guarded))
+            if isinstance(node, ast.If) and _is_none_test(node.test):
+                stack.extend((n, True) for n in node.body)
+                stack.extend((n, guarded) for n in node.orelse)
+                stack.append((node.test, guarded))
+                continue
+            stack.extend((c, guarded) for c in ast.iter_child_nodes(node))
         return out
 
     for fn in ast.walk(tree):
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if calls(fn, "load_index") and not calls(fn, "open_selective"):
+            loads = calls(fn, "load_index")
+            if loads and (not calls(fn, "open_selective") or not all(g for _, g in loads)):
                 found.append(fn.name)
     return sorted(found)
 
@@ -110,14 +131,28 @@ def test_every_watcher_full_load_is_a_selective_fallback():
     "src,expected",
     [
         ("def f(s):\n    return s.load_index('o', 'n')\n", ["f"]),
-        ("def f(s):\n    v = s.open_selective('o', 'n')\n    return v or s.load_index('o', 'n')\n", []),
         (
-            "def outer(s):\n    s.open_selective('o', 'n')\n"
+            "def f(s):\n    v = s.open_selective('o', 'n')\n"
+            "    if v is None:\n        v = s.load_index('o', 'n')\n    return v\n",
+            [],
+        ),
+        (
+            "def f(s):\n    v = s.open_selective('o', 'n')\n    return s.load_index('o', 'n')\n",
+            ["f"],
+        ),
+        (
+            "def f(s):\n    v = s.open_selective('o', 'n')\n"
+            "    if v is None:\n        pass\n    else:\n        v = s.load_index('o', 'n')\n",
+            ["f"],
+        ),
+        (
+            "def outer(s):\n    v = s.open_selective('o', 'n')\n"
+            "    if v is None:\n        v = s.load_index('o', 'n')\n"
             "    def inner():\n        return s.load_index('o', 'n')\n",
             ["inner"],
         ),
     ],
-    ids=["bare", "fallback", "nested-scope"],
+    ids=["bare", "fallback", "unconditional-after-view", "else-branch", "nested-scope"],
 )
 def test_the_ratchet_sees_a_bare_full_load(src, expected):
     # Non-vacuity: the reported shape (a closure calling load_index alone) is named.
