@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### `JCODEMUNCH_INDEX_CACHE_TTL` releases an idle index without waiting for another call (#1626)
+
+The idle TTL swept the index cache only inside a cache read or write, so the
+process the setting was added for, a stdio server that served a session and was
+then left running, kept its hydrated index for good: nothing ever called the
+cache again. @mmashwani showed it with a weakref: past the TTL the index was
+still alive, and it went only when a later read swept it. The sweep was
+access-only by design, on the reasoning that a leaked process makes no calls;
+that holds for a process that never loaded an index, and not for one that did.
+With a positive TTL, each process now keeps one daemon timer, set for the
+earliest expiry in the cache, which drops what has gone stale, re-arms for the
+next expiry and stops once the cache is empty. A hit before expiry still
+refreshes the interval. Unset, zero, negative or invalid values start no thread,
+so a default install is unchanged; SECURITY.md's background-behavior section
+describes the timer.
+
 ## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
 
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)

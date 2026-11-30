@@ -512,10 +512,13 @@ def _cache_ttl_seconds() -> float:
 def _evict_idle_locked(ttl: float, now: float) -> int:
     """Drop entries untouched for longer than ttl. Caller holds _cache_lock.
 
-    Swept on access rather than by a timer thread: a leaked process makes no
-    calls, so it needs no timer to stay small, and adding a thread to every
-    server to solve a problem caused by too many servers would be perverse.
-    The memory is released on the next call from ANY caller in the process.
+    Run on every cache access AND by the idle timer below. ⚠ #1626
+    (@mmashwani): this used to run on access only, on the reasoning that "a
+    leaked process makes no calls, so it needs no timer to stay small". That
+    holds for a process that never loaded an index and fails for the one that
+    matters: a leaked stdio server served its session first, so its index is
+    already hydrated, and since nothing calls it again, an access-only sweep
+    never runs and the TTL released nothing.
     """
     if ttl <= 0:
         return 0
@@ -523,6 +526,48 @@ def _evict_idle_locked(ttl: float, now: float) -> int:
     for key in stale:
         _index_cache.pop(key, None)
     return len(stale)
+
+
+# The idle timer (#1626). At most ONE per process, and none at all unless the
+# TTL is positive, so a default install starts no thread. It is set for the
+# earliest expiry in the cache; when it fires it evicts what is stale and sets
+# itself for the next expiry, and it stops once the cache is empty. A hit only
+# moves an expiry LATER, so the timer already set fires early, finds nothing
+# stale and re-arms. Guarded by _cache_lock.
+_IDLE_TIMER_NAME = "jcodemunch-index-cache-ttl"
+_idle_timer: Optional[threading.Timer] = None
+_idle_timer_due = 0.0
+
+
+def _arm_idle_timer_locked(ttl: float, now: float) -> None:
+    """Set the idle timer for the earliest expiry, or stop it. Caller holds _cache_lock."""
+    global _idle_timer, _idle_timer_due
+    if ttl <= 0 or not _index_cache:
+        if _idle_timer is not None:
+            _idle_timer.cancel()
+            _idle_timer = None
+        return
+    due = min(e.last_used for e in _index_cache.values()) + ttl
+    if _idle_timer is not None and _idle_timer.is_alive() and _idle_timer_due <= due:
+        return
+    if _idle_timer is not None:
+        _idle_timer.cancel()
+    timer = threading.Timer(max(0.0, due - now) + 0.01, _idle_timer_fired)
+    timer.daemon = True
+    timer.name = _IDLE_TIMER_NAME
+    _idle_timer, _idle_timer_due = timer, due
+    timer.start()
+
+
+def _idle_timer_fired() -> None:
+    global _idle_timer
+    with _cache_lock:
+        if _idle_timer is threading.current_thread():
+            _idle_timer = None
+        now = time.monotonic()
+        ttl = _cache_ttl_seconds()
+        _evict_idle_locked(ttl, now)
+        _arm_idle_timer_locked(ttl, now)
 
 
 def _cache_get(owner: str, name: str, mtime_ns: int, branch: str = "") -> Optional["CodeIndex"]:
@@ -548,11 +593,13 @@ def _cache_put(
     key = (owner, name, branch)
     now = time.monotonic()
     with _cache_lock:
-        _evict_idle_locked(_cache_ttl_seconds(), now)
+        ttl = _cache_ttl_seconds()
+        _evict_idle_locked(ttl, now)
         _index_cache[key] = _CacheEntry(mtime_ns, code_index, now, meta)
         _index_cache.move_to_end(key)
         while len(_index_cache) > _CACHE_MAX_SIZE:
             _index_cache.popitem(last=False)
+        _arm_idle_timer_locked(ttl, now)
 
 
 # ── Content generation (BACKLOG row 3, fix 1) ──────────────────────
@@ -1002,6 +1049,7 @@ def _cache_clear() -> None:
     """
     with _cache_lock:
         _index_cache.clear()
+        _arm_idle_timer_locked(0.0, time.monotonic())  # an empty cache needs no idle timer
 
 
 def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
