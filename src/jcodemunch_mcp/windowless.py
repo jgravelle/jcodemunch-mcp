@@ -145,20 +145,39 @@ def run_with_hidden_console(argv: list[str], default_log_file: Path) -> Optional
     if console is None:
         return None
     args, log_file = child_argv(list(argv))
+    cmd = [str(console), "-m", "jcodemunch_mcp", *args]
+    # ⚠ #1627: under the managed service this process already writes a
+    # size-bounded log, and it must stay the only writer (Windows cannot
+    # rename a file another process holds open). The child's output comes
+    # through a pipe. A task installed before #1627 passes `--log-file` and has
+    # no sink, so it keeps the old append until `watch-install` is re-run.
+    from .service_log import active_sink, pump
+
+    sink = active_sink()
+    if sink is not None and log_file is None:
+        # A configured log file is never opened under the service (server.
+        # _log_file_handler), so the child has no second writer to meet.
+        proc = spawn_hidden(cmd, subprocess.PIPE)
+        if proc.stdout is not None:
+            pump(proc.stdout, sink)
+        return proc.wait()
     log_path = Path(log_file).expanduser() if log_file else default_log_file
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "ab") as log:
-        proc = spawn_hidden([str(console), "-m", "jcodemunch_mcp", *args], log)
+        proc = spawn_hidden(cmd, log)
         return proc.wait()
 
 
 def spawn_hidden(cmd: list[str], log) -> subprocess.Popen:
-    """Start `cmd` with a console that has no window, output to `log`, ended with us."""
+    """Start `cmd` with a console that has no window, output to `log`, ended with us.
+
+    `log` may be `subprocess.PIPE`; stderr then joins stdout on that one pipe.
+    """
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
         stdout=log,
-        stderr=log,
+        stderr=subprocess.STDOUT if log is subprocess.PIPE else log,
         creationflags=_CREATE_NO_WINDOW,
     )
     _kill_with_parent(proc)

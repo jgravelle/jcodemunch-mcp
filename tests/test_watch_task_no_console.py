@@ -61,22 +61,24 @@ class TestTheTaskCommand:
 
         assert cmd[0] == str(d / "python.exe")
 
-    def test_the_log_goes_to_a_file_in_the_log_dir(self, tmp_path):
+    def test_the_log_goes_to_the_bounded_file_in_the_log_dir(self, tmp_path):
+        # #1627: it was `--log-file watch-all.log`, appended without limit.
         d = _interpreter_dir(tmp_path, windowless=True)
         logs = tmp_path / "my logs"
         with (
-            patch.object(si, "_exec_cmd", lambda: _exec(d / "python.exe")),
+            patch.object(si.sys, "executable", str(d / "python.exe")),
             patch.object(si, "_log_dir", lambda: logs),
         ):
             cmd = si._windows_exec_cmd()
 
-        assert cmd[-2:] == ["--log-file", str(logs / "watch-all.log")]
+        assert "--log-file" not in cmd
+        assert cmd[-3:] == ["--log", str(logs / "watch-service.log"), "watch-all"]
 
     def test_the_task_definition_carries_pythonw_and_a_quoted_log_path(self, tmp_path):
         d = _interpreter_dir(tmp_path, windowless=True)
         logs = tmp_path / "my logs"
         with (
-            patch.object(si, "_exec_cmd", lambda: _exec(d / "python.exe")),
+            patch.object(si.sys, "executable", str(d / "python.exe")),
             patch.object(si, "_log_dir", lambda: logs),
         ):
             root = ET.fromstring(si._windows_task_xml().encode("utf-16"))
@@ -84,11 +86,13 @@ class TestTheTaskCommand:
 
         assert exec_.findtext("t:Command", namespaces=_NS) == f'"{d / "pythonw.exe"}"'
         assert exec_.findtext("t:Arguments", namespaces=_NS) == (
-            f'-m jcodemunch_mcp watch-all --log-file "{logs / "watch-all.log"}"'
+            f'-m jcodemunch_mcp.service_log --log "{logs / "watch-service.log"}" watch-all'
         )
 
-    def test_the_linux_and_macos_command_is_unchanged(self):
-        assert si._exec_cmd()[1:] == ["-m", "jcodemunch_mcp", "watch-all"]
+    def test_the_linux_and_macos_command_runs_the_bounded_log_entry(self):
+        # #1627: every platform's service command goes through `service_log`.
+        assert si._exec_cmd()[1:4] == ["-m", "jcodemunch_mcp.service_log", "--log"]
+        assert si._exec_cmd()[-1] == "watch-all"
 
 
 class TestStatusNamesAConsoleTask:

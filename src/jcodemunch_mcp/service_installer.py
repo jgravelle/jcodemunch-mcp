@@ -48,9 +48,42 @@ def _log_dir() -> Path:
     return base / "logs"
 
 
+def _service_log_path() -> Path:
+    """The one file the managed watcher writes, rotated by `service_log` (#1627)."""
+    from .service_log import LOG_NAME
+
+    return _log_dir() / LOG_NAME
+
+
 def _exec_cmd() -> list[str]:
-    """How the service should invoke the watcher."""
-    return [sys.executable, "-m", "jcodemunch_mcp", "watch-all"]
+    """How the service should invoke the watcher, on every platform.
+
+    ⚠ #1627: through `service_log`, which captures stdout, stderr and
+    uncaught exceptions into a size-rotated file before the server imports.
+    The service manager's own output files are no longer written, so nothing
+    a service-managed watcher prints can grow a file without bound.
+    """
+    return [
+        sys.executable, "-m", "jcodemunch_mcp.service_log",
+        "--log", str(_service_log_path()), "watch-all",
+    ]
+
+
+# A unit, plist or task written before #1627 names the watcher directly and
+# lets the service manager append its output to a file nobody rotates.
+_UNBOUNDED_LOG_WARNING = (
+    "the installed service writes the watcher's output to a log nothing "
+    "rotates; re-run `jcodemunch-mcp watch-install` to replace it with a "
+    "size-bounded log, then delete the old watch.log, watch.err or "
+    "watch-all.log in the logs folder (re-installing leaves them)"
+)
+
+
+def _definition_is_unbounded(text: Optional[str]) -> Optional[bool]:
+    """Whether a service definition predates the bounded log; None if unread."""
+    if text is None:
+        return None
+    return "jcodemunch_mcp.service_log" not in text
 
 
 # ── systemd (Linux) ─────────────────────────────────────────────────────────
@@ -65,8 +98,8 @@ Type=simple
 ExecStart={exec_cmd}
 Restart=on-failure
 RestartSec=5
-StandardOutput=append:{log_dir}/watch.log
-StandardError=append:{log_dir}/watch.err
+StandardOutput=journal
+StandardError=journal
 Environment=PYTHONUNBUFFERED=1
 {env_lines}
 
@@ -211,8 +244,6 @@ _LAUNCHD_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>{log_dir}/watch.log</string>
-  <key>StandardErrorPath</key><string>{log_dir}/watch.err</string>
   <key>EnvironmentVariables</key>
   <dict>
 {env}
@@ -512,17 +543,19 @@ def _windows_exec_cmd() -> list[str]:
 
     `python.exe` is a console program, so a logon task that starts it opens a
     console window at every sign-in and keeps it open while the watcher runs.
-    `pythonw.exe` opens none, but it has no stderr either, so the log goes to a
-    file under the log dir. Under pythonw, `watch-all` re-runs itself in a
-    console-less `python.exe` (`windowless.py`), so the git processes it starts
-    open no window either. Without a `pythonw.exe` beside the interpreter the
+    `pythonw.exe` opens none, but it has no stderr either, so its output goes
+    to the bounded log `_exec_cmd` names (#1627; it was `--log-file
+    watch-all.log`, appended without limit). Under pythonw, `watch-all` re-runs
+    itself in a console-less `python.exe` (`windowless.py`), so the git
+    processes it starts open no window either; that child's output is pumped
+    into the same log. Without a `pythonw.exe` beside the interpreter the
     console one is kept: a visible window beats a task that cannot start.
     """
     exe, *rest = _exec_cmd()
     windowless = _windowless(exe)
     if windowless is not None:
         exe = str(windowless)
-    return [exe, *rest, "--log-file", str(_log_dir() / "watch-all.log")]
+    return [exe, *rest]
 
 
 _NAME_SAM_COMPATIBLE = 2  # EXTENDED_NAME_FORMAT: DOMAIN\user
@@ -655,9 +688,19 @@ def _scheduled_task_settings() -> Optional[dict]:
 
 def _scheduled_task_command() -> Optional[str]:
     """The program the installed task starts, or None if it could not be read."""
+    return _scheduled_task_action("Execute")
+
+
+def _scheduled_task_arguments() -> Optional[str]:
+    """The arguments the installed task passes, or None if they could not be read."""
+    return _scheduled_task_action("Arguments")
+
+
+def _scheduled_task_action(field: str) -> Optional[str]:
+    """One field of the installed task's first action, or None if it could not be read."""
     script = (
         "$ErrorActionPreference='Stop';"
-        f"(Get-ScheduledTask -TaskName '{SERVICE_NAME}').Actions[0].Execute"
+        f"(Get-ScheduledTask -TaskName '{SERVICE_NAME}').Actions[0].{field}"
     )
     try:
         result = subprocess.run(
@@ -790,7 +833,29 @@ def service_status() -> dict:
     else:
         out = {"platform": sys_, "active": False, "status": "not_installed", "reason": "unsupported"}
     out.setdefault("status", "unknown")
+    if out["status"] != "not_installed" and _definition_is_unbounded(_installed_definition(sys_)):
+        out.setdefault("warnings", []).append(_UNBOUNDED_LOG_WARNING)
     return out
+
+
+def _installed_definition(sys_: str) -> Optional[str]:
+    """The installed unit, plist or task arguments as text; None when unread.
+
+    None never warns: a definition we could not read is not one we know to
+    be unbounded.
+    """
+    try:
+        if sys_ == "Linux":
+            path = _systemd_unit_path()
+            return path.read_text(encoding="utf-8") if path.exists() else None
+        if sys_ == "Darwin":
+            path = _launchd_plist_path()
+            return path.read_text(encoding="utf-8") if path.exists() else None
+        if sys_ == "Windows":
+            return _scheduled_task_arguments()
+    except OSError:
+        logger.debug("could not read the installed watch service definition", exc_info=True)
+    return None
 
 
 # ── escaping helpers ────────────────────────────────────────────────────────

@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+### The managed watcher's log is rotated at a fixed size on every platform (#1627)
+
+`watch-install` let the service manager append the watcher's output to files
+nothing rotated: launchd's `StandardOutPath` and `StandardErrorPath`
+(`watch.log`, `watch.err`), the systemd unit's `append:` to the same two files,
+and on Windows a `--log-file watch-all.log` the pythonw trampoline opened for
+append. @mmashwani found a `watch.err` of 1.23 GB and about 9.7 million lines on
+macOS, most of them routine notices; the systemd and Windows sinks had the same
+defect. Every service now runs `python -m jcodemunch_mcp.service_log --log
+<file> watch-all`, which imports only the standard library, captures stdout,
+stderr and uncaught exceptions before the server module loads, and writes one
+`watch-service.log` that rotates at 10 MiB and keeps three older segments,
+created readable by the user's account only on Linux and macOS. Once the
+package has imported, a failure while the watcher starts reaches that log, and
+the newest lines are always in the current segment; a cut counts UTF-8 bytes,
+so a non-ASCII path cannot carry a segment past the cap. A rotation that is
+refused (on Windows, while another process has any of the log's files open)
+undoes every rename it made, deletes no backup, and empties the current
+segment in place instead; where
+even that is refused (a memory-mapped file), a line that would pass the cap is
+dropped. A write never raises and never waits on itself, because on Windows an
+exception there would end the watcher and a hang is never restarted. A
+`log_file` key or `JCODEMUNCH_LOG_FILE`, which the installer forwards into the
+service, is not opened under the service, including in the Windows
+trampoline's child: those records go to `watch-service.log`, with a warning
+naming the file. That file is global, so an MCP server the editor starts may
+be writing it, and rotating it there erased that server's lines.
+The service managers write no file of their own (the systemd unit sends output
+to the journal; the plist names none), and on Windows the trampoline's child
+writes to a pipe its parent copies into the same log, so one process owns the
+rotation. A failure before the package imports (an interpreter rebuilt without
+it) now reaches the journal on Linux and nothing on macOS or Windows, where the
+service shows as not running in `watch-status`. An install from before keeps
+its unbounded log until `watch-install` is run again, and `watch-status` warns
+when it reads one; the old `watch.log`, `watch.err` or `watch-all.log` stays on
+disk for the user to delete. SECURITY.md's background-behavior section states
+the cap, and a test binds it to the constants.
+
 ### A `//` or `/* */` comment inside a Rust `use` group no longer drops the statement
 
 `_RUST_USE` read the group as word characters, braces, commas and whitespace,
