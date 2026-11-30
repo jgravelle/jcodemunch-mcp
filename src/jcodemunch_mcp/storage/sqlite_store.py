@@ -555,8 +555,16 @@ def _arm_idle_timer_locked(ttl: float, now: float) -> None:
     timer = threading.Timer(max(0.0, due - now) + 0.01, _idle_timer_fired)
     timer.daemon = True
     timer.name = _IDLE_TIMER_NAME
+    try:
+        timer.start()
+    except RuntimeError:
+        # No thread can be started (exhausted, or the interpreter is shutting
+        # down). The release is an opt-in saving; it must never fail the load or
+        # save that cached the index (review round 1).
+        _idle_timer, _idle_timer_due = None, 0.0
+        logger.warning("could not start the idle index-cache timer", exc_info=True)
+        return
     _idle_timer, _idle_timer_due = timer, due
-    timer.start()
 
 
 def _idle_timer_fired() -> None:
@@ -581,6 +589,8 @@ def _cache_get(owner: str, name: str, mtime_ns: int, branch: str = "") -> Option
             _index_cache.move_to_end(key)  # LRU touch
             # Refresh idle timestamp so an actively used index is never evicted.
             _index_cache[key] = entry._replace(last_used=now)
+            # A TTL turned on after the index was cached still gets its timer.
+            _arm_idle_timer_locked(_cache_ttl_seconds(), now)
             return entry.code_index
     return None
 
@@ -730,6 +740,8 @@ def _cache_evict(owner: str, name: str) -> None:
         keys_to_remove = [k for k in _index_cache if k[0] == owner and k[1] == name]
         for k in keys_to_remove:
             _index_cache.pop(k, None)
+        # An emptied cache keeps no timer (#1626).
+        _arm_idle_timer_locked(_cache_ttl_seconds(), time.monotonic())
 
 
 def _stamp_load_provenance(index, db_path: Path, mtime_ns: int):

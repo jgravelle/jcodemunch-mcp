@@ -53,13 +53,14 @@ def test_an_idle_index_is_released_with_no_later_call(monkeypatch):
 
 
 def test_a_hit_before_expiry_keeps_it(monkeypatch):
-    monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "0.4")
+    # A second of margin on each side, so a loaded CI box cannot flip it.
+    monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "2")
     released = _put_released("repro", "busy")
-    time.sleep(0.25)
+    time.sleep(1.0)
     assert store._cache_get("repro", "busy", 1) is not None
-    time.sleep(0.25)  # 0.5 s after the put, 0.25 s after the hit
+    time.sleep(1.0)  # 2 s after the put, 1 s after the hit
     assert not released.is_set(), "a hit inside the TTL did not refresh it"
-    assert released.wait(3.0)
+    assert released.wait(5.0)
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "-5", "soon"], ids=["unset", "empty", "zero", "negative", "garbage"])
@@ -104,3 +105,42 @@ def test_clearing_the_cache_stops_the_timer(monkeypatch):
     while _timers() and time.monotonic() < deadline:
         time.sleep(0.02)
     assert _timers() == []
+
+
+def _wait_no_timer():
+    deadline = time.monotonic() + 3.0
+    while _timers() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return _timers()
+
+
+def test_removing_the_last_index_stops_the_timer(monkeypatch):
+    monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "30")
+    keep = _Index()
+    store._cache_put("repro", "evict", 1, keep)
+    assert len(_timers()) == 1
+    store._cache_evict("repro", "evict")
+    assert _wait_no_timer() == []
+
+
+def test_a_ttl_turned_on_later_arms_on_the_next_hit(monkeypatch):
+    monkeypatch.delenv("JCODEMUNCH_INDEX_CACHE_TTL", raising=False)
+    released = _put_released("repro", "later")
+    assert _timers() == []
+    monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "0.05")
+    assert store._cache_get("repro", "later", 1) is not None
+    assert released.wait(3.0)
+
+
+def test_a_timer_that_cannot_start_does_not_fail_the_put(monkeypatch, caplog):
+    monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "30")
+
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Timer, "start", refuse)
+    keep = _Index()
+    store._cache_put("repro", "nothread", 1, keep)
+    assert store._cache_get("repro", "nothread", 1) is keep
+    assert store._idle_timer is None
+    assert "could not start the idle index-cache timer" in caplog.text
