@@ -3373,23 +3373,62 @@ def _toml_strip_comment(text: str) -> str:
     return text
 
 
-def _toml_closes(text: str, quote: str) -> bool:
-    """Does `text` hold a closing `quote` (`\"\"\"` or `'''`) that no backslash escapes?"""
+def _toml_close_at(text: str, quote: str) -> int:
+    """The index just past a closing `quote` (`\"\"\"` or `'''`) no backslash escapes, else -1."""
     start = 0
     while True:
         k = text.find(quote, start)
         if k == -1:
-            return False
+            return -1
         if quote == "'''":
-            return True
+            return k + 3
         slashes = 0
         j = k - 1
         while j >= 0 and text[j] == "\\":
             slashes += 1
             j -= 1
         if slashes % 2 == 0:
-            return True
+            return k + 3
         start = k + 1
+
+
+def _toml_closes(text: str, quote: str) -> bool:
+    """Does `text` hold a closing `quote` (`\"\"\"` or `'''`) that no backslash escapes?"""
+    return _toml_close_at(text, quote) != -1
+
+
+def _toml_depths(text: str) -> tuple[int, int, Optional[str]]:
+    """`text`'s net `{` and `[` depth outside strings and comments, and the
+    multi-line string quote it leaves open (None when it opens none)."""
+    brace = bracket = 0
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "#":
+            break
+        if text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i : i + 3]
+            end = _toml_close_at(text[i + 3 :], q)
+            if end == -1:
+                return brace, bracket, q
+            i += 3 + end
+            continue
+        if ch in "\"'":
+            j = i + 1
+            while j < n and text[j] != ch:
+                j += 2 if (ch == '"' and text[j] == "\\") else 1
+            i = j + 1
+            continue
+        if ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket -= 1
+        i += 1
+    return brace, bracket, None
 
 
 def _toml_inline(value: str, name: str) -> Optional[str]:
@@ -3430,20 +3469,22 @@ def _read_cargo_toml(text: str) -> dict:
     depth = 0
     pending: Optional[tuple[list[str], str]] = None
 
-    def dep_table(parts: list[str]) -> tuple[Optional[str], list[str]]:
-        # ("deps"|"workspace_deps", rest) when `parts` starts a dependency table.
+    def dep_table(parts: list[str]) -> tuple[Optional[str], list[str], str]:
+        # ("deps"|"workspace_deps", rest, table) when `parts` starts a dependency table.
         if parts and parts[0] in _CARGO_DEP_TABLES:
-            return "deps", parts[1:]
+            return "deps", parts[1:], parts[0]
         if len(parts) >= 3 and parts[0] == "target" and parts[2] in _CARGO_DEP_TABLES:
-            return "deps", parts[3:]
+            return "deps", parts[3:], parts[2]
         if len(parts) >= 2 and parts[0] == "workspace" and parts[1] == "dependencies":
-            return "workspace_deps", parts[2:]
-        return None, []
+            return "workspace_deps", parts[2:], "workspace"
+        return None, [], ""
 
-    def dep(kind: str, key: str) -> dict:
+    def dep(kind: str, key: str, table_name: str) -> dict:
         table = out[kind]
         if key not in table:
-            table[key] = {"package": None, "path": None, "workspace": False}
+            table[key] = {"package": None, "path": None, "workspace": False, "tables": []}
+        if table_name not in table[key]["tables"]:
+            table[key]["tables"].append(table_name)
         return table[key]
 
     def take(key_parts: list[str], value: str) -> None:
@@ -3453,13 +3494,13 @@ def _read_cargo_toml(text: str) -> dict:
             out["lib_name"] = _toml_string(value)
         elif section == ["lib"] and key_parts == ["path"]:
             out["lib_path"] = _toml_string(value)
-        kind, rest = dep_table(section)
+        kind, rest, table_name = dep_table(section)
         if kind is None:
             return
         full = rest + key_parts
         if not full:
             return
-        d, attr = dep(kind, full[0]), full[1:]
+        d, attr = dep(kind, full[0], table_name), full[1:]
         if not attr:
             if value.startswith("{"):
                 d["package"] = _toml_inline(value, "package") or d["package"]
@@ -3475,20 +3516,28 @@ def _read_cargo_toml(text: str) -> dict:
     for raw in text.splitlines():
         line = raw.strip()
         if skip_until is not None:
-            if _toml_closes(line, skip_until):
+            end = _toml_close_at(line, skip_until)
+            if end != -1:
                 skip_until = None
+                if depth > 0:
+                    # The string sat inside an array: the rest of the line still counts.
+                    _, delta, reopened = _toml_depths(line[end:])
+                    depth += delta
+                    skip_until = reopened
             continue
         if pending is not None:
             joined = pending[1] + " " + _toml_strip_comment(line)
-            if joined.count("{") > joined.count("}"):
+            if _toml_depths(joined)[0] > 0:
                 pending = (pending[0], joined)
                 continue
             take(pending[0], joined)
             pending = None
             continue
         if depth > 0:
-            body = _toml_strip_comment(line)
-            depth += body.count("[") - body.count("]")
+            _, delta, opened_in_array = _toml_depths(line)
+            depth += delta
+            if opened_in_array is not None:
+                skip_until = opened_in_array  # back to the array once it closes
             continue
         if not line or line.startswith("#"):
             continue
@@ -3497,9 +3546,9 @@ def _read_cargo_toml(text: str) -> dict:
             section = _toml_key_parts(header.group(1))
             if section == ["workspace"]:
                 out["workspace"] = True
-            kind, rest = dep_table(section)
+            kind, rest, table_name = dep_table(section)
             if kind and len(rest) == 1:
-                dep(kind, rest[0])
+                dep(kind, rest[0], table_name)
             continue
         kv = _TOML_KEYVAL.match(line)
         if not kv:
@@ -3512,12 +3561,15 @@ def _read_cargo_toml(text: str) -> dict:
                 skip_until = opened
             continue
         value = _toml_strip_comment(value)
-        if value.startswith("[") and value.count("[") > value.count("]"):
-            depth = value.count("[") - value.count("]")
+        braces, brackets, opened_inside = _toml_depths(value)
+        if value.startswith("[") and (brackets > 0 or opened_inside is not None):
+            depth = max(brackets, 1)
+            if opened_inside is not None:
+                skip_until = opened_inside
             continue
         if not key_parts:
             continue
-        if value.startswith("{") and value.count("{") > value.count("}"):
+        if value.startswith("{") and braces > 0:
             pending = (key_parts, value)
             continue
         take(key_parts, value)
@@ -3584,8 +3636,9 @@ def augment_rust_workspace_edges(
 ) -> int:
     """(L-367) Add an edge from a Rust `use` of a sibling workspace crate to its file.
 
-    `use grep_searcher::sink::Sink;` in ripgrep's `crates/printer` names the
-    package `grep-searcher` in `crates/searcher/`, and the resolver reads
+    `use grep_searcher::{Searcher, Sink, ...}` in ripgrep's
+    `crates/printer/src/json.rs` names the package `grep-searcher` in
+    `crates/searcher/`, and the resolver reads
     paths only, so the import reached no file and a function called only
     from another member had no importer. The edge the file wrote is kept,
     and one is ADDED to the file the path names, the Go `go.mod` shape: the
@@ -3602,17 +3655,21 @@ def augment_rust_workspace_edges(
     same name exists, which Cargo would replace only through a `[patch]` this
     does not read. The name a `use` writes is the dependency's key when it
     renames with `package =`, else the member's crate name; a `package =`
-    that disagrees with the member at that path binds nothing. A file in a
-    package's own `tests/`, `benches/`, `examples/` (a multi-file example
-    too) or `src/bin/`, or its `src/main.rs`, reaches the package's library
-    by its crate name with no dependency.
+    that disagrees with the member at that path binds nothing, and one equal
+    to its own key is no rename. `[build-dependencies]` reach the package's
+    `build.rs` alone, and `[dependencies]`/`[dev-dependencies]` every other
+    file of it. A file in the package's own `tests/`, `benches/`,
+    `examples/` (a multi-file example too) or `src/bin/`, or its
+    `src/main.rs`, reaches the package's library by its crate name with no
+    dependency; a library module naming its own crate does not.
 
     The importer's package is the nearest directory at or above it with a
     `[package]`, so the root package owns a `[[bin]]` that lives outside any
     member (`crates/core/main.rs`). The longest prefix of the rest of the
-    path that names a module file of the library wins (never the package's
-    `build.rs`, which a library at the package root would otherwise find);
-    a path that names none is an item of the library root.
+    path that names a module file of the library wins, never a target file
+    of that package (`build.rs`, `src/main.rs`, `src/bin/`, `tests/`,
+    `benches/`, `examples/`), which a library at the package root would
+    otherwise reach; a path that names none is an item of the library root.
 
     Added edges carry `RUST_CRATE_EDGE_KEY` and are removed and derived again
     on every call, and `written_imports` keeps them out of storage. Runs at
@@ -3644,11 +3701,34 @@ def augment_rust_workspace_edges(
                 return None
             d = posixpath.dirname(d)
 
-    def _names_for(pkg: dict) -> dict[str, dict]:
+    def _rel_in(path: str, pkg: dict) -> Optional[str]:
+        # `path` relative to `pkg`'s directory, or None when it lies outside it.
+        base = pkg["dir"]
+        if not base:
+            return path
+        return path[len(base) + 1 :] if path.startswith(base + "/") else None
+
+    def _is_target_file(path: str, pkg: dict) -> bool:
+        # A file Cargo builds as a crate of its own in `pkg`, never a library module.
+        rel = _rel_in(path, pkg)
+        if rel is None:
+            return False
+        head = rel.split("/", 1)[0]
+        return (
+            head in _RUST_TARGET_DIRS
+            or rel.startswith("src/bin/")
+            or rel in ("src/main.rs", "build.rs")
+        )
+
+    def _names_for(pkg: dict, for_build: bool) -> dict[str, dict]:
         # The crate names a file of `pkg` may write for a sibling member.
+        # `[build-dependencies]` reach `build.rs` alone, and only they do.
+        wanted = ("build-dependencies",) if for_build else ("dependencies", "dev-dependencies")
         names: dict[str, dict] = {}
         ws = None
         for key, d in (pkg.get("deps") or {}).items():
+            if not any(t in wanted for t in d.get("tables") or ("dependencies",)):
+                continue
             package, member_dir = d.get("package"), _rust_rel_dir(pkg["dir"], d.get("path"))
             if member_dir is None and d.get("workspace"):
                 if ws is None:
@@ -3663,35 +3743,32 @@ def augment_rust_workspace_edges(
                 continue
             if (package or key) != target["package"]:
                 continue  # the manifest names another package at that path
-            use_name = key.replace("-", "_") if package else target["crate"]
+            # `x = { package = "x" }` is no rename: the key is the package name.
+            renamed = package is not None and package != key
+            use_name = key.replace("-", "_") if renamed else target["crate"]
             names.setdefault(use_name, target)
         return names
 
     def _own_target(path: str, pkg: dict) -> bool:
+        # Only a target of the package itself (its own `tests/`, `benches/`,
+        # `examples/`, `src/bin/`, `src/main.rs`) reaches its library by
+        # crate name; a library module naming its own crate does not.
         lib = pkg.get("lib_file")
-        if not lib or path == lib:
+        if not lib or path == lib or not _is_target_file(path, pkg):
             return False
-        if path == posixpath.join(posixpath.dirname(lib), "main.rs"):
-            return True
-        d = posixpath.dirname(path)
-        while d != pkg["dir"] and d:
-            if _rust_target_dir(d, source_files):
-                return True
-            d = posixpath.dirname(d)
-        return False
+        return _rel_in(path, pkg) != "build.rs"
 
     def _target(pkg: dict, rest: list, importer: str) -> Optional[str]:
         lib = pkg["lib_file"]
         base = posixpath.dirname(lib)
-        build = posixpath.join(pkg["dir"], "build.rs") if pkg["dir"] else "build.rs"
         for k in range(len(rest), 0, -1):
             prefix = posixpath.join(base, *rest[:k]) if base else posixpath.join(*rest[:k])
             for cand in (prefix + ".rs", prefix + "/mod.rs"):
-                if cand in source_files and cand != build:
+                if cand in source_files and not _is_target_file(cand, pkg):
                     return None if cand == importer else cand
         return None if lib == importer else lib
 
-    names_cache: dict[str, dict[str, dict]] = {}
+    names_cache: dict[tuple[str, bool], dict[str, dict]] = {}
     added = 0
     for importer, edges in imports.items():
         if not edges or not importer.endswith(".rs"):
@@ -3702,9 +3779,11 @@ def augment_rust_workspace_edges(
         pkg = _owner(importer)
         if pkg is None:
             continue
-        if pkg["dir"] not in names_cache:
-            names_cache[pkg["dir"]] = _names_for(pkg)
-        names = dict(names_cache[pkg["dir"]])
+        for_build = _rel_in(importer, pkg) == "build.rs"
+        cache_key = (pkg["dir"], for_build)
+        if cache_key not in names_cache:
+            names_cache[cache_key] = _names_for(pkg, for_build)
+        names = dict(names_cache[cache_key])
         if _own_target(importer, pkg):
             names.setdefault(pkg["crate"], pkg)
         if not names:

@@ -326,15 +326,96 @@ def test_a_library_at_the_package_root_never_reaches_build_rs(tmp_path):
     assert "y/src/lib.rs" in _importers(repo, store, "x/lib.rs")
 
 
-def test_a_file_naming_itself_through_its_crate_gains_no_edge(tmp_path):
+def test_a_target_file_is_never_the_file_a_path_names(tmp_path):
+    # `src/bin/tool.rs` is a crate of its own, not the library module
+    # `bin::tool`, so the path is an item of the library root. Read the served
+    # edges: `find_importers` drops a file importing itself.
     repo, store = _index(tmp_path, {
         "t/Cargo.toml": '[package]\nname = "tool"\n',
         "t/src/lib.rs": "pub mod bin;\n",
         "t/src/bin/tool.rs": "use tool::bin::tool;\nfn main() {}\n",
     })
-    # Read the served edges: `find_importers` drops a file importing itself.
     edges = _stored_and_served_edges(tmp_path, repo, store, "t/src/bin/tool.rs")["served"]
-    assert not any(e.get("rust_crate_of") for e in edges), edges
+    added = [e["specifier"] for e in edges if e.get("rust_crate_of")]
+    assert added == ["../lib.rs"], edges
+
+
+def test_a_library_module_naming_its_own_crate_gains_no_edge(tmp_path):
+    # Only a target of the package reaches its library by crate name; a
+    # module of the library itself (a `/*! use tool::...` doc block, L-370)
+    # does not.
+    repo, store = _index(tmp_path, {
+        "t/Cargo.toml": '[package]\nname = "tool"\n',
+        "t/src/lib.rs": "pub mod core;\npub mod util;\n",
+        "t/src/core.rs": "pub fn run() {}\n",
+        "t/src/util.rs": "use tool::core::run;\n",
+    })
+    assert "t/src/util.rs" not in _importers(repo, store, "t/src/core.rs")
+
+
+def test_a_nested_tests_dir_is_not_a_target_of_the_outer_package(tmp_path):
+    # Cargo finds targets in `<pkg>/tests`, not in `tools/gen/tests`.
+    repo, store = _index(tmp_path, {
+        "Cargo.toml": '[package]\nname = "r"\n',
+        "src/lib.rs": "pub fn x() {}\n",
+        "tools/gen/tests/a.rs": "use r::x;\n",
+    })
+    assert "tools/gen/tests/a.rs" not in _importers(repo, store, "src/lib.rs")
+
+
+def test_a_build_dependency_reaches_build_rs_alone(tmp_path):
+    files = {
+        "b/Cargo.toml": '[package]\nname = "b"\n',
+        "b/src/lib.rs": "pub mod m;\n",
+        "b/src/m.rs": "pub fn f() {}\n",
+        "a/Cargo.toml": '[package]\nname = "a"\n\n[build-dependencies]\nb = { path = "../b" }\n',
+        "a/src/lib.rs": "use b::m::f;\n",
+        "a/build.rs": "use b::m::f;\nfn main() {}\n",
+    }
+    repo, store = _index(tmp_path, files)
+    got = _importers(repo, store, "b/src/m.rs")
+    assert "a/build.rs" in got
+    assert "a/src/lib.rs" not in got
+
+
+def test_a_package_equal_to_its_key_is_no_rename(tmp_path):
+    # `grep-regex = { package = "grep-regex" }` keeps the library's `[lib] name`.
+    assert _one(tmp_path, {
+        "rx/Cargo.toml": '[package]\nname = "grep-regex"\n\n[lib]\nname = "rgx"\n',
+        "rx/src/lib.rs": "pub fn lit() {}\n",
+        "u/Cargo.toml": '[package]\nname = "u"\n\n[dependencies]\ngrep-regex = { package = "grep-regex", path = "../rx" }\n',
+        "u/src/lib.rs": "use rgx::lit;\n",
+    }, "u/src/lib.rs", "rx/src/lib.rs")
+
+
+def test_a_brace_or_bracket_inside_a_string_does_not_move_the_reader(tmp_path):
+    # `registry = "x{"` must not open a multi-line table that swallows the next
+    # line's `path`; `"a]"` must not close an array early.
+    assert not _one(tmp_path, {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\n\n[dependencies]\n'
+            'grep-searcher = { version = "1", registry = "x{" }\n'
+            'path = "../crates/searcher" }\n'
+        ),
+        "cli/src/lib.rs": "use grep_searcher::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
+    assert not _one(tmp_path / "b", {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\nkeywords = [\n  "a]",\n["dependencies"]\n]\n'
+            'grep-searcher = { path = "../crates/searcher" }\n'
+        ),
+        "cli/src/lib.rs": "use grep_searcher::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
+
+
+def test_a_multi_line_string_inside_an_array_holds_the_array_open(tmp_path):
+    assert not _one(tmp_path, {
+        "cli/Cargo.toml": (
+            '[package]\nname = "grep-cli"\nmetadata = [\n  """\n]\n[dependencies]\n'
+            'grep-searcher = { path = "../crates/searcher" }\n""",\n]\n'
+        ),
+        "cli/src/lib.rs": "use grep_searcher::sink::Sink;\n",
+    }, "cli/src/lib.rs", "crates/searcher/src/sink.rs")
 
 
 def test_main_rs_benches_and_a_multi_file_example_reach_their_own_library(tmp_path):
