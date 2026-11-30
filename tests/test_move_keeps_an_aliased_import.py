@@ -72,6 +72,31 @@ FILES = {
         "def toll_py():\n"
         "    return base(1)\n"
     ),
+    # Two functions extracted together, each calling a different binding of one
+    # imported name: the extract must write both bindings, not the first.
+    "py/twin.py": (
+        "from rates import base as x, base as y\n"
+        "\n"
+        "\n"
+        "def g1():\n"
+        "    return x(1)\n"
+        "\n"
+        "\n"
+        "def g2():\n"
+        "    return y(2)\n"
+    ),
+    "py/split.py": (
+        "from rates import base\n"
+        "from rates import base as b2\n"
+        "\n"
+        "\n"
+        "def f1():\n"
+        "    return base(1)\n"
+        "\n"
+        "\n"
+        "def f2():\n"
+        "    return b2(2)\n"
+    ),
     "js/rates.js": "export function base(x) { return x; }\n",
     "js/fees.js": (
         "import { base } from './rates.js';\n"
@@ -173,6 +198,26 @@ def test_an_aliased_import_the_body_never_calls_stays_behind(repo):
 
 
 @pytest.mark.parametrize(
+    "symbols,new_file,line",
+    [
+        ("g1,g2", "py/twin2.py", "from rates import base as x, base as y"),
+        ("f1,f2", "py/split2.py", "from rates import base, base as b2"),
+    ],
+)
+def test_an_extract_of_two_functions_binds_what_each_one_calls(
+    repo, symbols, new_file, line
+):
+    # (L-373 review 3) Each body's import is narrowed to what IT calls, so two
+    # bodies return two narrowed copies of one import; both bindings are kept.
+    name, store = repo
+    plan = plan_refactoring(
+        name, symbols, "extract", new_file=new_file, storage_path=store
+    )
+    assert "error" not in plan, plan
+    assert line in plan["new_file"]["content"].splitlines(), plan["new_file"]["content"]
+
+
+@pytest.mark.parametrize(
     "imp,language,line",
     [
         # The shape the extractor writes: the specifier ends in the type.
@@ -233,3 +278,52 @@ def test_the_written_line_binds_the_name_the_body_calls(imp, language, line):
     from jcodemunch_mcp.tools.plan_refactoring import _format_import_line
 
     assert _format_import_line(imp, language) == line
+
+
+@pytest.mark.parametrize(
+    "records,language,lines",
+    [
+        # A Rust full-path rename has no `names` and is written from `rename`.
+        (
+            [
+                {
+                    "specifier": "crate::p::fee",
+                    "names": [],
+                    "aliases": {"fee": "fee_x"},
+                    "rename": "fee",
+                }
+            ],
+            "rust",
+            ["use crate::p::fee as fee;"],
+        ),
+        # Two narrowed copies of one record, one rename each.
+        (
+            [
+                {"specifier": "r", "names": ["base"], "aliases": {"x": "base"}},
+                {"specifier": "r", "names": ["base"], "aliases": {"y": "base"}},
+            ],
+            "python",
+            ["from r import base as x, base as y"],
+        ),
+        # A plain-only narrowed copy carries no aliases and still merges.
+        (
+            [
+                {"specifier": "r", "names": ["base"]},
+                {"specifier": "r", "names": ["base"], "aliases": {"b2": "base"}},
+            ],
+            "python",
+            ["from r import base, base as b2"],
+        ),
+        # A specifier with no rename anywhere passes through.
+        ([{"specifier": "r", "names": ["a", "c"]}], "python", ["from r import a, c"]),
+    ],
+)
+def test_narrowed_copies_of_one_import_merge_into_one_line(records, language, lines):
+    from jcodemunch_mcp.tools.plan_refactoring import (
+        _format_import_line,
+        _merge_renamed_records,
+    )
+
+    assert [
+        _format_import_line(i, language) for i in _merge_renamed_records(records)
+    ] == lines

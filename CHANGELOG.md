@@ -13,11 +13,13 @@ written for Python, JavaScript/TypeScript and Kotlin also dropped the `as`
 name, so a kept import still left the call unbound; it is written back now.
 A Java or Kotlin import was written with its type twice
 (`import java.util.List.List;`), because the specifier already ends in the
-type; it is written once. When one import record carries a rename, the
-moved file gets exactly the bindings the body calls: `a` plain if the body
-calls `a`, and `a as b` if it calls `b`. That holds when the plain and the
-renamed import sit on one line or on two lines of the same module, which
-the Python and JavaScript extractors merge into one record. Scala `{a => b}` renames are not recorded by its
+type; it is written once. When an import carries a rename, a moved function
+keeps the bindings its body calls: `a` plain if the body calls `a`, and
+`a as b` if it calls `b`, whether the plain and the renamed import sit on one
+line or on two lines of the same module. An extract of several functions
+writes the union of what each body calls in Python, JavaScript/TypeScript and
+Rust. A Kotlin line holds one binding, so an extract whose functions need
+both `C` and `C as D` still writes one of them, as before. Scala `{a => b}` renames are not recorded by its
 extractor and are not covered (L-377).
 
 ## [1.108.513] - 2026-11-30 - the managed watcher's log stops growing

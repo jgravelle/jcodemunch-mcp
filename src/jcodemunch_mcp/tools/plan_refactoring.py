@@ -1650,6 +1650,50 @@ def _check_collision(index, new_name, sym_file, store, owner, name, depth):
 # Move
 # ---------------------------------------------------------------------------
 
+# (L-373) Languages whose import line is a `{...}` list written by
+# `_bound_names`, so one line can carry a plain and a renamed binding.
+_LIST_IMPORT_LANGUAGES = frozenset({"python", "typescript", "javascript", "tsx", "jsx", "vue", "svelte", "rust"})
+
+
+def _merge_renamed_records(imports):
+    """(L-373 review 3) One record per specifier for the records that carry renames.
+
+    `_extract_symbol_with_deps` narrows a record with `aliases` to the
+    bindings ONE body calls, so an extract of two symbols can return two
+    narrowed copies of one import (`base as x` for one, `base as y` for the
+    other). Deduplicating them by `(specifier, names)` kept the first and
+    left the second symbol's call unbound. Their plain names and aliases are
+    unioned here, in the shape `_bound_names` writes. A body that calls only
+    the plain name gets a narrowed copy with NO aliases, so every record of a
+    specifier that has a renamed record anywhere is merged; records of other
+    specifiers pass through unchanged.
+    """
+    # A record with no `names` (a Rust full-path `use a::b as c;`) is written
+    # from `rename`, never as a list, so it is never merged.
+    renamed_specs = {imp["specifier"] for imp in imports if imp.get("aliases") and imp.get("names")}
+    merged: dict[str, dict] = {}
+    out: list = []
+    for imp in imports:
+        aliases = imp.get("aliases") or {}
+        if imp["specifier"] not in renamed_specs or not imp.get("names"):
+            out.append(imp)
+            continue
+        names = imp.get("names", [])
+        renamed = list(aliases.values())
+        plain = [n for n in dict.fromkeys(names) if names.count(n) > renamed.count(n)]
+        spec = imp["specifier"]
+        if spec not in merged:
+            merged[spec] = {**imp, "names": [], "aliases": {}, "_plain": []}
+            out.append(merged[spec])
+        rec = merged[spec]
+        rec["_plain"].extend(n for n in plain if n not in rec["_plain"])
+        rec["aliases"].update(aliases)
+    for rec in merged.values():
+        plain = rec.pop("_plain")
+        rec["names"] = [*plain, *rec["aliases"].values()]
+    return out
+
+
 def _extract_symbol_with_deps(store, owner, name, index, sym):
     """Get symbol source + determine which imports from its file it needs."""
     content, read_error = _get_file_content_safe(store, owner, name, sym["file"])
@@ -1933,7 +1977,7 @@ def _plan_extract(index, store, owner, name, syms, new_file, depth):
     # Deduplicate imports
     seen_specs = set()
     unique_imports = []
-    for imp in all_imports:
+    for imp in _merge_renamed_records(all_imports) if lang in _LIST_IMPORT_LANGUAGES else all_imports:
         key = (imp["specifier"], tuple(imp.get("names", [])))
         if key not in seen_specs:
             seen_specs.add(key)
