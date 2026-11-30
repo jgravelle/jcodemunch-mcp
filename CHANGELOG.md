@@ -4,8 +4,8 @@
 
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)
 
-`use grep_searcher::{Searcher, Sink, ...}` in ripgrep's
-`crates/printer/src/json.rs` names the package `grep-searcher` in
+The `grep_searcher::{Searcher, Sink, ...}` group of the `use { ... }` in
+ripgrep's `crates/printer/src/json.rs` names the package `grep-searcher` in
 `crates/searcher/`, and reached no file: the resolver reads paths, and the
 crate name in a `use` is a `Cargo.toml` package name, not a path. A function
 used only from another member of the workspace had no importer through a
@@ -16,7 +16,8 @@ The dependency's `path` (or, behind `workspace = true`, the path the nearest
 `[workspace.dependencies]` gives it) names the member's directory. The crate
 name is the `[lib] name` when one is set, else the package name with `-`
 read as `_`, or the dependency's key when it renames with `package =`.
-`[build-dependencies]` reach `build.rs` alone. A file in a package's own
+`[build-dependencies]` reach `build.rs` alone, and each dependency table is
+read on its own, so a key's `path` in one table never binds it in another. A file in a package's own
 `tests/`, `benches/`, `examples/` or `src/bin/`, or its `src/main.rs`,
 reaches its own library by crate name, as Cargo builds it; a module of the
 library naming its own crate does not. The added edge is derived on every

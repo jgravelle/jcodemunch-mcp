@@ -3442,8 +3442,11 @@ def _read_cargo_toml(text: str) -> dict:
     """(L-367) The parts of a `Cargo.toml` that name a crate, read line by line.
 
     Returns `{"package": str|None, "lib_name": str|None, "lib_path": str|None,
-    "workspace": bool, "deps": {key: {"package", "path", "workspace"}},
-    "workspace_deps": {key: {"package", "path"}}}`. A dependency's key is
+    "workspace": bool, "deps": {table: {key: {"package", "path", "workspace"}}},
+    "workspace_deps": {key: {"package", "path"}}}`, where `table` is
+    `dependencies`, `dev-dependencies` or `build-dependencies`: one record per
+    table, so a `path` given in one table never binds a key of another.
+    A dependency's key is
     what a `use` names (with `-` read as `_`) only when it renames with
     `package =`; otherwise the key is the package name.
 
@@ -3480,11 +3483,10 @@ def _read_cargo_toml(text: str) -> dict:
         return None, [], ""
 
     def dep(kind: str, key: str, table_name: str) -> dict:
-        table = out[kind]
+        # One record per (table, key): Cargo reads each dependency table on its own.
+        table = out[kind] if kind == "workspace_deps" else out[kind].setdefault(table_name, {})
         if key not in table:
-            table[key] = {"package": None, "path": None, "workspace": False, "tables": []}
-        if table_name not in table[key]["tables"]:
-            table[key]["tables"].append(table_name)
+            table[key] = {"package": None, "path": None, "workspace": False}
         return table[key]
 
     def take(key_parts: list[str], value: str) -> None:
@@ -3636,8 +3638,8 @@ def augment_rust_workspace_edges(
 ) -> int:
     """(L-367) Add an edge from a Rust `use` of a sibling workspace crate to its file.
 
-    `use grep_searcher::{Searcher, Sink, ...}` in ripgrep's
-    `crates/printer/src/json.rs` names the package `grep-searcher` in
+    The `grep_searcher::{Searcher, Sink, ...}` group of the `use { ... }` in
+    ripgrep's `crates/printer/src/json.rs` names the package `grep-searcher` in
     `crates/searcher/`, and the resolver reads
     paths only, so the import reached no file and a function called only
     from another member had no importer. The edge the file wrote is kept,
@@ -3726,9 +3728,8 @@ def augment_rust_workspace_edges(
         wanted = ("build-dependencies",) if for_build else ("dependencies", "dev-dependencies")
         names: dict[str, dict] = {}
         ws = None
-        for key, d in (pkg.get("deps") or {}).items():
-            if not any(t in wanted for t in d.get("tables") or ("dependencies",)):
-                continue
+        deps = pkg.get("deps") or {}
+        for key, d in ((k, d) for t in wanted for k, d in (deps.get(t) or {}).items()):
             package, member_dir = d.get("package"), _rust_rel_dir(pkg["dir"], d.get("path"))
             if member_dir is None and d.get("workspace"):
                 if ws is None:

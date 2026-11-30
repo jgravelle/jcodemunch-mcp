@@ -378,6 +378,36 @@ def test_a_build_dependency_reaches_build_rs_alone(tmp_path):
     assert "a/src/lib.rs" not in got
 
 
+def _same_key_in_two_tables(tmp_path, normal: str, build: str):
+    # One key in `[dependencies]` and `[build-dependencies]`: Cargo reads each
+    # table on its own, so a `path` in one never binds the other.
+    files = {
+        "b/Cargo.toml": '[package]\nname = "b"\n',
+        "b/src/lib.rs": "pub mod m;\n",
+        "b/src/m.rs": "pub fn f() {}\n",
+        "a/Cargo.toml": (
+            '[package]\nname = "a"\n\n[dependencies]\nb = ' + normal
+            + '\n\n[build-dependencies]\nb = ' + build + '\n'
+        ),
+        "a/src/lib.rs": "use b::m::f;\n",
+        "a/build.rs": "use b::m::f;\nfn main() {}\n",
+    }
+    repo, store = _index(tmp_path, files)
+    return _importers(repo, store, "b/src/m.rs")
+
+
+def test_a_build_dependency_path_does_not_bind_a_registry_dependency_of_the_same_key(tmp_path):
+    got = _same_key_in_two_tables(tmp_path, '"1"', '{ path = "../b" }')
+    assert "a/build.rs" in got
+    assert "a/src/lib.rs" not in got
+
+
+def test_a_dependency_path_does_not_bind_a_registry_build_dependency_of_the_same_key(tmp_path):
+    got = _same_key_in_two_tables(tmp_path, '{ path = "../b" }', '"1"')
+    assert "a/src/lib.rs" in got
+    assert "a/build.rs" not in got
+
+
 def test_a_package_equal_to_its_key_is_no_rename(tmp_path):
     # `grep-regex = { package = "grep-regex" }` keeps the library's `[lib] name`.
     assert _one(tmp_path, {
@@ -436,7 +466,7 @@ def test_a_re_derive_replaces_the_added_edges_rather_than_adding_to_them():
 
     crates = {
         "a": {"dir": "a", "package": "a", "crate": "a", "lib_file": "a/src/lib.rs",
-              "deps": {"b": {"package": None, "path": "../b", "workspace": False}}},
+              "deps": {"dependencies": {"b": {"package": None, "path": "../b", "workspace": False}}}},
         "b": {"dir": "b", "package": "b", "crate": "b", "lib_file": "b/src/lib.rs", "deps": {}},
     }
     files = frozenset({"a/src/lib.rs", "b/src/lib.rs", "b/src/m.rs"})
