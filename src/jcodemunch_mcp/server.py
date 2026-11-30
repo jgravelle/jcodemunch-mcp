@@ -9200,6 +9200,22 @@ def _resolve_serve_endpoint(args) -> "tuple[str, str, int]":
     return str(transport), str(host), int(port)
 
 
+def _log_file_handler(log_path: Path) -> logging.Handler:
+    """The handler for a configured log file.
+
+    ⚠ #1627: under the managed watcher service (`service_log`), a
+    `log_file` key or `JCODEMUNCH_LOG_FILE` (which the installer forwards into
+    the unit and the plist) would otherwise give the service a second file
+    nothing rotates. There it gets a size-bounded log of its own; everywhere
+    else a configured log file behaves as before.
+    """
+    from .service_log import BoundedLog, active_sink
+
+    if active_sink() is not None:
+        return logging.StreamHandler(BoundedLog(log_path))
+    return logging.FileHandler(log_path)
+
+
 def _setup_logging(args) -> None:
     """Configure logging from CLI args / env / config (see _resolve_log_config)."""
     level_name, log_file = _resolve_log_config(args)
@@ -9208,7 +9224,7 @@ def _setup_logging(args) -> None:
     if log_file:
         log_path = Path(log_file).expanduser()
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        handlers.append(logging.FileHandler(log_path))
+        handlers.append(_log_file_handler(log_path))
     else:
         handlers.append(logging.StreamHandler())
 

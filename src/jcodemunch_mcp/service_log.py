@@ -55,7 +55,20 @@ class BoundedLog:
 
     Segments are `path`, `path.1` (newest old segment) ... `path.<backups>`.
     A single write longer than `max_bytes` is cut to its last `max_bytes`
-    characters, so even that cannot grow a segment past the cap.
+    BYTES (UTF-8), so even that cannot grow a segment past the cap.
+
+    ⚠ `write` never raises. It is `sys.stdout` and `sys.stderr` of the
+    managed watcher, and on Windows the trampoline's pump writes through it:
+    an exception here ends the watcher. Rotation fails for real when another
+    process holds the file open on Windows (a tail, a scanner, an editor),
+    because a rename then raises `WinError 32`. The fallback empties the
+    current segment in place, which keeps the cap and loses only what that
+    segment held; if even that fails, the line is appended past the cap and
+    rotation is tried again on the next write.
+
+    ⚠ The `except Exception: pass` blocks here are the one place Maintenance
+    Practice 2 cannot apply: this object is where log records go, so logging
+    a failure from inside it writes back into it while it holds its lock.
     """
 
     encoding = "utf-8"
@@ -75,39 +88,100 @@ class BoundedLog:
         except OSError:
             return 0
 
-    def _rotate(self) -> None:
-        self._fh.close()
+    def _shift_segments(self) -> None:
+        """Rename `path` to `path.1` and so on; raises on any failure."""
         if self.backups == 0:
             self.path.unlink(missing_ok=True)
-        else:
-            oldest = self.path.with_name(f"{self.path.name}.{self.backups}")
-            oldest.unlink(missing_ok=True)
-            for n in range(self.backups - 1, 0, -1):
-                src = self.path.with_name(f"{self.path.name}.{n}")
-                if src.exists():
-                    os.replace(src, self.path.with_name(f"{self.path.name}.{n + 1}"))
-            if self.path.exists():
-                os.replace(self.path, self.path.with_name(f"{self.path.name}.1"))
-        self._fh = _open_private(self.path)
-        self._size = 0
+            return
+        oldest = self.path.with_name(f"{self.path.name}.{self.backups}")
+        oldest.unlink(missing_ok=True)
+        for n in range(self.backups - 1, 0, -1):
+            src = self.path.with_name(f"{self.path.name}.{n}")
+            if src.exists():
+                os.replace(src, self.path.with_name(f"{self.path.name}.{n + 1}"))
+        if self.path.exists():
+            os.replace(self.path, self.path.with_name(f"{self.path.name}.1"))
+
+    def _rotate(self) -> None:
+        """Start a new segment. Never raises; `self._fh` is None only if no open succeeded."""
+        try:
+            if self._fh is not None:
+                self._fh.close()
+        except Exception:
+            pass
+        try:
+            self._shift_segments()
+            self._fh = _open_private(self.path)
+            self._size = 0
+            return
+        except Exception:
+            pass
+        try:
+            # The rename was refused (on Windows, another process has the
+            # file open). Empty the current segment in place instead.
+            self._fh = _open_private(self.path)
+            self._fh.truncate(0)
+            self._fh.seek(0)
+            self._size = 0
+            return
+        except Exception:
+            pass
+        try:
+            self._fh = _open_private(self.path)
+        except Exception:
+            self._fh = None
+        self._size = self._current_size()
 
     def write(self, text: str) -> int:
         if not text:
             return 0
-        if len(text) > self.max_bytes:
-            text = text[-self.max_bytes:]
-        data_len = len(text.encode("utf-8", "replace"))
+        data = text.encode("utf-8", "replace")
+        if len(data) > self.max_bytes:
+            data = data[-self.max_bytes:]
+            text = data.decode("utf-8", "ignore")
+            data = text.encode("utf-8")
         with self._lock:
-            if self._size and self._size + data_len > self.max_bytes:
-                self._rotate()
-            self._fh.write(text)
-            self._fh.flush()
-            self._size += data_len
+            try:
+                if self._fh is None or self._size + len(data) > self.max_bytes:
+                    if self._size or self._fh is None:
+                        self._rotate()
+                if self._fh is None:
+                    return len(text)
+                self._fh.write(text)
+                self._fh.flush()
+                self._size += len(data)
+            except Exception:
+                # Nowhere left to report it: this IS stderr. Reopen and try
+                # the line once more, so the failing line is not the lost one.
+                self._fh_reopen()
+                try:
+                    if self._fh is not None:
+                        self._fh.write(text)
+                        self._fh.flush()
+                        self._size += len(data)
+                except Exception:
+                    self._fh_reopen()
         return len(text)
+
+    def _fh_reopen(self) -> None:
+        try:
+            if self._fh is not None:
+                self._fh.close()
+        except Exception:
+            pass
+        try:
+            self._fh = _open_private(self.path)
+            self._size = self._current_size()
+        except Exception:
+            self._fh = None
 
     def flush(self) -> None:
         with self._lock:
-            self._fh.flush()
+            try:
+                if self._fh is not None:
+                    self._fh.flush()
+            except Exception:
+                pass
 
     def isatty(self) -> bool:
         return False
@@ -117,7 +191,8 @@ class BoundedLog:
 
     def close(self) -> None:
         with self._lock:
-            self._fh.close()
+            if self._fh is not None:
+                self._fh.close()
 
 
 def pump(source: IO[Any], sink) -> None:

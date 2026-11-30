@@ -14,15 +14,25 @@ defect. Every service now runs `python -m jcodemunch_mcp.service_log --log
 <file> watch-all`, which imports only the standard library, captures stdout,
 stderr and uncaught exceptions before the server module loads, and writes one
 `watch-service.log` that rotates at 10 MiB and keeps three older segments,
-created readable by the user's account only on Linux and macOS. A failure while
-the watcher starts reaches that log, and the newest lines are always in the
-current segment. The service managers write no file of their own (the systemd
-unit sends output to the journal; the plist names none), and on Windows the
-trampoline's child writes to a pipe its parent copies into the same log, so
-one process owns the rotation. An install from before keeps its unbounded log
-until `watch-install` is run again, and `watch-status` warns when it reads one.
-SECURITY.md's background-behavior section states the cap, and a test binds it
-to the constants.
+created readable by the user's account only on Linux and macOS. Once the
+package has imported, a failure while the watcher starts reaches that log, and
+the newest lines are always in the current segment; a cut counts UTF-8 bytes,
+so a non-ASCII path cannot carry a segment past the cap. A rotation that is
+refused (on Windows, while another process has the file open) empties the
+current segment in place instead, and a write never raises, because on Windows
+an exception there would end the watcher. A `log_file` key or
+`JCODEMUNCH_LOG_FILE`, which the installer forwards into the service, gets a
+bounded log of its own under the service rather than a second unrotated file.
+The service managers write no file of their own (the systemd unit sends output
+to the journal; the plist names none), and on Windows the trampoline's child
+writes to a pipe its parent copies into the same log, so one process owns the
+rotation. A failure before the package imports (an interpreter rebuilt without
+it) now reaches the journal on Linux and nothing on macOS or Windows, where the
+service shows as not running in `watch-status`. An install from before keeps
+its unbounded log until `watch-install` is run again, and `watch-status` warns
+when it reads one; the old `watch.log`, `watch.err` or `watch-all.log` stays on
+disk for the user to delete. SECURITY.md's background-behavior section states
+the cap, and a test binds it to the constants.
 
 ## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
 

@@ -253,3 +253,106 @@ def test_the_disclosure_states_the_cap_the_code_enforces():
     assert f"rotated at {sl.MAX_BYTES // 2**20} MiB" in text
     assert f"never holds more than {sl.MAX_BYTES * (sl.BACKUPS + 1) // 2**20} MiB" in text
     assert sl.LOG_NAME in text
+
+
+# ── review round 1 ──────────────────────────────────────────────────────────
+
+
+def test_a_refused_rotation_keeps_the_log_open_and_bounded(tmp_path, monkeypatch):
+    # On Windows a rename raises WinError 32 while another process holds the
+    # file open; the sink must keep writing and keep the cap, never raise.
+    sl = _sl()
+    path = tmp_path / "w.log"
+    log = sl.BoundedLog(path, max_bytes=500, backups=2)
+
+    def refuse(*a, **kw):
+        raise PermissionError(32, "The process cannot access the file")
+
+    monkeypatch.setattr(sl.os, "replace", refuse)
+    for i in range(500):
+        assert log.write(f"routine notice {i:05d}\n") > 0
+    log.write("FAILED reindex: the newest failure\n")
+    log.close()
+    assert path.stat().st_size <= 500
+    assert path.read_text(encoding="utf-8").endswith("FAILED reindex: the newest failure\n")
+
+
+def test_a_write_that_cannot_reach_the_file_does_not_raise(tmp_path, monkeypatch):
+    sl = _sl()
+    log = sl.BoundedLog(tmp_path / "w.log", max_bytes=500, backups=1)
+    log._fh.close()  # the handle died under it
+    assert log.write("after the handle closed\n") > 0
+    log.close()
+    assert (tmp_path / "w.log").read_text(encoding="utf-8").endswith("after the handle closed\n")
+
+
+def test_the_cut_counts_bytes_not_characters(tmp_path):
+    sl = _sl()
+    path = tmp_path / "w.log"
+    log = sl.BoundedLog(path, max_bytes=100, backups=1)
+    log.write("\u00e9" * 100)  # 200 bytes in UTF-8
+    log.write("\u00e9" * 100)
+    log.close()
+    for p in _segments(path):
+        assert p.stat().st_size <= 100, p
+
+
+def test_a_configured_log_file_is_bounded_under_the_service(tmp_path, monkeypatch):
+    import logging
+
+    from jcodemunch_mcp import server
+
+    sl = _sl()
+    target = tmp_path / "configured.log"
+    monkeypatch.setattr(sl, "active_sink", lambda: object())
+    h = server._log_file_handler(target)
+    try:
+        assert isinstance(h, logging.StreamHandler) and isinstance(h.stream, sl.BoundedLog)
+    finally:
+        h.stream.close()
+    monkeypatch.setattr(sl, "active_sink", lambda: None)
+    h2 = server._log_file_handler(target)
+    try:
+        assert type(h2) is logging.FileHandler  # outside the service: unchanged
+    finally:
+        h2.close()
+
+
+# The status readers themselves, not a mock of them.
+
+_OLD_UNIT = "[Service]\nExecStart=/py -m jcodemunch_mcp watch-all\nStandardError=append:/x/watch.err\n"
+
+
+@pytest.mark.parametrize("platform_name,attr", [("Linux", "_systemd_unit_path"), ("Darwin", "_launchd_plist_path")])
+def test_the_installed_definition_is_read_from_the_real_file(tmp_path, monkeypatch, platform_name, attr):
+    f = tmp_path / "definition"
+    monkeypatch.setattr(si, attr, lambda: f)
+    assert si._installed_definition(platform_name) is None  # nothing installed: unread, never warns
+    f.write_text(_OLD_UNIT, encoding="utf-8")
+    assert si._definition_is_unbounded(si._installed_definition(platform_name)) is True
+    unit = si._SYSTEMD_TEMPLATE.format(
+        exec_cmd=" ".join(si._shell_quote(x) for x in si._exec_cmd()), log_dir=str(tmp_path), env_lines="",
+    )
+    f.write_text(unit, encoding="utf-8")
+    assert si._definition_is_unbounded(si._installed_definition(platform_name)) is False
+
+
+@pytest.mark.parametrize(
+    "stdout,rc,expected",
+    [
+        (rb"-m jcodemunch_mcp watch-all --log-file C:\logs\watch-all.log" + b"\r\n", 0, True),
+        (rb"-m jcodemunch_mcp.service_log --log C:\logs\watch-service.log watch-all" + b"\r\n", 0, False),
+        (b"", 1, None),
+    ],
+    ids=["old-task", "new-task", "probe-failed"],
+)
+def test_the_windows_task_arguments_are_read_from_powershell(monkeypatch, stdout, rc, expected):
+    seen = {}
+
+    def fake_run(args, **kw):
+        seen["args"] = args
+        return subprocess.CompletedProcess(args, rc, stdout, b"")
+
+    monkeypatch.setattr(si.subprocess, "run", fake_run)
+    assert si._definition_is_unbounded(si._installed_definition("Windows")) is expected
+    assert seen["args"][-1].endswith(".Actions[0].Arguments")

@@ -74,7 +74,8 @@ def _exec_cmd() -> list[str]:
 _UNBOUNDED_LOG_WARNING = (
     "the installed service writes the watcher's output to a log nothing "
     "rotates; re-run `jcodemunch-mcp watch-install` to replace it with a "
-    "size-bounded log"
+    "size-bounded log, then delete the old watch.log, watch.err or "
+    "watch-all.log in the logs folder (re-installing leaves them)"
 )
 
 
