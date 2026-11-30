@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### A Rust `use` that names an item by its full path is matched by that name (L-368)
+
+`use crate::pricing::compute_fee;` is recorded with the whole path as its
+specifier and no names, and every tool that matches an import by name read a
+specifier's stem as its basename without the extension, which for a `::` path
+is the whole path. So `find_references("compute_fee")` and `check_references`
+found no import of `compute_fee` there, and a `plan_refactoring` move of a
+function that calls `compute_fee()` listed neither that `use` nor
+`use crate::pricing::compute_tax as tax;` among the imports it needs: the moved
+function would not compile. The brace form (`use crate::pricing::{compute_fee}`)
+records the name and was matched. The stem rule was written four times
+(`find_references` twice, `check_references`, `get_tectonic_map`); it is now
+`parser.imports.specifier_stem`, which reads a `::` path's last segment, and a
+test fails if a fifth copy is written. A move keeps a `::` use when the body
+names the item it binds, or its `as` name. Every other specifier keeps the stem
+it had (`./utils/helpers.js` -> `helpers`, `os.path` -> `os`).
+
 ## [1.108.509] - 2026-11-29 - a path inside a Rust use brace group reaches the file it names
 
 ### A path inside a Rust `use` brace group reaches the file it names (L-366)

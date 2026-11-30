@@ -6,7 +6,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
-from ..parser.imports import wildcard_edge_filter
+from ..parser.imports import specifier_stem, wildcard_edge_filter
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 
@@ -1637,6 +1637,12 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
                 if re.search(word_pattern(n), body):
                     needed_imports.append(imp)
                     break
+        elif specifier and "::" in specifier:
+            # (L-368) `use a::b::f;` binds `f`, or its `as` name: the body
+            # calls that, never the `::` path it was imported by.
+            bound = imp.get("rename") or specifier_stem(specifier)
+            if bound and re.search(word_pattern(bound), body):
+                needed_imports.append(imp)
         elif specifier:
             # Fix B: Check ALL parts of qualified imports (os.path -> check os AND path)
             if _check_qualified_import_used(body, specifier):

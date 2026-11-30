@@ -4,14 +4,13 @@ Combines find_references and search_text into one call.
 Answers "is this identifier used anywhere?" for quick dead-code detection.
 """
 
-import posixpath
 import re
 import time
 import unicodedata
 from ._enclosing import attach_enclosing_symbols
 from typing import Optional
 
-from ..parser.imports import wildcard_edge_filter
+from ..parser.imports import specifier_stem, wildcard_edge_filter
 from ..storage import IndexStore
 from ..word_rule import word_pattern
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -253,7 +252,7 @@ def _check_single(
                     continue
                 named_match = any(_fold(n) == ident_lower for n in imp.get("names", []))
                 spec = imp["specifier"]
-                spec_stem = _fold(posixpath.splitext(posixpath.basename(spec))[0])
+                spec_stem = _fold(specifier_stem(spec))
                 stem_match = spec_stem == ident_lower
 
                 if named_match or stem_match:
