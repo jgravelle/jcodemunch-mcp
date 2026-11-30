@@ -400,6 +400,20 @@
       "replacement": "tests/test_file_tree_compact_encoding.py::test_an_undeclared_top_level_field_arrives",
       "commit": "95b50bf7",
       "date": "2026-11-28"
+    },
+    {
+      "path": "tests/test_watch_task_no_console.py::test_the_log_goes_to_a_file_in_the_log_dir",
+      "lesson": "It pinned `--log-file watch-all.log` on the Windows task, which the trampoline appended to without limit (#1627). The task now runs `jcodemunch_mcp.service_log --log watch-service.log`, a size-rotated file, and passes no `--log-file`.",
+      "replacement": "tests/test_watch_task_no_console.py::test_the_log_goes_to_the_bounded_file_in_the_log_dir",
+      "commit": "0b1bf9bb",
+      "date": "2026-11-30"
+    },
+    {
+      "path": "tests/test_watch_task_no_console.py::test_the_linux_and_macos_command_is_unchanged",
+      "lesson": "It pinned the Linux and macOS service command as a bare `-m jcodemunch_mcp watch-all`, whose output the service manager appended to unrotated files (#1627). Every platform now runs the bounded-log entry.",
+      "replacement": "tests/test_watch_task_no_console.py::test_the_linux_and_macos_command_runs_the_bounded_log_entry",
+      "commit": "0b1bf9bb",
+      "date": "2026-11-30"
     }
   ]
 }
