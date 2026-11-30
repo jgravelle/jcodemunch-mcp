@@ -16,6 +16,29 @@ and falls back to `load_index` only when no view can be opened, and a test
 fails if any function in `watcher.py` calls `load_index` without first asking
 for the view.
 
+## [1.108.511] - 2026-11-30 - a Rust use that names an item by its full path is matched by that name
+
+### A Rust `use` that names an item by its full path is matched by that name (L-368)
+
+`use crate::pricing::compute_fee;` is recorded with the whole path as its
+specifier and no names, and every tool that matches an import by name read a
+specifier's stem as its basename without the extension, which for a `::` path
+is the whole path. So `find_references("compute_fee")` and `check_references`
+found no import of `compute_fee` there, and a `plan_refactoring` move of a
+function that calls `compute_fee()` listed neither that `use` nor
+`use crate::pricing::compute_tax as tax;` among the imports it needs: the moved
+function would not compile. The brace form (`use crate::pricing::{compute_fee}`)
+records the name and was matched. The stem rule was written four times
+(`find_references` twice, `check_references`, `get_tectonic_map`); it is now
+`parser.imports.specifier_stem`, which reads a `::` path's last segment, and a
+test fails on a new copy written as `splitext` of a `basename`, a `basename`
+of a specifier or `Path(specifier).stem`. A move keeps a `::` use when the
+body names the item it binds, or its `as` name. It always keeps a glob
+(`use a::b::*`) and an `as _` use, because the body cannot be checked against
+items that are not named: an unused `use` is a warning, a missing one does not
+compile. Every other specifier keeps the stem it had (`./utils/helpers.js` ->
+`helpers`, `os.path` -> `os`).
+
 ## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
 
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)
