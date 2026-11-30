@@ -3680,3 +3680,9 @@ The 1.108.508 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.509 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.509):** **a path inside a Rust use brace group reaches the file it names** (L-366): each path inside a `use` brace group, nested groups included, is its own edge; `PARSER_GENERATION` is 35. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-30, release 1.108.513)
+
+The 1.108.510 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.510):** **a Rust use of a sibling workspace crate reaches the file it names** (L-367): each member's `Cargo.toml` is read when the index loads, and a `use` naming a path dependency's crate gains an edge to the file it names, derived on every load and never stored. Full text: `CHANGELOG.md`.
