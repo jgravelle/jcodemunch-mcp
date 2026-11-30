@@ -3792,11 +3792,12 @@ def specifier_stem(specifier: str) -> str:
     """(L-368) The name an import specifier ends in, which is what a lookup by name matches.
 
     The last path segment without its extension (`./utils/helpers.js` ->
-    `helpers`, `os.path` -> `os`), or, for a `::` path (Rust, Perl), its last
-    `::` segment: `use crate::pricing::compute_fee;` is recorded with that
-    whole path as its specifier and no names, so the item it brings in is the
-    last segment. THE one stem rule; `find_references`, `check_references`
-    and `plan_refactoring` all read it.
+    `helpers`, `os.path` -> `os`), or, for a `::` path (only the Rust
+    extractor writes one), its last `::` segment: `use crate::pricing::compute_fee;`
+    is recorded with that whole path as its specifier and no names, so the
+    item it brings in is the last segment. THE one stem rule;
+    `find_references`, `check_references`, `plan_refactoring` and
+    `get_tectonic_map` all read it.
     """
     base = posixpath.basename(specifier)
     if "::" in base:

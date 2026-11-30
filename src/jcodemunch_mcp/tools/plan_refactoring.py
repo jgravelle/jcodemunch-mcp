@@ -1631,6 +1631,13 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             continue
         specifier = imp.get("specifier", "")
         imp_names = imp.get("names", [])
+        if "::" in specifier and (imp.get("glob") or imp.get("rename") == "_"):
+            # (L-368) `use a::b::*` brings in items it does not name, and
+            # `use a::Trait as _` binds no name at all: the body cannot be
+            # checked against either, so the use moves with it. An unused
+            # `use` is a warning; a missing one does not compile.
+            needed_imports.append(imp)
+            continue
         # Fix B: Check if any imported name appears in the symbol body
         if imp_names:
             for n in imp_names:

@@ -21,7 +21,7 @@ from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
 
 FILES = {
     "Cargo.toml": '[package]\nname = "shop"\n',
-    "src/lib.rs": "pub mod pricing;\npub mod billing;\n",
+    "src/lib.rs": "pub mod pricing;\npub mod billing;\npub mod ledger;\n",
     "src/pricing.rs": "pub fn compute_fee() -> u32 { 1 }\npub fn compute_tax() -> u32 { 2 }\n",
     "src/billing.rs": (
         "use crate::pricing::compute_fee;\n"
@@ -30,6 +30,16 @@ FILES = {
         "\n"
         "pub fn bill() -> u32 {\n"
         "    compute_fee() + tax()\n"
+        "}\n"
+    ),
+    # A glob brings in items it does not name; `as _` binds no name at all.
+    "src/ledger.rs": (
+        "use crate::pricing::*;\n"
+        "use crate::pricing::Fee as _;\n"
+        "use crate::pricing::compute_tax;\n"
+        "\n"
+        "pub fn total() -> u32 {\n"
+        "    compute_fee()\n"
         "}\n"
     ),
 }
@@ -105,14 +115,61 @@ def test_a_moved_function_carries_the_full_path_uses_it_calls(repo):
     assert not any("HashMap" in line for line in needed)  # imported, never used by `bill`
 
 
-def _stem_copies(text: str) -> list[str]:
-    # A line that takes a specifier's basename and strips its extension is the
-    # stem rule written again; `specifier_stem` is the one copy.
-    return [
-        line.strip()
-        for line in text.splitlines()
-        if "splitext(" in line and "basename(" in line and "spec" in line
-    ]
+def test_a_moved_function_carries_a_glob_and_an_unnamed_use(repo):
+    # The body cannot be checked against either, so both move with it; the
+    # named use it never calls stays behind.
+    name, store = repo
+    plan = plan_refactoring(name, "total", "move", new_file="src/sum.rs", storage_path=store)
+    needed = plan["destination"]["needed_imports"]
+    assert any("crate::pricing::*" in line for line in needed), needed
+    assert any("Fee as _" in line for line in needed), needed
+    assert not any("compute_tax" in line for line in needed), needed
+
+
+# The stem rule written again, in the spellings the scan reads: a `splitext`
+# whose argument holds a `basename` (any variable, any line breaks), a
+# `basename` of a name that says specifier, and `Path(...).stem` of one.
+# Functions that take the stem of a SOURCE FILE, never a specifier, are named
+# here with that reason.
+_FILE_STEM_FUNCTIONS = {
+    ("parser/extractor.py", "_parse_ejs_symbols"),  # the template file's own name
+    ("parser/imports.py", "_sql_stems_for"),  # a source file's stem, for dbt refs
+    ("parser/imports.py", "specifier_stem"),  # the one copy
+}
+
+
+def _names_a_specifier(node) -> bool:
+    import ast
+
+    # `spec`, `specifier`, `imp["specifier"]`; `importer_path` names a file.
+    return "spec" in ast.unparse(node).lower()
+
+
+def _stem_copies(text: str, rel: str = "") -> list[str]:
+    import ast
+
+    def fname(f):
+        return f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+
+    tree = ast.parse(text)
+    skipped = set()
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and (rel, fn.name) in _FILE_STEM_FUNCTIONS:
+            skipped.update(id(n) for n in ast.walk(fn))
+    hits = []
+    for n in ast.walk(tree):
+        if id(n) in skipped:
+            continue
+        if isinstance(n, ast.Call) and fname(n.func) == "splitext":
+            if any(isinstance(m, ast.Call) and fname(m.func) == "basename" for m in ast.walk(n)):
+                hits.append(ast.unparse(n))
+        elif isinstance(n, ast.Call) and fname(n.func) == "basename" and n.args:
+            if _names_a_specifier(n.args[0]):
+                hits.append(ast.unparse(n))
+        elif isinstance(n, ast.Attribute) and n.attr == "stem" and isinstance(n.value, ast.Call):
+            if n.value.args and _names_a_specifier(n.value.args[0]):
+                hits.append(ast.unparse(n))
+    return sorted(set(hits))
 
 
 def test_the_stem_rule_is_written_once():
@@ -121,12 +178,33 @@ def test_the_stem_rule_is_written_once():
     src = Path(__file__).resolve().parents[1] / "src" / "jcodemunch_mcp"
     found = {}
     for path in src.rglob("*.py"):
-        copies = _stem_copies(path.read_text(encoding="utf-8"))
+        rel = path.relative_to(src).as_posix()
+        copies = _stem_copies(path.read_text(encoding="utf-8"), rel)
         if copies:
-            found[str(path.relative_to(src))] = copies
+            found[rel] = copies
     assert found == {}, f"read the stem through parser.imports.specifier_stem: {found}"
 
 
-def test_the_stem_ratchet_sees_a_reintroduced_copy():
-    line = '    spec_stem = posixpath.splitext(posixpath.basename(imp["specifier"]))[0].lower()\n'
-    assert _stem_copies(line) == [line.strip()]
+@pytest.mark.parametrize(
+    "code",
+    [
+        # The four copies this fix removed, as they were written.
+        'def f(imp):\n    return posixpath.splitext(posixpath.basename(imp["specifier"]))[0].lower()\n',
+        "def f(spec):\n    return _fold(posixpath.splitext(posixpath.basename(spec))[0])\n",
+        'def f(spec):\n    return os.path.splitext(os.path.basename(spec.replace("x", "/")))[0]\n',
+        # Other spellings of the same rule.
+        "def f(m):\n    return posixpath.splitext(\n        posixpath.basename(m)\n    )[0]\n",
+        "def f(spec):\n    b = posixpath.basename(spec)\n    return posixpath.splitext(b)[0]\n",
+        'def f(imp):\n    return PurePosixPath(imp["specifier"]).stem\n',
+        "def f(spec):\n    return Path(spec).stem\n",
+    ],
+)
+def test_the_stem_ratchet_sees_a_reintroduced_copy(code):
+    assert _stem_copies(code, "tools/new_tool.py")
+
+
+def test_the_stem_ratchet_names_a_file_stem_function_it_skips():
+    # The allowlist is by (file, function): the same call elsewhere is a hit.
+    code = "def _sql_stems_for(sf):\n    return posixpath.splitext(posixpath.basename(sf))[0]\n"
+    assert _stem_copies(code, "parser/imports.py") == []
+    assert _stem_copies(code, "tools/new_tool.py")

@@ -15,9 +15,13 @@ function would not compile. The brace form (`use crate::pricing::{compute_fee}`)
 records the name and was matched. The stem rule was written four times
 (`find_references` twice, `check_references`, `get_tectonic_map`); it is now
 `parser.imports.specifier_stem`, which reads a `::` path's last segment, and a
-test fails if a fifth copy is written. A move keeps a `::` use when the body
-names the item it binds, or its `as` name. Every other specifier keeps the stem
-it had (`./utils/helpers.js` -> `helpers`, `os.path` -> `os`).
+test fails on a new copy written as `splitext` of a `basename`, a `basename`
+of a specifier or `Path(specifier).stem`. A move keeps a `::` use when the
+body names the item it binds, or its `as` name. It always keeps a glob
+(`use a::b::*`) and an `as _` use, because the body cannot be checked against
+items that are not named: an unused `use` is a warning, a missing one does not
+compile. Every other specifier keeps the stem it had (`./utils/helpers.js` ->
+`helpers`, `os.path` -> `os`).
 
 ## [1.108.509] - 2026-11-29 - a path inside a Rust use brace group reaches the file it names
 
