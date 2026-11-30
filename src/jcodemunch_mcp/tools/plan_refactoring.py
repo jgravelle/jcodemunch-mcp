@@ -1117,6 +1117,14 @@ def _compute_new_import(old_import_line, old_file, new_file, sym_name, language)
     return old_import_line, f"Unsupported language '{language}' for import rewrite"
 
 
+# (L-373) The writer's JavaScript-family branch, and with Python and Rust the
+# languages whose import line is a `{...}` list written by `_bound_names`.
+# `_merge_renamed_records` reads the same set, so a language added to the
+# list-form writer reaches the merge too.
+_JS_IMPORT_LANGUAGES = ("typescript", "javascript", "tsx", "jsx", "vue", "svelte")
+_LIST_IMPORT_LANGUAGES = frozenset({"python", "rust", *_JS_IMPORT_LANGUAGES})
+
+
 def _bound_names(names, aliases):
     """(L-373) The entries of a `{...}` list that bind what the import bound.
 
@@ -1158,7 +1166,7 @@ def _format_import_line(imp_dict, language):
         if names or aliases:
             return f"from {spec} import {', '.join(_bound_names(names, aliases))}"
         return f"import {spec}"
-    elif language in ("typescript", "javascript", "tsx", "jsx", "vue", "svelte"):
+    elif language in _JS_IMPORT_LANGUAGES:
         if names:
             return f"import {{ {', '.join(_bound_names(names, aliases))} }} from '{spec}';"
         return f"import '{spec}';"
@@ -1649,11 +1657,6 @@ def _check_collision(index, new_name, sym_file, store, owner, name, depth):
 # ---------------------------------------------------------------------------
 # Move
 # ---------------------------------------------------------------------------
-
-# (L-373) Languages whose import line is a `{...}` list written by
-# `_bound_names`, so one line can carry a plain and a renamed binding.
-_LIST_IMPORT_LANGUAGES = frozenset({"python", "typescript", "javascript", "tsx", "jsx", "vue", "svelte", "rust"})
-
 
 def _merge_renamed_records(imports):
     """(L-373 review 3) One record per specifier for the records that carry renames.
