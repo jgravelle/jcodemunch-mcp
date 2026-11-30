@@ -40,6 +40,8 @@ when it reads one; the old `watch.log`, `watch.err` or `watch-all.log` stays on
 disk for the user to delete. SECURITY.md's background-behavior section states
 the cap, and a test binds it to the constants.
 
+## [1.108.512] - 2026-11-30 - an idle process lets go of its index
+
 ### `JCODEMUNCH_INDEX_CACHE_TTL` releases an idle index without waiting for another call (#1626)
 
 The idle TTL swept the index cache only inside a cache read or write, so the
