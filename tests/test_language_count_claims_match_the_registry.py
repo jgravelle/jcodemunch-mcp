@@ -2,9 +2,10 @@
 
 The README said "79+", the package summary "70+", TROUBLESHOOTING "77" and two
 listings "79+" while `LANGUAGE_REGISTRY` held 81: each figure was typed when it
-was true and nothing moved it when a language was added. An exact count must
-equal `len(LANGUAGE_REGISTRY)`; a floor ("80+") must not exceed it and must
-sit within ten of it, so "70+" for 81 reads as stale too. Each claim
+was true and nothing moved it when a language was added. Every count must
+equal `len(LANGUAGE_REGISTRY)` exactly: a floor ("80+") undersells what ships,
+so it fails too, and the next language added fails this test until every
+count moves. Each claim
 must be found where it is listed, so a rewording cannot drop a stale number out
 of the check. The `search_ast` tool description is not listed: changing it moves
 the published tool schema, so it changes with the next release that already
@@ -26,7 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CLAIMS = [
     ("README.md", r"\*\*Languages:\*\* (\d+\+?) via tree-sitter", 1),
     ("pyproject.toml", r"Runs on your machine, (\d+\+?) languages\.", 1),
-    ("src/jcodemunch_mcp/__init__.py", r"Runs on your machine, (\d+\+?) languages\.", 1),
+    (
+        "src/jcodemunch_mcp/__init__.py",
+        r"Runs on your machine, (\d+\+?) languages\.",
+        1,
+    ),
     ("CAPABILITIES.md", r"all (\d+\+?) languages", 2),
     ("plugin/jcodemunch/README.md", r"across (\d+\+?) languages", 1),
     ("docs/comparisons/jcodemunch-vs-serena.md", r"for (\d+\+?) languages in all", 1),
@@ -35,10 +40,7 @@ CLAIMS = [
 
 
 def _stale(claim: str, shipped: int) -> bool:
-    if claim.endswith("+"):
-        floor = int(claim[:-1])
-        return floor > shipped or floor <= shipped - 10
-    return int(claim) != shipped
+    return claim != str(shipped)
 
 
 def _claims(text: str, pattern: str) -> list[str]:
@@ -49,7 +51,9 @@ def _claims(text: str, pattern: str) -> list[str]:
 def test_a_language_count_is_the_shipped_count(path, pattern, count):
     shipped = len(LANGUAGE_REGISTRY)
     found = _claims((ROOT / path).read_text(encoding="utf-8"), pattern)
-    assert len(found) == count, f"{path}: expected {count} language-count claim(s), found {found}"
+    assert len(found) == count, (
+        f"{path}: expected {count} language-count claim(s), found {found}"
+    )
     stale = [c for c in found if _stale(c, shipped)]
     assert not stale, f"{path} says {stale}; LANGUAGE_REGISTRY ships {shipped}"
 
@@ -57,9 +61,9 @@ def test_a_language_count_is_the_shipped_count(path, pattern, count):
 def test_the_check_sees_a_stale_count():
     # The defect this guards: a number true when typed and never moved.
     shipped = len(LANGUAGE_REGISTRY)
-    assert _stale(str(shipped - 2), shipped)  # an exact count behind the registry
-    assert _stale(f"{shipped + 1}+", shipped)  # a floor above what ships
-    assert not _stale(f"{shipped - 1}+", shipped)  # a floor just below is true
-    assert _stale(f"{shipped - 11}+", shipped)  # a floor a decade behind undersells
+    assert _stale(str(shipped - 2), shipped)  # a count behind the registry
+    assert _stale(str(shipped + 1), shipped)  # a count ahead of it
+    assert _stale(f"{shipped - 1}+", shipped)  # a floor undersells what ships
+    assert _stale(f"{shipped}+", shipped)  # even a floor at the shipped count
     assert not _stale(str(shipped), shipped)
     assert _claims("**Languages:** 79+ via tree-sitter", CLAIMS[0][1]) == ["79+"]

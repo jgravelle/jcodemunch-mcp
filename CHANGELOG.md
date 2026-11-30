@@ -7,10 +7,10 @@
 The README said "79+ languages", the package summary and the Serena comparison
 "70+", TROUBLESHOOTING "77", and CAPABILITIES and the plugin listing "79+",
 while the language registry ships 81. Each figure was typed when it was true
-and nothing moved it when a language was added. They now read 81, or "80+" in
-the package summary, and a test fails when a listed count stops matching the
-registry: an exact count must equal it, and a floor such as "80+" must sit at or
-below it and within ten of it. The `search_ast` tool description still says
+and nothing moved it when a language was added. They all read 81 now, and a
+test fails when a listed count stops equaling the number of languages the
+registry ships, so the next language added fails the build until every count
+moves with it. The `search_ast` tool description still says
 "70+"; it changes with the next release that already moves the published tool
 schema (L-374).
 
