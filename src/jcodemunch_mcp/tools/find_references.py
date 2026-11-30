@@ -1,10 +1,9 @@
 """Find all files that reference (import) a given identifier."""
 
-import posixpath
 import time
 from typing import Optional
 
-from ..parser.imports import wildcard_edge_filter
+from ..parser.imports import specifier_stem, wildcard_edge_filter
 from ..storage import IndexStore, result_cache_get, result_cache_put
 from ..storage.generation import connect_readonly
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -24,7 +23,7 @@ def _build_import_name_index(index) -> dict[str, list[tuple[str, dict]]]:
                 continue
             for n in imp.get("names", []):
                 inv.setdefault(n.lower(), []).append((src_file, imp))
-            spec_stem = posixpath.splitext(posixpath.basename(imp["specifier"]))[0].lower()
+            spec_stem = specifier_stem(imp["specifier"]).lower()
             if spec_stem:
                 inv.setdefault(spec_stem, []).append((src_file, imp))
     return inv
@@ -136,7 +135,7 @@ def _find_references_single(
         seen.add(key)
 
         named_match = any(n.lower() == ident_lower for n in imp.get("names", []))
-        spec_stem = posixpath.splitext(posixpath.basename(spec))[0].lower()
+        spec_stem = specifier_stem(spec).lower()
         stem_match = spec_stem == ident_lower
 
         if named_match or stem_match:
