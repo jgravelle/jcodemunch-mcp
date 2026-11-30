@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
+
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)
 
 The `grep_searcher::{Searcher, Sink, ...}` group of the `use { ... }` in
