@@ -1463,11 +1463,12 @@ def _extract_scala_imports(content: str) -> list[dict]:
         else:
             names, aliases = [], {}
             bare = _SCALA_BARE_RENAME.match(content, m.end())
-            if bare and "." in spec:
+            if bare and "." in spec and spec.rsplit(".", 1)[1] != "given":
                 # (L-377) `import a.b.C as D` means `import a.b.{C as D}`,
-                # so it is recorded the same way.
+                # so it is recorded the same way: `as _` hides C and
+                # binds nothing, as `{C => _}` does.
                 spec, member = spec.rsplit(".", 1)
-                names = [member]
+                names = [] if bare.group(1) == "_" else [member]
                 if bare.group(1) not in (member, "_"):
                     aliases = {bare.group(1): member}
         edge = {"specifier": spec, "names": names}
