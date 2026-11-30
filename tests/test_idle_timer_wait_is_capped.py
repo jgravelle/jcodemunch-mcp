@@ -66,10 +66,22 @@ def test_a_capped_wait_that_ends_early_rearms_and_keeps_the_index(monkeypatch):
     monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "1e9")
     keep = _Index()
     store._cache_put("cap", "early", 1, keep)
-    first = store._idle_timer
+    with store._cache_lock:
+        first = store._idle_timer
+
+    # `_idle_timer_fired` clears the timer and arms its replacement inside one
+    # hold of `_cache_lock`, so the timer is read under that lock: an unlocked
+    # read can land between the two steps and see None (ubuntu CI did).
+    def armed_timer():
+        with store._cache_lock:
+            return store._idle_timer
+
     deadline = time.monotonic() + 3.0
-    while store._idle_timer is first and time.monotonic() < deadline:
+    current = armed_timer()
+    while current is first and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert store._idle_timer is not first, "the timer did not fire and re-arm"
-    assert store._idle_timer is not None and store._idle_timer.interval <= 0.07
+        current = armed_timer()
+    assert current is not first, "the timer did not fire and re-arm"
+    assert current is not None, "the fire left no timer armed"
+    assert current.interval <= 0.07
     assert store._cache_get("cap", "early", 1) is keep
