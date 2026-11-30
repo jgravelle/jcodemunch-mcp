@@ -91,7 +91,7 @@ def test_an_existing_log_counts_toward_the_cap(tmp_path):
 def test_the_log_is_private(tmp_path):
     path = tmp_path / "w.log"
     path.write_text("", encoding="utf-8")
-    os.chmod(path, 0o644)
+    os.chmod(path, 0o640)  # wider than 0o600, so the log must narrow it
     log = _sl().BoundedLog(path, max_bytes=50, backups=1)
     for _ in range(10):
         log.write("0123456789\n")
