@@ -4305,6 +4305,23 @@ def _resolve_c_include(specifier: str, importer_path: str, source_files: set[str
     return None
 
 
+def specifier_stem(specifier: str) -> str:
+    """(L-368) The name an import specifier ends in, which is what a lookup by name matches.
+
+    The last path segment without its extension (`./utils/helpers.js` ->
+    `helpers`, `os.path` -> `os`), or, for a `::` path (only the Rust
+    extractor writes one), its last `::` segment: `use crate::pricing::compute_fee;`
+    is recorded with that whole path as its specifier and no names, so the
+    item it brings in is the last segment. THE one stem rule;
+    `find_references`, `check_references`, `plan_refactoring` and
+    `get_tectonic_map` all read it.
+    """
+    base = posixpath.basename(specifier)
+    if "::" in base:
+        return base.rsplit("::", 1)[1]
+    return posixpath.splitext(base)[0]
+
+
 def resolve_specifier(
     specifier: str,
     importer_path: str,

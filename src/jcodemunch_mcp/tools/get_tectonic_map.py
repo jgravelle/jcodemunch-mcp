@@ -24,12 +24,12 @@ Python graph algorithms.
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import time
 from collections import defaultdict
 from typing import Optional
 
+from ..parser.imports import specifier_stem
 from ..storage import IndexStore
 from ._git_history import churn_is_measurable, history_coverage
 from ._utils import resolve_repo
@@ -80,7 +80,7 @@ def _behavioral_edges(index) -> dict[tuple[str, str], float]:
             # Also count the specifier stem
             spec = imp.get("specifier", "")
             if spec:
-                stem = os.path.splitext(os.path.basename(spec.replace("\\", "/")))[0].lower()
+                stem = specifier_stem(spec.replace("\\", "/")).lower()
                 if stem:
                     symbol_importers[stem].add(src_file)
 
