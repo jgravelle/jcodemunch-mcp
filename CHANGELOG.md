@@ -22,6 +22,18 @@ Rust. A Kotlin line holds one binding, so an extract whose functions need
 both `C` and `C as D` still writes one of them, as before. Scala `{a => b}` renames are not recorded by its
 extractor and are not covered (L-377).
 
+### Every published language count is the count the registry ships
+
+The README said "79+ languages", the package summary and the Serena comparison
+"70+", TROUBLESHOOTING "77", and CAPABILITIES and the plugin listing "79+",
+while the language registry ships 81. Each figure was typed when it was true
+and nothing moved it when a language was added. They all read 81 now, and a
+test fails when a listed count stops equaling the number of languages the
+registry ships, so the next language added fails the build until every count
+moves with it. The `search_ast` tool description still says
+"70+"; it changes with the next release that already moves the published tool
+schema (L-374).
+
 ## [1.108.513] - 2026-11-30 - the managed watcher's log stops growing
 
 ### The managed watcher's log is rotated at a fixed size on every platform (#1627)

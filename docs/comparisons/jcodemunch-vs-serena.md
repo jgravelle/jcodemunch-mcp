@@ -8,7 +8,7 @@ Both are MCP servers that let a coding agent find code by symbol instead of read
 
 **Serena** runs real language servers (pyright, rust-analyzer, typescript-language-server, gopls and others) and routes the agent's calls through them. Its README lists support for over 40 languages that way. Each language needs its server installed. A paid JetBrains plugin (free trial) uses the IDE's own analysis instead. Because the answers come from a language server, references are type-aware: they follow aliases, inheritance and type narrowing the way your IDE does.
 
-**jCodeMunch** parses source with tree-sitter grammars that ship with the package, plus its own extractors for a few languages, for 70+ languages in all. There is no language server to install or start. It builds an index on disk once, updates it as files change, and returns a function or class by byte offset.
+**jCodeMunch** parses source with tree-sitter grammars that ship with the package, plus its own extractors for a few languages, for 81 languages in all. There is no language server to install or start. It builds an index on disk once, updates it as files change, and returns a function or class by byte offset.
 
 ## What each one does
 
