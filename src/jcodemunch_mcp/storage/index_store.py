@@ -727,7 +727,11 @@ INDEX_VERSION = 17
 #   on UNCHANGED content (the generation-25 shape). The resolver half
 #   (a nested crate's `tests/`, a crate with lib.rs and main.rs) needs
 #   none. Sibling workspace crates are NOT resolved (L-367).
-PARSER_GENERATION = 35
+# 36 (#1629): a Rust `use` whose brace group holds a `//` or `/* */`
+#   comment is an edge; the first `/` ended the match and the statement
+#   made none. A body also stops at the next `use` keyword. `files.imports`
+#   changes on UNCHANGED content (the generation-25 shape).
+PARSER_GENERATION = 36
 
 
 @dataclass(frozen=True)
