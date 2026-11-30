@@ -91,7 +91,7 @@ def test_an_existing_log_counts_toward_the_cap(tmp_path):
 def test_the_log_is_private(tmp_path):
     path = tmp_path / "w.log"
     path.write_text("", encoding="utf-8")
-    os.chmod(path, 0o640)  # wider than 0o600, so the log must narrow it
+    os.chmod(path, 0o700)  # not 0o600, so the log must narrow it
     log = _sl().BoundedLog(path, max_bytes=50, backups=1)
     for _ in range(10):
         log.write("0123456789\n")
@@ -410,8 +410,10 @@ def _seed_segments(path, backups):
         path.with_name(f"{path.name}.{n}").write_text(f"gen-{n}\n", encoding="utf-8")
 
 
-@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename a file another process holds")
 def test_a_held_current_segment_costs_no_backup(tmp_path):
+    # Windows refuses to rename a file another process holds. POSIX does not,
+    # so there the rotation proceeds and only the cap and the temp name are
+    # checked: the same writes run on every OS and nothing is skipped.
     sl = _sl()
     path = tmp_path / "w.log"
     _seed_segments(path, 3)
@@ -423,14 +425,16 @@ def test_a_held_current_segment_costs_no_backup(tmp_path):
     finally:
         holder.close()
     log.close()
-    for n in (1, 2, 3):
-        assert path.with_name(f"w.log.{n}").read_text(encoding="utf-8") == f"gen-{n}\n", n
+    if os.name == "nt":
+        for n in (1, 2, 3):
+            assert path.with_name(f"w.log.{n}").read_text(encoding="utf-8") == f"gen-{n}\n", n
     assert path.stat().st_size <= 200
     assert not path.with_name("w.log.rotating").exists()
 
 
-@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename or truncate a mapped file")
 def test_a_mapped_segment_never_passes_the_cap(tmp_path):
+    # Windows refuses to rename or truncate a mapped file; POSIX allows both.
+    # The cap holds either way, so the test runs on every OS.
     import mmap
 
     sl = _sl()
@@ -487,9 +491,10 @@ def test_a_refused_step_anywhere_costs_no_backup(tmp_path, monkeypatch, held):
     assert path.stat().st_size <= 60
 
 
-@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename or delete a file another process holds")
 @pytest.mark.parametrize("held", [1, 3], ids=["holds-.1", "holds-.3-the-oldest"])
 def test_a_real_holder_of_an_older_segment_costs_no_backup(tmp_path, held):
+    # Only Windows refuses to rename or delete a held file, so only there are
+    # the backups unchanged; the patched test above covers that on every OS.
     sl = _sl()
     path = tmp_path / "w.log"
     _seed_segments(path, 3)
@@ -501,8 +506,9 @@ def test_a_real_holder_of_an_older_segment_costs_no_backup(tmp_path, held):
     finally:
         holder.close()
     log.close()
-    for n in (1, 2, 3):
-        assert path.with_name(f"w.log.{n}").read_text(encoding="utf-8") == f"gen-{n}\n", n
+    if os.name == "nt":
+        for n in (1, 2, 3):
+            assert path.with_name(f"w.log.{n}").read_text(encoding="utf-8") == f"gen-{n}\n", n
     assert not list(tmp_path.glob("*.rotating"))
     assert path.stat().st_size <= 60
 
