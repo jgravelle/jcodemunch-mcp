@@ -14,6 +14,123 @@ below it and within ten of it. The `search_ast` tool description still says
 "70+"; it changes with the next release that already moves the published tool
 schema (L-374).
 
+## [1.108.513] - 2026-11-30 - the managed watcher's log stops growing
+
+### The managed watcher's log is rotated at a fixed size on every platform (#1627)
+
+`watch-install` let the service manager append the watcher's output to files
+nothing rotated: launchd's `StandardOutPath` and `StandardErrorPath`
+(`watch.log`, `watch.err`), the systemd unit's `append:` to the same two files,
+and on Windows a `--log-file watch-all.log` the pythonw trampoline opened for
+append. @mmashwani found a `watch.err` of 1.23 GB and about 9.7 million lines on
+macOS, most of them routine notices; the systemd and Windows sinks had the same
+defect. Every service now runs `python -m jcodemunch_mcp.service_log --log
+<file> watch-all`, which imports only the standard library, captures stdout,
+stderr and uncaught exceptions before the server module loads, and writes one
+`watch-service.log` that rotates at 10 MiB and keeps three older segments,
+created readable by the user's account only on Linux and macOS. Once the
+package has imported, a failure while the watcher starts reaches that log, and
+the newest lines are always in the current segment; a cut counts UTF-8 bytes,
+so a non-ASCII path cannot carry a segment past the cap. A rotation that is
+refused (on Windows, while another process has any of the log's files open)
+undoes every rename it made, deletes no backup, and empties the current
+segment in place instead; where
+even that is refused (a memory-mapped file), a line that would pass the cap is
+dropped. A write never raises and never waits on itself, because on Windows an
+exception there would end the watcher and a hang is never restarted. A
+`log_file` key or `JCODEMUNCH_LOG_FILE`, which the installer forwards into the
+service, is not opened under the service, including in the Windows
+trampoline's child: those records go to `watch-service.log`, with a warning
+naming the file. That file is global, so an MCP server the editor starts may
+be writing it, and rotating it there erased that server's lines.
+The service managers write no file of their own (the systemd unit sends output
+to the journal; the plist names none), and on Windows the trampoline's child
+writes to a pipe its parent copies into the same log, so one process owns the
+rotation. A failure before the package imports (an interpreter rebuilt without
+it) now reaches the journal on Linux and nothing on macOS or Windows, where the
+service shows as not running in `watch-status`. An install from before keeps
+its unbounded log until `watch-install` is run again, and `watch-status` warns
+when it reads one; the old `watch.log`, `watch.err` or `watch-all.log` stays on
+disk for the user to delete. SECURITY.md's background-behavior section states
+the cap, and a test binds it to the constants.
+
+### A `//` or `/* */` comment inside a Rust `use` group no longer drops the statement
+
+`_RUST_USE` read the group as word characters, braces, commas and whitespace,
+so the first `/` of a comment ended the match and the whole statement made no
+edge: rust-analyzer's `crates/hir/src/lib.rs` lost its `pub use { cfg::..,
+hir_def::{..} }` and its importers of the `cfg` crate and `hir_def::nameres`,
+and tokio's `benches/fs.rs` lost its `tokio_util::codec` import. The group may
+now hold comments, which are blanked before it is read. A body stops at the
+next `use` keyword, so a long run of lines with no `;` costs one pass.
+`PARSER_GENERATION` is 36, so the first full index run after upgrading
+re-parses every file once and the Rust edges it had dropped come back. Reported and fixed by @goranai (#1629).
+
+### A large `JCODEMUNCH_INDEX_CACHE_TTL` no longer kills the idle timer (L-376)
+
+The idle timer added in 1.108.512 (#1626) waited for the whole TTL in one
+`threading.Timer`. A wait past about 49.7 days on Windows, or a TTL of `inf`,
+raised `OverflowError` inside the timer thread, so the thread ended at once and
+a TTL that large never released an idle index. No single wait is longer than
+one day now; a timer that fires before the expiry finds nothing stale and arms
+again. A TTL under a day behaves exactly as before. Found while fixing the
+same timer in jdocmunch (#221, @mmashwani).
+
+## [1.108.512] - 2026-11-30 - an idle process lets go of its index
+
+### `JCODEMUNCH_INDEX_CACHE_TTL` releases an idle index without waiting for another call (#1626)
+
+The idle TTL swept the index cache only inside a cache read or write, so the
+process the setting was added for, a stdio server that served a session and was
+then left running, kept its hydrated index for good: nothing ever called the
+cache again. @mmashwani showed it with a weakref: past the TTL the index was
+still alive, and it went only when a later read swept it. The sweep was
+access-only by design, on the reasoning that a leaked process makes no calls;
+that holds for a process that never loaded an index, and not for one that did.
+With a positive TTL, each process now keeps one daemon timer, set for the
+earliest expiry in the cache, which drops what has gone stale, re-arms for the
+next expiry and stops once the cache is empty. A hit before expiry still
+refreshes the interval. Unset, zero, negative or invalid values start no thread,
+so a default install is unchanged; SECURITY.md's background-behavior section
+describes the timer.
+
+### The watcher builds its hash cache without loading a symbol (#1628)
+
+Each time a watcher started, or rebuilt its hash cache after a failed reindex,
+it called `load_index` to read two values, `file_hashes` and `source_root`.
+That decodes every symbol row and fills the process cache, although both are
+meta fields the selective view copies exactly. @mmashwani measured it on an
+85.2 MiB index: 0.583 s and about 358 MiB peak RSS through `load_index`,
+against 0.096 s and about 55 MiB through the selective view, which returned the
+same values. `_stored_git_head` in the same module already asked the selective
+view first. Both reads now go through one helper that opens the selective view
+and falls back to `load_index` only when no view can be opened, and a test
+fails if any function in `watcher.py` calls `load_index` without first asking
+for the view.
+
+## [1.108.511] - 2026-11-30 - a Rust use that names an item by its full path is matched by that name
+
+### A Rust `use` that names an item by its full path is matched by that name (L-368)
+
+`use crate::pricing::compute_fee;` is recorded with the whole path as its
+specifier and no names, and every tool that matches an import by name read a
+specifier's stem as its basename without the extension, which for a `::` path
+is the whole path. So `find_references("compute_fee")` and `check_references`
+found no import of `compute_fee` there, and a `plan_refactoring` move of a
+function that calls `compute_fee()` listed neither that `use` nor
+`use crate::pricing::compute_tax as tax;` among the imports it needs: the moved
+function would not compile. The brace form (`use crate::pricing::{compute_fee}`)
+records the name and was matched. The stem rule was written four times
+(`find_references` twice, `check_references`, `get_tectonic_map`); it is now
+`parser.imports.specifier_stem`, which reads a `::` path's last segment, and a
+test fails on a new copy written as `splitext` of a `basename`, a `basename`
+of a specifier or `Path(specifier).stem`. A move keeps a `::` use when the
+body names the item it binds, or its `as` name. It always keeps a glob
+(`use a::b::*`) and an `as _` use, because the body cannot be checked against
+items that are not named: an unused `use` is a warning, a missing one does not
+compile. Every other specifier keeps the stem it had (`./utils/helpers.js` ->
+`helpers`, `os.path` -> `os`).
+
 ## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
 
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)

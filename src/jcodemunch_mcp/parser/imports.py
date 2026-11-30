@@ -140,8 +140,28 @@ _JVM_DECLARED_TYPE = re.compile(
 # indented `use` (inside a `mod` block or a function) are imports too. Group 1
 # is the indent: an indented `self::`/`super::` path is relative to an inline
 # module the resolver cannot see, so the extractor drops it.
+#
+# A `//` or `/* */` comment inside a brace group (`use a::{b, // note` then
+# `c};`) is part of the statement: the group text may hold one, and
+# `_RUST_COMMENT` blanks it before the group is read. Before, the first `/`
+# ended the match and the whole statement made no edge.
+#
+# Each comment is matched through a lookahead and a back-reference, so it is
+# taken whole or not at all: a plain `//[^\n]*` or `/\*.*?\*/` can end early
+# and the match then retries every split of every comment (exponential). The
+# body stops at the next `use` keyword, which no statement holds, so a run of
+# lines with no `;` costs one pass and not one pass per `use`.
+#
+# Two limits. A nested block comment (`/* a /* b */ c */`, legal Rust) is
+# not read as one: the inner `*/` closes it, so text after it can become
+# a path (`use crate::{a, /* x /* y */ tax::rate}; */ b};` gives
+# `crate::tax::rate`). A block comment longer than 1000 characters is not
+# matched, and that statement makes no edge, as before.
+_RUST_COMMENT = re.compile(r"""//[^\n]*|/\*(?:[^*]|\*(?!/)){0,1000}\*/""")
 _RUST_USE = re.compile(
-    r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+([\w::{},\s*]+)\s*;""", re.MULTILINE
+    r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+"""
+    r"""((?:(?!(?<!\w)use\b)[\w::{},\s*]|(?=(//[^\n]*))\3|(?=(/\*(?:[^*]|\*(?!/)){0,1000}\*/))\4)+)\s*;""",
+    re.MULTILINE,
 )
 
 # C/C++/ObjC: #include <foo>  or  #include "foo"
@@ -1326,7 +1346,7 @@ def _extract_rust_imports(content: str) -> list[dict]:
 
     for m in _RUST_USE.finditer(content):
         indented = bool(m.group(1))
-        tree("", re.sub(r"\s+", " ", m.group(2)).strip())
+        tree("", re.sub(r"\s+", " ", _RUST_COMMENT.sub(" ", m.group(2))).strip())
     return edges
 
 
@@ -4303,6 +4323,23 @@ def _resolve_c_include(specifier: str, importer_path: str, source_files: set[str
         if candidate in source_files:
             return candidate
     return None
+
+
+def specifier_stem(specifier: str) -> str:
+    """(L-368) The name an import specifier ends in, which is what a lookup by name matches.
+
+    The last path segment without its extension (`./utils/helpers.js` ->
+    `helpers`, `os.path` -> `os`), or, for a `::` path (only the Rust
+    extractor writes one), its last `::` segment: `use crate::pricing::compute_fee;`
+    is recorded with that whole path as its specifier and no names, so the
+    item it brings in is the last segment. THE one stem rule;
+    `find_references`, `check_references`, `plan_refactoring` and
+    `get_tectonic_map` all read it.
+    """
+    base = posixpath.basename(specifier)
+    if "::" in base:
+        return base.rsplit("::", 1)[1]
+    return posixpath.splitext(base)[0]
 
 
 def resolve_specifier(

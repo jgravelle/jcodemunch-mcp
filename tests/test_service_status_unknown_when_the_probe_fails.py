@@ -282,6 +282,8 @@ def test_an_unsupported_platform_has_no_service(monkeypatch):
 
 def test_a_probe_with_no_classification_is_unknown(monkeypatch):
     monkeypatch.setattr(si.platform, "system", lambda: "Darwin")
+    # service_status() reads the installed plist (#1627); never the developer's real one.
+    monkeypatch.setattr(si, "_installed_definition", lambda _sys: None)
     monkeypatch.setattr(
         si, "_status_launchd", lambda: {"platform": "launchd", "active": False}
     )
