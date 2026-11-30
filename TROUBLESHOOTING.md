@@ -69,7 +69,7 @@ fixes it.
 
 **Cause — usually not the one people reach for.** jcodemunch has **no filetype
 ignore list**, because it works the other way round: a **157-extension
-allow-list across 77 languages** (`parser/languages.py`). Anything unrecognised
+allow-list across 81 languages** (`parser/languages.py`). Anything unrecognised
 is already dropped, counted as `wrong_extension`. That means `.md`, `.rst`,
 `.txt`, `.html`, `.ini`, `.cfg`, `.csv`, `.env` and every backup suffix
 (`.bak`, `.old`, `.orig`, `.backup`) are **never indexed today**. Adding a
