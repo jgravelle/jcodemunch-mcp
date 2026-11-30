@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### A moved function keeps the imports it calls through an `as` name (L-373)
+
+`plan_refactoring`'s move matched an import's names against the moved body and
+never the names they were imported as, so a function calling `rnd()` through
+`use crate::pricing::{round as rnd};`, `from helpers import round_it as rnd` or
+`import { roundIt as rnd } from './helpers.js'` moved with no import for `rnd`
+and did not compile. Each recorded `as` name is now matched too. The line
+written for Python, JavaScript/TypeScript and Kotlin also dropped the `as`
+name, so a kept import still left the call unbound; it is written back now.
+A Java or Kotlin import was written with its type twice
+(`import java.util.List.List;`), because the specifier already ends in the
+type; it is written once. Scala `{a => b}` renames are not recorded by its
+extractor and are not covered (L-377).
+
 ## [1.108.513] - 2026-11-30 - the managed watcher's log stops growing
 
 ### The managed watcher's log is rotated at a fixed size on every platform (#1627)

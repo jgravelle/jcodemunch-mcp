@@ -1121,19 +1121,23 @@ def _format_import_line(imp_dict, language):
     """Reconstruct an import line from a parsed import dict."""
     spec = imp_dict["specifier"]
     names = imp_dict.get("names", [])
+    # (L-362, L-373) `aliases` maps local name -> imported name. A moved body
+    # calls the local name, so every language that records one writes it back.
+    local_of = {imported: local for local, imported in (imp_dict.get("aliases") or {}).items()}
     if language == "python":
         if names:
-            return f"from {spec} import {', '.join(names)}"
+            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
+            return f"from {spec} import {', '.join(parts)}"
         return f"import {spec}"
     elif language in ("typescript", "javascript", "tsx", "jsx", "vue", "svelte"):
         if names:
-            return f"import {{ {', '.join(names)} }} from '{spec}';"
+            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
+            return f"import {{ {', '.join(parts)} }} from '{spec}';"
         return f"import '{spec}';"
     elif language == "rust":
         rust_spec = spec.replace("/", "::")
         # (L-362) The extractor keeps ` as c` and `::*` out of the specifier
         # and records them as `rename`, `aliases` and `glob`; write them back.
-        local_of = {imported: local for local, imported in (imp_dict.get("aliases") or {}).items()}
         if names:
             parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
             return f"use {rust_spec}::{{{', '.join(parts)}}};"
@@ -1146,9 +1150,15 @@ def _format_import_line(imp_dict, language):
         return f'import "{spec}"'
     elif language in ("java", "kotlin", "groovy"):
         suffix = ";" if language in ("java", "groovy") else ""
-        if names:
-            return f"import {spec}.{names[0]}{suffix}"
-        return f"import {spec}{suffix}"
+        # (L-373) The extractor's JVM specifier already ends in the imported
+        # type (`java.util.List`, names `["List"]`), so appending the name
+        # unconditionally wrote `import java.util.List.List;`. A package-only
+        # specifier still gets it. Kotlin's `as` name is written back.
+        target = spec
+        if names and not spec.endswith(f".{names[0]}"):
+            target = f"{spec}.{names[0]}"
+        alias = f" as {local_of[names[0]]}" if names and names[0] in local_of and language == "kotlin" else ""
+        return f"import {target}{alias}{suffix}"
     elif language == "scala":
         if names and len(names) > 1:
             return f"import {spec}.{{{', '.join(names)}}}"
@@ -1638,9 +1648,12 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             # `use` is a warning; a missing one does not compile.
             needed_imports.append(imp)
             continue
-        # Fix B: Check if any imported name appears in the symbol body
+        # Fix B: Check if any imported name appears in the symbol body.
+        # (L-373) An `as` name is what the body calls (`round as rnd` binds
+        # `rnd`), so each alias's local name is checked too; `aliases` maps
+        # local name -> imported name in every extractor that records it.
         if imp_names:
-            for n in imp_names:
+            for n in [*imp_names, *(imp.get("aliases") or {})]:
                 if re.search(word_pattern(n), body):
                     needed_imports.append(imp)
                     break
