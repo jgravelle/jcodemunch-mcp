@@ -537,11 +537,12 @@ def _evict_idle_locked(ttl: float, now: float) -> int:
 _IDLE_TIMER_NAME = "jcodemunch-index-cache-ttl"
 _idle_timer: Optional[threading.Timer] = None
 _idle_timer_due = 0.0
+_idle_timer_start_failed = False
 
 
 def _arm_idle_timer_locked(ttl: float, now: float) -> None:
     """Set the idle timer for the earliest expiry, or stop it. Caller holds _cache_lock."""
-    global _idle_timer, _idle_timer_due
+    global _idle_timer, _idle_timer_due, _idle_timer_start_failed
     if ttl <= 0 or not _index_cache:
         if _idle_timer is not None:
             _idle_timer.cancel()
@@ -562,7 +563,11 @@ def _arm_idle_timer_locked(ttl: float, now: float) -> None:
         # down). The release is an opt-in saving; it must never fail the load or
         # save that cached the index (review round 1).
         _idle_timer, _idle_timer_due = None, 0.0
-        logger.warning("could not start the idle index-cache timer", exc_info=True)
+        # Every later hit retries; the traceback is logged once per process.
+        logger.warning(
+            "could not start the idle index-cache timer", exc_info=not _idle_timer_start_failed
+        )
+        _idle_timer_start_failed = True
         return
     _idle_timer, _idle_timer_due = timer, due
 

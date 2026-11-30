@@ -30,6 +30,9 @@ def _clean_cache():
     store._cache_clear()
     yield
     store._cache_clear()
+    # A timer that just fired can still be finishing; the next test counts threads.
+    for t in _timers():
+        t.join(3.0)
 
 
 def _timers() -> list[threading.Thread]:
@@ -144,3 +147,19 @@ def test_a_timer_that_cannot_start_does_not_fail_the_put(monkeypatch, caplog):
     assert store._cache_get("repro", "nothread", 1) is keep
     assert store._idle_timer is None
     assert "could not start the idle index-cache timer" in caplog.text
+
+
+def test_a_timer_that_keeps_failing_logs_its_traceback_once(monkeypatch, caplog):
+    monkeypatch.setenv("JCODEMUNCH_INDEX_CACHE_TTL", "30")
+    monkeypatch.setattr(store, "_idle_timer_start_failed", False)
+
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Timer, "start", refuse)
+    keep = [_Index() for _ in range(3)]
+    for i, idx in enumerate(keep):
+        store._cache_put("repro", f"flood{i}", 1, idx)
+    records = [r for r in caplog.records if "idle index-cache timer" in r.getMessage()]
+    assert len(records) == 3
+    assert [bool(r.exc_info) for r in records] == [True, False, False]
