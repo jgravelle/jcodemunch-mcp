@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### A large `JCODEMUNCH_INDEX_CACHE_TTL` no longer kills the idle timer on Windows (L-376)
+
+The idle timer waited for the whole TTL in one `threading.Timer`. On Windows a
+wait past about 49.7 days raises `OverflowError` inside the timer thread, so a
+TTL of that size, or `inf`, ended the thread at once and the idle index was
+never released. No single wait is longer than one day now; a timer that fires
+before the expiry finds nothing stale and arms again. A TTL under a day behaves
+exactly as before. Found while fixing the same timer in jdocmunch (#221,
+@mmashwani).
+
 ### `JCODEMUNCH_INDEX_CACHE_TTL` releases an idle index without waiting for another call (#1626)
 
 The idle TTL swept the index cache only inside a cache read or write, so the
