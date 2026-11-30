@@ -97,33 +97,58 @@ class BoundedLog:
     def _segment(self, n: int) -> Path:
         return self.path.with_name(f"{self.path.name}.{n}")
 
-    def _shift_segments(self) -> None:
-        """Move `path` aside and the older segments up. Raises only if `path` cannot move.
+    def _staging(self, n: int) -> Path:
+        """Where segment n waits mid-rotation; 0 is the current segment."""
+        name = self.path.name if n == 0 else f"{self.path.name}.{n}"
+        return self.path.with_name(f"{name}.rotating")
 
-        `path` goes to a staging name first: that is the rename a holder of
-        the current segment refuses, and nothing has been deleted when it does.
-        A held OLDER segment cannot stop the rotation; the staged segment is
-        then deleted rather than kept, so the file count never passes the cap.
+    def _shift_segments(self) -> None:
+        """Rotate, or raise having lost nothing.
+
+        ⚠ On Windows any segment can be held open by another process, and a
+        held file can be neither renamed nor deleted. So every step a holder
+        can refuse runs first and is undone on refusal: phase 1 renames the
+        current segment and each older one that moves to a staging name,
+        phase 2 deletes the oldest segment (the one rotation is meant to drop).
+        Only then are the staged files renamed into their new slots, names
+        nothing else holds. A refusal anywhere in phase 1 or 2 puts every file
+        back and raises; the caller then empties the current segment in place,
+        so a holder of any segment costs that segment's lines and no backup.
         """
-        staged = self.path.with_name(f"{self.path.name}.rotating")
         if not self.path.exists():
             return
-        os.replace(self.path, staged)
-        try:
-            if self.backups == 0:
-                staged.unlink()
-                return
-            # `os.replace` overwrites its target, so the oldest segment goes only
-            # when the one below it actually moves onto it.
-            for n in range(self.backups - 1, 0, -1):
-                if self._segment(n).exists():
-                    os.replace(self._segment(n), self._segment(n + 1))
-            os.replace(staged, self._segment(1))
-        except Exception:
+        for n in range(self.backups):
+            # A staging file left by a crash between the two phases.
             try:
-                staged.unlink(missing_ok=True)
+                self._staging(n).unlink(missing_ok=True)
             except Exception:
                 pass
+        moved: list[tuple[Path, Path]] = []
+        try:
+            sources = [self.path] + [self._segment(n) for n in range(1, self.backups)]
+            for n, src in enumerate(sources):
+                if src.exists():
+                    os.replace(src, self._staging(n))
+                    moved.append((self._staging(n), src))
+            oldest = self._segment(self.backups) if self.backups else self._staging(0)
+            oldest.unlink(missing_ok=True)
+        except Exception:
+            for staged, original in reversed(moved):
+                try:
+                    os.replace(staged, original)
+                except Exception:
+                    pass
+            raise
+        for n in range(self.backups - 1, -1, -1):
+            staged = self._staging(n)
+            if staged.exists():
+                try:
+                    os.replace(staged, self._segment(n + 1))
+                except Exception:
+                    try:
+                        staged.unlink(missing_ok=True)
+                    except Exception:
+                        pass
 
     def _rotate(self) -> None:
         """Start a new segment, or empty this one. Never raises."""

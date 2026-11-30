@@ -18,8 +18,9 @@ created readable by the user's account only on Linux and macOS. Once the
 package has imported, a failure while the watcher starts reaches that log, and
 the newest lines are always in the current segment; a cut counts UTF-8 bytes,
 so a non-ASCII path cannot carry a segment past the cap. A rotation that is
-refused (on Windows, while another process has the current segment open)
-touches no older segment and empties the current one in place instead; where
+refused (on Windows, while another process has any of the log's files open)
+undoes every rename it made, deletes no backup, and empties the current
+segment in place instead; where
 even that is refused (a memory-mapped file), a line that would pass the cap is
 dropped. A write never raises and never waits on itself, because on Windows an
 exception there would end the watcher and a hang is never restarted. A

@@ -410,27 +410,133 @@ def test_a_mapped_segment_never_passes_the_cap(tmp_path):
     assert path.read_text(encoding="utf-8").endswith("after the map\n")
 
 
-def test_a_held_older_segment_does_not_stop_rotation(tmp_path, monkeypatch):
-    # An older segment that cannot move: the rotation still happens, the
-    # staged segment is dropped rather than kept, and no extra file remains.
+@pytest.mark.parametrize("held", [1, 2, 3], ids=["holds-.1", "holds-.2", "holds-.3-the-oldest"])
+def test_a_refused_step_anywhere_costs_no_backup(tmp_path, monkeypatch, held):
+    # Round 3: at the shipped BACKUPS=3, a refusal on any older segment used to
+    # delete the oldest first. Every refusable step now runs before anything is
+    # dropped, and is undone. Refused here by a patched rename/unlink so the
+    # case runs on every OS; the Windows test below uses a real holder.
     sl = _sl()
     path = tmp_path / "w.log"
-    _seed_segments(path, 2)
-    log = sl.BoundedLog(path, max_bytes=50, backups=2)
-    real_replace = sl.os.replace
+    _seed_segments(path, 3)
+    log = sl.BoundedLog(path, max_bytes=60, backups=3)
+    target = f"w.log.{held}"
+    real_replace, real_unlink = sl.os.replace, Path.unlink
 
-    def refuse_older(src, dst):
-        if str(src).endswith(".1"):
+    def refuse_replace(src, dst):
+        if Path(src).name == target or Path(dst).name == target:
             raise PermissionError(32, "held")
         return real_replace(src, dst)
 
-    monkeypatch.setattr(sl.os, "replace", refuse_older)
-    for i in range(20):
+    def refuse_unlink(self, *a, **kw):
+        if self.name == target:
+            raise PermissionError(32, "held")
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(sl.os, "replace", refuse_replace)
+    monkeypatch.setattr(Path, "unlink", refuse_unlink)
+    for i in range(40):
         log.write(f"line {i:04d}\n")
     log.close()
-    assert not path.with_name("w.log.rotating").exists()
-    assert sorted(p.name for p in _segments(path)) == ["w.log", "w.log.1", "w.log.2"]
-    assert path.stat().st_size <= 50
+    monkeypatch.undo()
+    for n in (1, 2, 3):
+        assert path.with_name(f"w.log.{n}").read_text(encoding="utf-8") == f"gen-{n}\n", n
+    assert not list(tmp_path.glob("*.rotating"))
+    assert path.stat().st_size <= 60
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename or delete a file another process holds")
+@pytest.mark.parametrize("held", [1, 3], ids=["holds-.1", "holds-.3-the-oldest"])
+def test_a_real_holder_of_an_older_segment_costs_no_backup(tmp_path, held):
+    sl = _sl()
+    path = tmp_path / "w.log"
+    _seed_segments(path, 3)
+    log = sl.BoundedLog(path, max_bytes=60, backups=3)
+    holder = open(path.with_name(f"w.log.{held}"), "rb")
+    try:
+        for i in range(40):
+            log.write(f"line {i:04d}\n")
+    finally:
+        holder.close()
+    log.close()
+    for n in (1, 2, 3):
+        assert path.with_name(f"w.log.{n}").read_text(encoding="utf-8") == f"gen-{n}\n", n
+    assert not list(tmp_path.glob("*.rotating"))
+    assert path.stat().st_size <= 60
+
+
+def test_a_full_rotation_still_drops_the_oldest(tmp_path):
+    # Non-vacuity for the two tests above: with nothing held, rotation moves
+    # every segment up and the oldest goes.
+    sl = _sl()
+    path = tmp_path / "w.log"
+    _seed_segments(path, 3)
+    log = sl.BoundedLog(path, max_bytes=20, backups=3)
+    log.write("a" * 15 + "\n")
+    log.write("b" * 15 + "\n")
+    log.close()
+    assert path.with_name("w.log.1").read_text(encoding="utf-8") == "a" * 15 + "\n"
+    assert path.with_name("w.log.2").read_text(encoding="utf-8") == "gen-1\n"
+    assert path.with_name("w.log.3").read_text(encoding="utf-8") == "gen-2\n"
+    assert not list(tmp_path.glob("*.rotating"))
+
+
+def test_the_trampoline_parent_releases_a_configured_log_file(tmp_path):
+    # Round 3: the pythonw parent ran _setup_logging first and held its own
+    # BoundedLog on a configured log_file, so the child became a second writer.
+    import logging
+
+    sl = _sl()
+    sink = sl.BoundedLog(tmp_path / "watch-service.log", max_bytes=10_000, backups=1)
+    configured = sl.BoundedLog(tmp_path / "user.log", max_bytes=10_000, backups=1)
+    handler = logging.StreamHandler(configured)
+    handler.setFormatter(logging.Formatter("FMT %(message)s"))
+    sink_handler = logging.StreamHandler(sink)
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.addHandler(sink_handler)
+    try:
+        windowless._release_configured_log_files(sink)
+        assert handler not in root.handlers and sink_handler in root.handlers
+        assert configured._fh.closed
+        added = [h for h in root.handlers if getattr(h, "stream", None) is sink and h is not sink_handler]
+        assert len(added) == 1 and added[0].formatter is handler.formatter
+    finally:
+        for h in list(root.handlers):
+            if getattr(h, "stream", None) in (sink, configured):
+                root.removeHandler(h)
+        sink.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the two-writer refusal is a Windows rename rule")
+def test_with_the_parent_released_the_child_rotates_the_configured_file(tmp_path):
+    sl = _sl()
+    target = tmp_path / "user.log"
+    parent = sl.BoundedLog(target, max_bytes=1000, backups=2)
+    parent.write("parent started\n")
+    import logging
+
+    handler = logging.StreamHandler(parent)
+    root = logging.getLogger()
+    root.addHandler(handler)
+    sink = sl.BoundedLog(tmp_path / "watch-service.log", max_bytes=10_000, backups=1)
+    try:
+        windowless._release_configured_log_files(sink)
+    finally:
+        for h in list(root.handlers):
+            if getattr(h, "stream", None) in (sink, parent):
+                root.removeHandler(h)
+    code = (
+        "import sys; from jcodemunch_mcp.service_log import BoundedLog;"
+        "log = BoundedLog(sys.argv[1], max_bytes=1000, backups=2);"
+        "[log.write(f'child line {i:04d}\\n') for i in range(500)]; log.close()"
+    )
+    r = _run(["-c", code, str(target)], tmp_path)
+    sink.close()
+    assert r.returncode == 0, r.stderr
+    segs = _segments(target)
+    assert len(segs) == 3, segs
+    assert all(p.stat().st_size <= 1000 for p in segs), [(p.name, p.stat().st_size) for p in segs]
 
 
 # The status readers themselves, not a mock of them.

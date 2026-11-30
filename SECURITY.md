@@ -367,8 +367,9 @@ per-repo SQLite stores under `~/.code-index/` and to one log,
 `~/.code-index/logs/watch-service.log`. The log is rotated at 10 MiB and three
 older segments are kept (`watch-service.log.1` to `.3`), so it never holds more
 than 40 MiB; on Linux and macOS the files are created readable by your account
-only. While another program holds the current file open on Windows, the log
-empties it in place instead of rotating, and lines that still do not fit are
+only. While another program holds one of the log's files open on Windows, the
+log keeps every backup and empties the current file in place instead of
+rotating, and lines that still do not fit are
 dropped, so the cap holds then too. If a log file is configured (`log_file`, or
 `JCODEMUNCH_LOG_FILE`, which the installer copies into the service), the
 service writes that file with the same rotation. The service manager writes no log file of its own: the
