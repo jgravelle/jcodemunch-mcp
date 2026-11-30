@@ -1681,7 +1681,23 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
         # `rnd`), so each alias's local name is checked too; `aliases` maps
         # local name -> imported name in every extractor that records it.
         if imp_names:
-            for n in [*imp_names, *(imp.get("aliases") or {})]:
+            aliases = imp.get("aliases") or {}
+            if aliases:
+                # (L-373 review) `from h import a` and `from h import a as b`
+                # merge into ONE record with the same shape as a lone
+                # `a as b`, so the record cannot say whether `a` is bound
+                # plain. The body can: keep the plain name only if the body
+                # calls it, and each alias only if the body calls its local
+                # name. `names` gets one entry per kept binding, the shape
+                # `_bound_names` writes.
+                plain = [n for n in dict.fromkeys(imp_names) if re.search(word_pattern(n), body)]
+                kept = {loc: imp_ for loc, imp_ in aliases.items() if re.search(word_pattern(loc), body)}
+                if plain or kept:
+                    needed_imports.append(
+                        {**imp, "names": [*plain, *kept.values()], "aliases": kept}
+                    )
+                continue
+            for n in imp_names:
                 if re.search(word_pattern(n), body):
                     needed_imports.append(imp)
                     break

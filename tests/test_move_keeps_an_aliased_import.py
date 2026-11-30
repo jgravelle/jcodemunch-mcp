@@ -52,6 +52,43 @@ FILES = {
         "def post_py():\n"
         "    return dol(cents(3))\n"
     ),
+    # One name imported plain on one line and renamed on the next. The merged
+    # record has the shape of a lone `base as b2`, so only the body can say
+    # whether the plain `base` is called.
+    "py/rates.py": "def base(x):\n    return x\n",
+    "py/fees.py": (
+        "from rates import base\n"
+        "from rates import base as b2\n"
+        "\n"
+        "\n"
+        "def fee_py():\n"
+        "    return base(1) + b2(2)\n"
+    ),
+    "py/tolls.py": (
+        "from rates import base\n"
+        "from rates import base as spare\n"
+        "\n"
+        "\n"
+        "def toll_py():\n"
+        "    return base(1)\n"
+    ),
+    "js/rates.js": "export function base(x) { return x; }\n",
+    "js/fees.js": (
+        "import { base } from './rates.js';\n"
+        "import { base as b2 } from './rates.js';\n"
+        "\n"
+        "export function fee_js() {\n"
+        "  return base(1) + b2(2);\n"
+        "}\n"
+    ),
+    "js/tolls.js": (
+        "import { base } from './rates.js';\n"
+        "import { base as spare } from './rates.js';\n"
+        "\n"
+        "export function toll_js() {\n"
+        "  return base(1);\n"
+        "}\n"
+    ),
     "js/helpers.js": "export function roundIt(x) { return x; }\n",
     "js/other.js": "export function floorIt(x) { return x; }\n",
     "js/billing.js": (
@@ -79,6 +116,15 @@ CASES = [
     ("bill_rs", "src/invoice.rs", "use crate::pricing::{round as rnd};", "floor"),
     ("bill_py", "py/invoice.py", "from helpers import round_it as rnd", "floor_it"),
     ("post_py", "py/journal.py", "from money import cents, dollars as dol", "floor_it"),
+    ("fee_py", "py/fee2.py", "from rates import base, base as b2", "floor_it"),
+    ("toll_py", "py/toll2.py", "from rates import base", "spare"),
+    (
+        "fee_js",
+        "js/fee2.js",
+        "import { base, base as b2 } from './rates.js';",
+        "floorIt",
+    ),
+    ("toll_js", "js/toll2.js", "import { base } from './rates.js';", "spare"),
     (
         "bill_js",
         "js/invoice.js",
