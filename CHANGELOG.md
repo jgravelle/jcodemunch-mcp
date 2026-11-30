@@ -13,7 +13,9 @@ written for Python, JavaScript/TypeScript and Kotlin also dropped the `as`
 name, so a kept import still left the call unbound; it is written back now.
 A Java or Kotlin import was written with its type twice
 (`import java.util.List.List;`), because the specifier already ends in the
-type; it is written once. Scala `{a => b}` renames are not recorded by its
+type; it is written once. A name imported both plain and renamed
+(`from h import a, a as b`) keeps both bindings, and a rename from a second
+`from` line of the same module is written too. Scala `{a => b}` renames are not recorded by its
 extractor and are not covered (L-377).
 
 ## [1.108.513] - 2026-11-30 - the managed watcher's log stops growing

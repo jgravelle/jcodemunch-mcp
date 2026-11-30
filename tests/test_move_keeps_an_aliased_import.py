@@ -41,6 +41,17 @@ FILES = {
         "def bill_py():\n"
         "    return rnd(3)\n"
     ),
+    # The same module on two lines: the extractor merges the second line's
+    # alias into the first entry but not its name.
+    "py/money.py": "def cents(x):\n    return x\n\n\ndef dollars(x):\n    return x\n",
+    "py/ledger.py": (
+        "from money import cents\n"
+        "from money import dollars as dol\n"
+        "\n"
+        "\n"
+        "def post_py():\n"
+        "    return dol(cents(3))\n"
+    ),
     "js/helpers.js": "export function roundIt(x) { return x; }\n",
     "js/other.js": "export function floorIt(x) { return x; }\n",
     "js/billing.js": (
@@ -67,7 +78,13 @@ CASES = [
     # (symbol, new file, the line kept for the call, a fragment of the line never called)
     ("bill_rs", "src/invoice.rs", "use crate::pricing::{round as rnd};", "floor"),
     ("bill_py", "py/invoice.py", "from helpers import round_it as rnd", "floor_it"),
-    ("bill_js", "js/invoice.js", "import { roundIt as rnd } from './helpers.js';", "floorIt"),
+    ("post_py", "py/journal.py", "from money import cents, dollars as dol", "floor_it"),
+    (
+        "bill_js",
+        "js/invoice.js",
+        "import { roundIt as rnd } from './helpers.js';",
+        "floorIt",
+    ),
     ("billKt", "kt/Invoice.kt", "import shop.pricing.roundIt as rnd", "floorIt"),
 ]
 
@@ -113,16 +130,57 @@ def test_an_aliased_import_the_body_never_calls_stays_behind(repo):
     "imp,language,line",
     [
         # The shape the extractor writes: the specifier ends in the type.
-        ({"specifier": "java.util.List", "names": ["List"]}, "java", "import java.util.List;"),
         (
-            {"specifier": "shop.pricing.roundIt", "names": ["roundIt"], "aliases": {"rnd": "roundIt"}},
+            {"specifier": "java.util.List", "names": ["List"]},
+            "java",
+            "import java.util.List;",
+        ),
+        (
+            {
+                "specifier": "shop.pricing.roundIt",
+                "names": ["roundIt"],
+                "aliases": {"rnd": "roundIt"},
+            },
             "kotlin",
             "import shop.pricing.roundIt as rnd",
         ),
-        ({"specifier": "helpers", "names": ["round_it"], "aliases": {"rnd": "round_it"}}, "python",
-         "from helpers import round_it as rnd"),
-        ({"specifier": "./h.js", "names": ["a", "b"], "aliases": {"x": "b"}}, "javascript",
-         "import { a, b as x } from './h.js';"),
+        (
+            {
+                "specifier": "helpers",
+                "names": ["round_it"],
+                "aliases": {"rnd": "round_it"},
+            },
+            "python",
+            "from helpers import round_it as rnd",
+        ),
+        (
+            {"specifier": "./h.js", "names": ["a", "b"], "aliases": {"x": "b"}},
+            "javascript",
+            "import { a, b as x } from './h.js';",
+        ),
+        # A name imported plain AND renamed keeps both bindings.
+        (
+            {"specifier": "h", "names": ["a", "a"], "aliases": {"b": "a"}},
+            "python",
+            "from h import a, a as b",
+        ),
+        (
+            {"specifier": "./h.js", "names": ["a", "a"], "aliases": {"b": "a"}},
+            "javascript",
+            "import { a, a as b } from './h.js';",
+        ),
+        # Two renames of one name, and no plain binding.
+        (
+            {"specifier": "h", "names": ["a", "a"], "aliases": {"b": "a", "c": "a"}},
+            "python",
+            "from h import a as b, a as c",
+        ),
+        # An alias whose imported name is missing from `names` is still written.
+        (
+            {"specifier": "h", "names": ["a"], "aliases": {"d": "c"}},
+            "python",
+            "from h import a, c as d",
+        ),
     ],
 )
 def test_the_written_line_binds_the_name_the_body_calls(imp, language, line):

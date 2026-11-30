@@ -1117,30 +1117,58 @@ def _compute_new_import(old_import_line, old_file, new_file, sym_name, language)
     return old_import_line, f"Unsupported language '{language}' for import rewrite"
 
 
+def _bound_names(names, aliases):
+    """(L-373) The entries of a `{...}` list that bind what the import bound.
+
+    `names` holds one entry per binding, by IMPORTED name: `a, a as b` is
+    `['a', 'a']` with `{'b': 'a'}`. So a name is written plain when it appears
+    more often than its aliases, and every alias is written as
+    `imported as local`, including one whose imported name is missing from
+    `names` (the Python extractor merges a later same-module line's aliases
+    but not its names).
+    """
+    aliases = aliases or {}
+    locals_of: dict[str, list[str]] = {}
+    for local, imported in aliases.items():
+        locals_of.setdefault(imported, []).append(local)
+    parts: list[str] = []
+    seen: set[str] = set()
+    for n in names:
+        if n in seen:
+            continue
+        seen.add(n)
+        if names.count(n) > len(locals_of.get(n, [])):
+            parts.append(n)
+        parts.extend(f"{n} as {local}" for local in locals_of.get(n, []))
+    for imported, locals_ in locals_of.items():
+        if imported not in seen:
+            parts.extend(f"{imported} as {local}" for local in locals_)
+    return parts
+
+
 def _format_import_line(imp_dict, language):
     """Reconstruct an import line from a parsed import dict."""
     spec = imp_dict["specifier"]
     names = imp_dict.get("names", [])
     # (L-362, L-373) `aliases` maps local name -> imported name. A moved body
     # calls the local name, so every language that records one writes it back.
-    local_of = {imported: local for local, imported in (imp_dict.get("aliases") or {}).items()}
+    aliases = imp_dict.get("aliases") or {}
+    local_of = {imported: local for local, imported in aliases.items()}
     if language == "python":
-        if names:
-            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
-            return f"from {spec} import {', '.join(parts)}"
+        if names or aliases:
+            return f"from {spec} import {', '.join(_bound_names(names, aliases))}"
         return f"import {spec}"
     elif language in ("typescript", "javascript", "tsx", "jsx", "vue", "svelte"):
         if names:
-            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
-            return f"import {{ {', '.join(parts)} }} from '{spec}';"
+            return f"import {{ {', '.join(_bound_names(names, aliases))} }} from '{spec}';"
         return f"import '{spec}';"
     elif language == "rust":
         rust_spec = spec.replace("/", "::")
         # (L-362) The extractor keeps ` as c` and `::*` out of the specifier
         # and records them as `rename`, `aliases` and `glob`; write them back.
+        # A full-path `use a::b as c;` has no `names` and is written by `rename`.
         if names:
-            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
-            return f"use {rust_spec}::{{{', '.join(parts)}}};"
+            return f"use {rust_spec}::{{{', '.join(_bound_names(names, aliases))}}};"
         if imp_dict.get("glob"):
             return f"use {rust_spec}::*;"
         if imp_dict.get("rename"):
