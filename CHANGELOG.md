@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)
+
+Vite's default extension lookup loads `./lib/state.svelte` from
+`state.svelte.ts` or `state.svelte.js` when no `state.svelte` component
+exists, and Svelte names those files as rune modules. The resolver treated
+`.svelte` as an exact filename and tried nothing else, so the import resolved
+to nothing and `get_dependency_graph`, `find_importers` and the other graph
+tools dropped a real edge, relative or through an alias such as `$lib`. A
+`.svelte` specifier now tries the exact component first, then `.svelte.js`,
+then `.svelte.ts`, the order Vite picks them in, and a missing module is still
+no edge. Python and Ruby importers are unchanged. Thanks to @mmashwani for the
+report and the Vite fixture that measured the order.
+
 ## [1.108.513] - 2026-11-30 - the managed watcher's log stops growing
 
 ### The managed watcher's log is rotated at a fixed size on every platform (#1627)
