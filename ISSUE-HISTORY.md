@@ -3674,3 +3674,9 @@ The 1.108.507 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.508 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.508):** **the observatory records a withheld composite as not measured** (L-365): a withheld composite is recorded as None, and the page, tile and feeds print "not measured" and sort it last. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-30, release 1.108.512)
+
+The 1.108.509 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.509):** **a path inside a Rust use brace group reaches the file it names** (L-366): each path inside a `use` brace group, nested groups included, is its own edge; `PARSER_GENERATION` is 35. Full text: `CHANGELOG.md`.
