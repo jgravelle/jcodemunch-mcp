@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Every published language count is the count the registry ships
+
+The README said "79+ languages", the package summary and the Serena comparison
+"70+", TROUBLESHOOTING "77", and CAPABILITIES and the plugin listing "79+",
+while the language registry ships 81. Each figure was typed when it was true
+and nothing moved it when a language was added. They now read 81, or "80+" in
+the package summary, and a test fails when a listed count stops matching the
+registry: an exact count must equal it, and a floor such as "80+" must sit at or
+below it and within ten of it. The `search_ast` tool description still says
+"70+"; it changes with the next release that already moves the published tool
+schema (L-374).
+
 ## [1.108.510] - 2026-11-30 - a Rust use of a sibling workspace crate reaches the file it names
 
 ### A Rust `use` of a sibling workspace crate reaches the file it names (L-367)
