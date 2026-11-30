@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### The watcher builds its hash cache without loading a symbol (#1628)
+
+Each time a watcher started, or rebuilt its hash cache after a failed reindex,
+it called `load_index` to read two values, `file_hashes` and `source_root`.
+That decodes every symbol row and fills the process cache, although both are
+meta fields the selective view copies exactly. @mmashwani measured it on an
+85.2 MiB index: 0.583 s and about 358 MiB peak RSS through `load_index`,
+against 0.096 s and about 55 MiB through the selective view, which returned the
+same values. `_stored_git_head` in the same module already asked the selective
+view first. Both reads now go through one helper that opens the selective view
+and falls back to `load_index` only when no view can be opened, and a test
+fails if any function in `watcher.py` calls `load_index` without first asking
+for the view.
+
 ## [1.108.511] - 2026-11-30 - a Rust use that names an item by its full path is matched by that name
 
 ### A Rust `use` that names an item by its full path is matched by that name (L-368)

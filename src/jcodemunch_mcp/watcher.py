@@ -764,18 +764,35 @@ class _HeadMoveDetector:
         self._candidate = None
 
 
-def _stored_git_head(store, owner: str, name: str) -> Optional[str]:
-    """The index's stored ``git_head`` (``""`` when it has none), or None with no index.
+def _stored_meta_view(store, owner: str, name: str):
+    """The index for a read of meta fields only, or None with no index.
 
-    ``git_head`` is a meta row, so the selective view answers it without
-    loading a symbol (``storage/selective.py`` ``EXACT_FIELDS``).
+    A selective view answers every ``storage/selective.py`` ``EXACT_FIELDS``
+    entry without loading a symbol; ``load_index`` is only the fallback for
+    when no view can be opened. ⚠ #1628: the hash cache called ``load_index``
+    directly to read two meta fields, hydrating every symbol on each cold
+    start. Per-event and startup meta reads in this module go through here.
     """
     index = store.open_selective(owner, name)
     if index is None:
         index = store.load_index(owner, name)
+    return index
+
+
+def _stored_git_head(store, owner: str, name: str) -> Optional[str]:
+    """The index's stored ``git_head`` (``""`` when it has none), or None with no index."""
+    index = _stored_meta_view(store, owner, name)
     if index is None:
         return None
     return getattr(index, "git_head", "") or ""
+
+
+def _stored_hash_basis(store, owner: str, name: str) -> Optional[tuple[dict, str]]:
+    """``(file_hashes, source_root)`` from the index, or None with no index (#1628)."""
+    index = _stored_meta_view(store, owner, name)
+    if index is None:
+        return None
+    return dict(getattr(index, "file_hashes", None) or {}), getattr(index, "source_root", "") or ""
 
 
 async def _reconcile_head_move(
@@ -933,12 +950,10 @@ async def _watch_single(
         """Build the memory hash cache from the on-disk index."""
         nonlocal _hash_cache_built, _hash_cache_prefix
         _hash_cache.clear()
-        idx = store.load_index(_repo_owner, _repo_store_name)
-        if idx and idx.file_hashes:
-            _hash_cache.update(idx.file_hashes)
-        _hash_cache_prefix = _index_key_prefix(
-            folder_path, remap(getattr(idx, "source_root", "") or "", _pairs)
-        )
+        basis = _stored_hash_basis(store, _repo_owner, _repo_store_name)
+        hashes, source_root = basis if basis is not None else ({}, "")
+        _hash_cache.update(hashes)
+        _hash_cache_prefix = _index_key_prefix(folder_path, remap(source_root, _pairs))
         _hash_cache_built = True
 
     # Do an initial incremental index to ensure the index is current.
