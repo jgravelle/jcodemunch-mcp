@@ -538,6 +538,11 @@ _IDLE_TIMER_NAME = "jcodemunch-index-cache-ttl"
 _idle_timer: Optional[threading.Timer] = None
 _idle_timer_due = 0.0
 _idle_timer_start_failed = False
+# ⚠ L-376: no single wait is longer than this. On Windows a `threading.Timer`
+# wait past about 49.7 days raises OverflowError inside the timer thread, the
+# thread dies, and a large TTL (or `inf`) never releases the index. A wait cut
+# short by the cap fires before the expiry, evicts nothing and arms again.
+_IDLE_TIMER_MAX_WAIT = 86400.0
 
 
 def _arm_idle_timer_locked(ttl: float, now: float) -> None:
@@ -553,7 +558,8 @@ def _arm_idle_timer_locked(ttl: float, now: float) -> None:
         return
     if _idle_timer is not None:
         _idle_timer.cancel()
-    timer = threading.Timer(max(0.0, due - now) + 0.01, _idle_timer_fired)
+    wait = min(max(0.0, due - now), _IDLE_TIMER_MAX_WAIT)
+    timer = threading.Timer(wait + 0.01, _idle_timer_fired)
     timer.daemon = True
     timer.name = _IDLE_TIMER_NAME
     try:
