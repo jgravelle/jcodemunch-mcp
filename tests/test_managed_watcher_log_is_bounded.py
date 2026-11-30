@@ -87,8 +87,10 @@ def test_an_existing_log_counts_toward_the_cap(tmp_path):
     assert path.with_name("w.log.1").read_text(encoding="utf-8") == "y" * 900
 
 
-@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
 def test_the_log_is_private(tmp_path):
+    # POSIX: every segment is narrowed to 0o600. Windows has no mode bits
+    # beyond read-only, so there the check is that the rotated segments exist
+    # and stay writable; the test runs, and is not skipped, on every OS.
     path = tmp_path / "w.log"
     path.write_text("", encoding="utf-8")
     os.chmod(path, 0o700)  # not 0o600, so the log must narrow it
@@ -96,8 +98,13 @@ def test_the_log_is_private(tmp_path):
     for _ in range(10):
         log.write("0123456789\n")
     log.close()
-    for p in _segments(path):
-        assert (p.stat().st_mode & 0o777) == 0o600, p
+    segments = list(_segments(path))
+    assert len(segments) == 2, segments
+    for p in segments:
+        if os.name == "posix":
+            assert (p.stat().st_mode & 0o777) == 0o600, p
+        else:
+            assert p.stat().st_mode & 0o200, p
 
 
 def _run(args: list[str], tmp_path: Path) -> subprocess.CompletedProcess:
