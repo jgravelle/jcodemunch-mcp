@@ -206,6 +206,8 @@ _SWIFT_IMPORT = re.compile(r"""^import\s+(\w+)""", re.MULTILINE)
 # (L-177) The selector body may span lines; `[^{}]` stops a brace that never
 # closes at the next one, so it matches only the path.
 _SCALA_IMPORT = re.compile(r"""^import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
+# (L-377) Scala 3 renames one member without braces: `import a.b.C as D`.
+_SCALA_BARE_RENAME = re.compile(r"""[ \t]+as[ \t]+(\w+)""")
 # One selector: `C`, `C => D`, `C as D` (Scala 3). `C => _` hides C, and `_`,
 # `*` and `given` select no name.
 _SCALA_SELECTOR = re.compile(r"""^(\w+)(?:\s*(?:=>|as)\s*(\w+))?$""")
@@ -1425,33 +1427,53 @@ def _extract_swift_imports(content: str) -> list[dict]:
     return [{"specifier": m.group(1), "names": []} for m in _SWIFT_IMPORT.finditer(content)]
 
 
-def _scala_selector_names(body: str) -> list[str]:
+def _scala_selector_names(body: str) -> tuple[list[str], dict[str, str]]:
     """The names a Scala selector `{...}` imports, or [] when it is not whole (LEDGER L-177).
 
     The old pattern stopped at the first space or comma, so `import a.b.{C, D}`
     never reached its closing brace and recorded `a.b` with no names, on one
     line or several. `C => _` hides `C`; `_`, `*` and `given ...` select
     everything, which [] already means for the names that are left.
+    (L-377) `C => D` and `C as D` also return `{D: C}` as aliases, the
+    `{local: imported}` shape every other extractor records (L-360).
     """
     body = re.sub(r"//[^\n]*", " ", body)
     names: list[str] = []
+    aliases: dict[str, str] = {}
     for part in body.split(","):
         part = part.strip()
         if not part or part in ("_", "*", "given") or re.match(r"given\s", part):
             continue
         m = _SCALA_SELECTOR.match(part)
         if not m:
-            return []
+            return [], {}
         if m.group(2) != "_":
             names.append(m.group(1))
-    return names
+            if m.group(2) and m.group(2) != m.group(1):
+                aliases[m.group(2)] = m.group(1)
+    return names, aliases
 
 
 def _extract_scala_imports(content: str) -> list[dict]:
     edges = []
     for m in _SCALA_IMPORT.finditer(content):
-        names = _scala_selector_names(m.group(2)) if m.group(2) is not None else []
-        edges.append({"specifier": m.group(1).rstrip(".").strip(), "names": names})
+        spec = m.group(1).rstrip(".").strip()
+        if m.group(2) is not None:
+            names, aliases = _scala_selector_names(m.group(2))
+        else:
+            names, aliases = [], {}
+            bare = _SCALA_BARE_RENAME.match(content, m.end())
+            if bare and "." in spec:
+                # (L-377) `import a.b.C as D` means `import a.b.{C as D}`,
+                # so it is recorded the same way.
+                spec, member = spec.rsplit(".", 1)
+                names = [member]
+                if bare.group(1) not in (member, "_"):
+                    aliases = {bare.group(1): member}
+        edge = {"specifier": spec, "names": names}
+        if aliases:
+            edge["aliases"] = aliases
+        edges.append(edge)
     return edges
 
 

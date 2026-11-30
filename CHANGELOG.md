@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### A Scala import rename is recorded (L-377)
+
+`import shop.pricing.{roundIt => rnd}` was recorded as `names: ["roundIt"]` with no `aliases`, so a `plan_refactoring` move of a function calling `rnd()` kept no import for it. L-360 gave every other extractor that reads a rename `aliases: {local: imported}`; the Scala one was missed. It now records `{C => D}` and Scala 3's `{C as D}` that way, and Scala 3's brace-less `import a.b.C as D` as `a.b` with names `[C]`, the same record as the brace form. A hidden name (`C => _`) and a rename to the same name record no alias. The move writes the rename back as `import a.b.{C => D}`, which Scala 2 and 3 both read.
+
+Stored Scala records change on unchanged files, so `PARSER_GENERATION` moves to 37 and every index re-parses once on its next update. The call graph cannot use the alias yet: a Scala import does not resolve to a file at all (L-382).
+
 ## [1.108.514] - 2026-11-30 - a moved function keeps the imports it calls by another name
 
 ### A moved function keeps the imports it calls through an `as` name (L-373)

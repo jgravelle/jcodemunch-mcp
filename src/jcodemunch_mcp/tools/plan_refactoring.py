@@ -1196,6 +1196,11 @@ def _format_import_line(imp_dict, language):
         alias = f" as {local_of[names[0]]}" if names and names[0] in local_of and language == "kotlin" else ""
         return f"import {target}{alias}{suffix}"
     elif language == "scala":
+        if aliases:
+            # (L-377) A rename is written back in the brace form, which
+            # Scala 2 and 3 both read: `import a.b.{C => D}`.
+            parts = [f"{n} => {local_of[n]}" if n in local_of else n for n in names]
+            return f"import {spec}.{{{', '.join(parts)}}}"
         if names and len(names) > 1:
             return f"import {spec}.{{{', '.join(names)}}}"
         elif names:

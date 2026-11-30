@@ -731,7 +731,11 @@ INDEX_VERSION = 17
 #   comment is an edge; the first `/` ended the match and the statement
 #   made none. A body also stops at the next `use` keyword. `files.imports`
 #   changes on UNCHANGED content (the generation-25 shape).
-PARSER_GENERATION = 36
+# 37 (L-377): a Scala import rename records `aliases: {local: imported}`
+#   (`import a.b.{C => D}`, `{C as D}`, and Scala 3's `import a.b.C as D`,
+#   now recorded as `a.b` with names `[C]`, like the brace form).
+#   `files.imports` changes on UNCHANGED content (the generation-25 shape).
+PARSER_GENERATION = 37
 
 
 @dataclass(frozen=True)
