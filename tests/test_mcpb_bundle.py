@@ -7,8 +7,8 @@ already on the user's machine. The bundle is now the spec's `uv` type: a
 pyproject the host installs from PyPI, pinned to this version, and a stub
 that starts the server the way the `jcodemunch-mcp` command does.
 
-`release.yml` builds it after the PyPI publish and runs `scripts/mcpb_check.py`
-on it before attaching it; these tests hold the builder and the checker to
+`release.yml` builds it in the build job, before anything is published, and
+runs `scripts/mcpb_check.py` on it before attaching it; these tests hold the builder and the checker to
 the same contract, so neither can drift from the other unseen.
 """
 

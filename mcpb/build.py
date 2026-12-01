@@ -9,9 +9,10 @@ dependency vendored per platform, which the spec itself says cannot be done
 portably.
 
 Every value is read from `pyproject.toml` and `server.json`, so a release
-needs no edit here: `release.yml` runs this after the PyPI publish, when the
-pinned version exists, and attaches the bundle to the GitHub release. The
-bundle is unsigned.
+needs no edit here: `release.yml` runs this in its build job, before anything
+is published, checks it with `scripts/mcpb_check.py`, and attaches it to the
+GitHub release. The pinned version reaches PyPI in the same run, before a
+user can download the bundle. The bundle is unsigned.
 
 Usage:  python mcpb/build.py [--out DIR]
 Output: <DIR, default dist>/jcodemunch-mcp-<version>.mcpb
