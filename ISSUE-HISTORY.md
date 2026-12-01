@@ -3722,3 +3722,9 @@ The 1.108.515 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.516 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.516):** **a moved Java method keeps import static** (L-379): `plan_refactoring` reads which Java imports are `import static` from the source file and writes them back that way, wildcard included. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-01, release 1.108.520)
+
+The 1.108.517 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.517):** **a Scala import rename is recorded, and the dependency graph is served compact** (L-377, L-357): Scala renames are recorded as aliases (`PARSER_GENERATION` 37), and `get_dependency_graph` encodes its edge pairs as `dg2`. Full text: `CHANGELOG.md`.

@@ -1,6 +1,12 @@
 {
-  "current": "1.108.519",
+  "current": "1.108.520",
   "entries": [
+    {
+      "version": "1.108.520",
+      "date": "2026-12-01",
+      "title": "a Scala import inside a block is recorded",
+      "summary": "A Scala import inside a package block, an object, a class or a method is recorded, not only one at the start of a line. Comments and strings, nested block comments included, still hide nothing. Scala files re-parse once on the next index update (PARSER_GENERATION 38)."
+    },
     {
       "version": "1.108.519",
       "date": "2026-12-01",
