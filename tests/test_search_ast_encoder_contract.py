@@ -127,6 +127,9 @@ _SYNTHETIC_TABLE_KEYS = {
     "__q__",
     "__i__",
     "__c__",
+    # get_dependency_graph writes its `[from, to]` edge pairs as rows under a
+    # private key (L-357, encoding/schemas/get_dependency_graph.py).
+    "__edge_pairs__",
 }
 
 _SCHEMA_DIR = pathlib.Path(__file__).resolve().parents[1] / "src" / "jcodemunch_mcp" / "encoding" / "schemas"
