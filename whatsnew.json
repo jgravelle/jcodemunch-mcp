@@ -1,6 +1,12 @@
 {
-  "current": "1.108.516",
+  "current": "1.108.517",
   "entries": [
+    {
+      "version": "1.108.517",
+      "date": "2026-12-01",
+      "title": "a Scala import rename is recorded, and the dependency graph is served compact",
+      "summary": "A Scala import rename ({C => D}, {C as D}, or import a.b.C as D) is recorded as an alias and written back by a plan_refactoring move; Scala records change, so every index re-parses once on its next update. get_dependency_graph answers now use the compact encoding (dg2) instead of falling back to JSON."
+    },
     {
       "version": "1.108.516",
       "date": "2026-12-01",
