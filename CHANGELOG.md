@@ -8,6 +8,8 @@ A `plan_refactoring` move of a Java method that calls a statically imported memb
 
 The move now reads which of the file's Java imports are `import static` from the file itself, with the extractor's own patterns, and writes them back with `static`. A static wildcard moves with the body, as a Rust glob does (L-368). The stored import records are unchanged, so no re-index is needed and `PARSER_GENERATION` does not move. Plain type imports are written as before.
 
+## [1.108.515] - 2026-11-30 - a .svelte import reaches the rune module Vite loads for it
+
 ### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)
 
 Vite's default extension lookup loads `./lib/state.svelte` from
