@@ -8,6 +8,8 @@
 
 Stored Scala records change on unchanged files, so `PARSER_GENERATION` moves to 37 and every index re-parses once on its next update. The call graph cannot use the alias yet: a Scala import does not resolve to a file at all (L-382).
 
+## [1.108.516] - 2026-12-01 - a moved Java method keeps import static
+
 ### A moved Java method keeps `import static` (L-379)
 
 A `plan_refactoring` move of a Java method that calls a statically imported member wrote `import java.lang.Math.max;` for the source's `import static java.lang.Math.max;`. That line does not compile, because `max` is a member, not a type. The extractor keeps no `static` flag on the stored record, so the writer could not know. A static wildcard, `import static java.lang.Math.*;`, brings in members it never names, so the body could not be matched against it and the line was written as a plain import or dropped.
