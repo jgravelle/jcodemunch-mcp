@@ -2853,6 +2853,7 @@ def _gleam_source_roots(source_files) -> tuple[str, ...]:
 _JVM_IMPORTER_EXTENSIONS = (".java", ".kt", ".kts", ".scala", ".sc")
 _JVM_TARGET_EXTENSIONS = (".java", ".kt", ".scala")
 _JVM_SOURCE_DIRS = ("java", "kotlin", "scala")
+_SCALA_IMPORTER_EXTENSIONS = (".scala", ".sc")
 
 # Cache: frozenset(source_files) -> {class path: ((file, module), ...)}.
 # Same keying rationale as _python_roots_cache, bounded like the specifier memo
@@ -3078,9 +3079,29 @@ def _resolve_jvm_import(specifier: str, importer_path: str, source_files) -> Opt
     also a package: ``a.b.util.String`` names something IN the ``a/b/util/``
     package, never in a sibling file ``a/b/util.kt``. Without this a wildcard
     or same-package edge to a JDK name resolved to that file.
+
+    (L-382) A Scala import is relative to the enclosing package first:
+    inside ``package shop``, ``import util.Helper`` names ``shop.util.Helper``
+    when that exists, and only otherwise the root ``util.Helper``. The
+    enclosing package is read from the importer's class path, the same
+    path rule every JVM name here uses. ``_root_.a.b`` is always absolute.
     """
     if not specifier or "/" in specifier or "\\" in specifier:
         return None
+    if importer_path.endswith(_SCALA_IMPORTER_EXTENSIONS):
+        if specifier.startswith("_root_."):
+            specifier = specifier[len("_root_."):]
+        else:
+            own_package = posixpath.dirname(_jvm_split(importer_path)[2]).replace("/", ".")
+            if own_package and not specifier.startswith(own_package + "."):
+                found = _resolve_jvm_name(own_package + "." + specifier, importer_path, source_files)
+                if found is not None:
+                    return found
+    return _resolve_jvm_name(specifier, importer_path, source_files)
+
+
+def _resolve_jvm_name(specifier: str, importer_path: str, source_files) -> Optional[str]:
+    """`_resolve_jvm_import` for a name read as absolute."""
     segments = specifier.split(".")
     if not all(segments):
         return None

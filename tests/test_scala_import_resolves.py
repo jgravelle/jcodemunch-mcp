@@ -64,10 +64,57 @@ def test_the_repo_root_layout_resolves():
 
 
 def test_a_library_name_and_a_wildcard_resolve_to_nothing():
-    files = SBT | {"src/main/scala/scala/collection/Helper.scala"}
     assert resolve_specifier("scala.collection.mutable.Map", MAIN, SBT) is None
     assert resolve_specifier("shop._", MAIN, SBT) is None
-    assert resolve_specifier("java.util.List", MAIN, files) is None
+    assert resolve_specifier("java.util.List", MAIN, SBT) is None
+
+
+ROOT_HELPER = "src/main/scala/util/Helper.scala"
+SHOP_HELPER = "src/main/scala/shop/util/Helper.scala"
+SHOP_MAIN = "src/main/scala/shop/Main.scala"
+
+
+def test_an_import_is_relative_to_the_enclosing_package_first():
+    """Inside `package shop`, `import util.Helper` names `shop.util.Helper`
+    when it exists, and the root `util.Helper` only when it does not. The
+    first draft of this fix bound it to the root file whenever both existed,
+    an invented edge that can hide the real importer's target from dead code."""
+    both = frozenset({ROOT_HELPER, SHOP_HELPER, SHOP_MAIN})
+    assert resolve_specifier("util.Helper", SHOP_MAIN, both) == SHOP_HELPER
+    root_only = frozenset({ROOT_HELPER, SHOP_MAIN})
+    assert resolve_specifier("util.Helper", SHOP_MAIN, root_only) == ROOT_HELPER
+
+
+def test_root_prefix_is_absolute():
+    both = frozenset({ROOT_HELPER, SHOP_HELPER, SHOP_MAIN})
+    assert resolve_specifier("_root_.util.Helper", SHOP_MAIN, both) == ROOT_HELPER
+
+
+def test_a_script_imports_and_is_never_a_target():
+    files = SBT | {"scripts/run.sc"}
+    assert resolve_specifier("shop.Cart", "scripts/run.sc", files) == CART
+    assert resolve_specifier("scripts.run", MAIN, files) is None
+
+
+def test_a_given_import_resolves_to_the_object_file():
+    edges = _edges("import shop.pricing.given")
+    assert edges
+    assert {resolve_specifier(e["specifier"], MAIN, SBT) for e in edges} == {PRICING}
+
+
+def test_java_and_kotlin_reach_a_scala_class():
+    files = SBT | {"src/main/java/app/J.java", "src/main/kotlin/app/K.kt"}
+    assert resolve_specifier("shop.Cart", "src/main/java/app/J.java", files) == CART
+    assert resolve_specifier("shop.Cart", "src/main/kotlin/app/K.kt", files) == CART
+
+
+def test_a_scala_only_directory_is_a_package_to_java_and_kotlin():
+    """#1377's rule now sees Scala files: `a/util/` holding only Scala is a
+    package, so `a.util.String` names something in it, never `a/util.kt`."""
+    files = frozenset({"a/util.kt", "a/util/Helper.scala", "b/J.java", "b/K.kt"})
+    assert resolve_specifier("a.util.String", "b/J.java", files) is None
+    assert resolve_specifier("a.util.String", "b/K.kt", files) is None
+    assert resolve_specifier("a.util", "b/K.kt", files) == "a/util.kt"
 
 
 def test_the_gate_leaves_other_importers_alone():
