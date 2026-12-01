@@ -1,24 +1,23 @@
-"""Build the thin MCPB bundle for Smithery's local-stdio publish path.
+"""Build the jcodemunch-mcp MCPB bundle (Claude Desktop one-click install, Smithery).
 
-Smithery retired `smithery.yaml`; local stdio servers are distributed as a
-prebuilt `.mcpb` bundle instead. This builds a THIN bundle: the manifest's
-mcp_config launches `uvx <package>`, so nothing is vendored and one artifact
-covers darwin/win32/linux.
+The bundle uses the MCPB `uv` server type (manifest 0.4). It carries no
+Python and no packages: a generated `pyproject.toml` pins `jcodemunch-mcp` to
+this release's version, and the host installs it from PyPI with uv, together
+with the platform's own tree-sitter wheels. So one bundle covers darwin,
+win32 and linux. The spec's `python` type would need every compiled
+dependency vendored per platform, which the spec itself says cannot be done
+portably.
 
-The tradeoff, recorded deliberately: a vendored bundle would need a
-per-platform matrix (native dependencies ship platform-specific wheels) and a
-rebuild on every release. These packages ship constantly, so a vendored bundle would go stale
-the same way the MCP registry entry did. The thin bundle tracks whatever is
-latest on PyPI and needs no rebuild.
+Every value is read from `pyproject.toml` and `server.json`, so a release
+needs no edit here: `release.yml` runs this after the PyPI publish, when the
+pinned version exists, and attaches the bundle to the GitHub release. The
+bundle is unsigned.
 
-Cost of the tradeoff: uv must be present on the user's machine. The MCPB spec
-says dependencies "must be bundled", so Smithery may reject this on scan. If
-it does, that is the signal to reconsider the vendored path.
-
-Usage:  python mcpb/build.py
-Output: dist/<name>-<version>.mcpb
+Usage:  python mcpb/build.py [--out DIR]
+Output: <DIR, default dist>/jcodemunch-mcp-<version>.mcpb
 """
 
+import argparse
 import json
 import re
 import zipfile
@@ -26,7 +25,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent
 MCPB_DIR = REPO_ROOT / "mcpb"
-MANIFEST_VERSION = "0.3"  # schemas/mcpb-manifest-latest.schema.json pins 0.3
+MANIFEST_VERSION = "0.4"  # the first manifest version with the `uv` server type
+ENTRY_POINT = "src/server.py"
 
 
 def pyproject_field(field):
@@ -60,34 +60,55 @@ def build_manifest():
         "support": f"https://github.com/jgravelle/{name}/issues",
         "license": pyproject_field("license"),
         "server": {
-            "type": "python",
-            "entry_point": "server/main.py",
+            "type": "uv",
+            "entry_point": ENTRY_POINT,
             "mcp_config": {
-                "command": "uvx",
-                "args": [name],
+                "command": "uv",
+                "args": ["run", "--directory", "${__dirname}", ENTRY_POINT],
             },
         },
         "compatibility": {
             "platforms": ["darwin", "win32", "linux"],
-            "runtimes": {"python": ">=3.10"},
+            "runtimes": {"python": pyproject_field("requires-python")},
         },
     }
 
 
-def main():
-    manifest = build_manifest()
-    (MCPB_DIR / "manifest.json").write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+def build_pyproject():
+    """The bundle's own pyproject: one dependency, this release, from PyPI.
+
+    The project is named apart from the package so uv never reads the bundle
+    as the package itself, and it has no build system, so uv installs its
+    dependencies without trying to build it.
+    """
+    name = pyproject_field("name")
+    version = pyproject_field("version")
+    return (
+        "[project]\n"
+        f'name = "{name}-mcpb"\n'
+        f'version = "{version}"\n'
+        f'description = "MCPB bundle of {name} {version}"\n'
+        f'requires-python = "{pyproject_field("requires-python")}"\n'
+        f'dependencies = ["{name}=={version}"]\n'
     )
 
-    dist = REPO_ROOT / "dist"
-    dist.mkdir(exist_ok=True)
-    out = dist / f"{manifest['name']}-{manifest['version']}.mcpb"
 
+def build(out_dir):
+    manifest = build_manifest()
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{manifest['name']}-{manifest['version']}.mcpb"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as bundle:
-        bundle.write(MCPB_DIR / "manifest.json", "manifest.json")
-        bundle.write(MCPB_DIR / "server" / "main.py", "server/main.py")
+        bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+        bundle.writestr("pyproject.toml", build_pyproject())
+        bundle.write(MCPB_DIR / "src" / "server.py", ENTRY_POINT)
+    return out
 
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", default=str(REPO_ROOT / "dist"))
+    out = build(parser.parse_args().out)
     print(f"{out}  ({out.stat().st_size} bytes)")
 
 

@@ -426,6 +426,17 @@ jobs:
         uses: sigstore/gh-action-sigstore-python@04cffa1d795717b140764e8b640de88853c92acc  # v3.3.0
         with:
           inputs: dist/*.whl dist/*.tar.gz
+      # The Claude Desktop bundle (mcpb/build.py): a manifest and a pyproject
+      # pinning this version, which the host installs from PyPI. Built after
+      # the publish so the pinned version exists, and after signing because the
+      # bundle is unsigned. It lands in dist/, so the release below attaches it.
+      - name: Build the MCPB bundle for this version
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.preflight.outputs.version }}"
+          python mcpb/build.py --out dist
+          python scripts/mcpb_check.py "dist/jcodemunch-mcp-$V.mcpb" "$V"
       - name: Notes = the CHANGELOG block (verbatim when it fits GitHub's limit) + computed figures
         env:
           GH_TOKEN: ${{ github.token }}

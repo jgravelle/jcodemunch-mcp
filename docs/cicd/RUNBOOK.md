@@ -49,7 +49,10 @@ to whoever owns that login.
    unless our latest review requests changes on its current head, C-25),
    build once, Test PyPI, clean-venv smoke on ubuntu and windows, tag, PyPI,
    post-publish smoke from PyPI with the tool count recomputed, GitHub
-   release from the CHANGELOG block, MCP registry.
+   release from the CHANGELOG block with the Claude Desktop bundle
+   `jcodemunch-mcp-X.Y.Z.mcpb` attached (`mcpb/build.py`, checked by
+   `scripts/mcpb_check.py`), MCP registry. Check the release lists the
+   `.mcpb` beside the wheel and sdist.
 4. Read the run to the end. A P0 issue means §3. If the pre-flight's `ci`
    row names a Nightly run as "not waited for", read that run to its end too:
    a failure there opens a `drift` issue after the release, not before. A

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### A Claude Desktop bundle is attached to every release
+
+Each GitHub release now carries `jcodemunch-mcp-<version>.mcpb`, a Claude Desktop extension you install by opening it. It is the MCPB `uv` server type: a manifest and a `pyproject.toml` that pins `jcodemunch-mcp` to that release, which the host installs from PyPI with uv, and one bundle serves macOS, Windows and Linux. The `mcpb/build.py` that existed before built a `python`-type bundle that launched `uvx` and shipped no code; the MCPB spec says a `python` bundle carries its dependencies, so a host could refuse it, and it needed uv already installed. Nothing ran it. `release.yml` now builds the bundle after the PyPI publish, so the pinned version exists, and `scripts/mcpb_check.py` refuses to attach one pinned to any other version. The README's background-behavior section says what the install downloads. The bundle is not signed.
+
 ## [1.108.518] - 2026-12-01 - a moved Python function keeps its star import
 
 ### A moved Python function keeps `from h import *` (L-380)
