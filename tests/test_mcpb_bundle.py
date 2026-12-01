@@ -7,7 +7,7 @@ already on the user's machine. The bundle is now the spec's `uv` type: a
 pyproject the host installs from PyPI, pinned to this version, and a stub
 that starts the server the way the `jcodemunch-mcp` command does.
 
-`release.yml` builds it in the build job, before anything is published, and
+`release.yml` builds it in its own `bundle` job, before anything is published, and
 runs `scripts/mcpb_check.py` on it before attaching it; these tests hold the builder and the checker to
 the same contract, so neither can drift from the other unseen.
 """
@@ -105,25 +105,80 @@ def _runs(job: dict) -> str:
     return "\n".join(s.get("run", "") for s in job["steps"])
 
 
+def _needs(job: dict) -> set:
+    needs = job.get("needs", [])
+    return {needs} if isinstance(needs, str) else set(needs)
+
+
 def test_the_bundle_is_built_and_checked_before_anything_is_published():
-    """A builder or checker defect must stop the release in the build job.
+    """A builder or checker defect must stop the release before PyPI.
     Built after the PyPI publish, a failure there skipped the GitHub release
-    and the registry with PyPI already live (review of this change)."""
+    and the registry with PyPI already live (review of this change). The
+    bundle has its own job, and the first publish job needs it."""
     jobs = _release_jobs()
-    build_runs = _runs(jobs["build"])
-    assert "mcpb/build.py --out mcpb-dist" in build_runs
-    assert 'scripts/mcpb_check.py "mcpb-dist/jcodemunch-mcp-$V.mcpb" "$V"' in build_runs
+    bundle_runs = _runs(jobs["bundle"])
+    assert "mcpb/build.py --out mcpb-dist" in bundle_runs
+    assert (
+        'scripts/mcpb_check.py "mcpb-dist/jcodemunch-mcp-$V.mcpb" "$V"' in bundle_runs
+    )
+    assert "bundle" in _needs(jobs["testpypi"])
+    assert "if" not in jobs["testpypi"], (
+        "a skipped testpypi would not wait for the bundle"
+    )
     uploads = [
+        s for s in jobs["bundle"]["steps"] if "upload-artifact" in s.get("uses", "")
+    ]
+    assert [u["with"]["name"] for u in uploads] == ["mcpb"]
+    build_uploads = [
         s for s in jobs["build"]["steps"] if "upload-artifact" in s.get("uses", "")
     ]
-    assert {u["with"]["name"] for u in uploads} == {"dist", "mcpb"}
-    dist_upload = next(u for u in uploads if u["with"]["name"] == "dist")
-    assert dist_upload["with"]["path"] == "dist/", (
-        "the bundle must not ride in the PyPI artifact"
-    )
+    assert [(u["with"]["name"], u["with"]["path"]) for u in build_uploads] == [
+        ("dist", "dist/")
+    ], "the bundle must not ride in the PyPI artifact"
     for name, job in jobs.items():
-        if name != "build":
+        if name != "bundle":
             assert "mcpb/build.py" not in _runs(job), name
+
+
+# A step that starts a cache, or an action that writes one by default.
+_CACHE_ACTIONS = ("actions/cache", "astral-sh/setup-uv")
+
+
+def _writes_a_cache(step: dict) -> bool:
+    uses = step.get("uses", "")
+    if uses.startswith("actions/setup-python") or uses.startswith("actions/setup-node"):
+        return bool((step.get("with") or {}).get("cache"))
+    if uses.startswith("astral-sh/setup-uv"):
+        return str((step.get("with") or {}).get("enable-cache", "")).lower() != "false"
+    return uses.startswith(_CACHE_ACTIONS)
+
+
+def test_the_bundle_job_has_no_cache_beside_the_scripts_it_runs():
+    """The bundle job runs scripts from the checked-out commit. Beside a cache,
+    in a workflow that runs on the default branch, such a step could write a
+    poisoned cache entry (CodeQL actions/cache-poisoning/poisonable-step, raised
+    when the bundle steps sat in the build job next to setup-uv's cache)."""
+    steps = _release_jobs()["bundle"]["steps"]
+    assert not [s.get("uses") for s in steps if _writes_a_cache(s)]
+
+
+def test_the_cache_check_sees_each_cache_spelling():
+    assert _writes_a_cache({"uses": "astral-sh/setup-uv@abc"})
+    assert _writes_a_cache(
+        {"uses": "astral-sh/setup-uv@abc", "with": {"enable-cache": True}}
+    )
+    assert not _writes_a_cache(
+        {"uses": "astral-sh/setup-uv@abc", "with": {"enable-cache": False}}
+    )
+    assert _writes_a_cache({"uses": "actions/cache@abc"})
+    assert _writes_a_cache({"uses": "actions/cache/save@abc"})
+    assert _writes_a_cache(
+        {"uses": "actions/setup-python@abc", "with": {"cache": "pip"}}
+    )
+    assert not _writes_a_cache(
+        {"uses": "actions/setup-python@abc", "with": {"python-version": "3.12"}}
+    )
+    assert not _writes_a_cache({"uses": "actions/checkout@abc"})
 
 
 def test_the_release_attaches_the_bundle_after_signing():

@@ -9,8 +9,8 @@ dependency vendored per platform, which the spec itself says cannot be done
 portably.
 
 Every value is read from `pyproject.toml` and `server.json`, so a release
-needs no edit here: `release.yml` runs this in its build job, before anything
-is published, checks it with `scripts/mcpb_check.py`, and attaches it to the
+needs no edit here: `release.yml` runs this in its own `bundle` job, which the
+first publish job waits for, checks it with `scripts/mcpb_check.py`, and attaches it to the
 GitHub release. The pinned version reaches PyPI in the same run, before a
 user can download the bundle. The bundle is unsigned.
 
