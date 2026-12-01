@@ -65,7 +65,8 @@ def test_get_dependency_graph_keeps_the_files_import_lists():
         "file": "src/a.py",
         "direction": "both",
         "depth": 1,
-        "edges": [{"from": "src/a.py", "to": "src/b.py", "depth": 1}],
+        # The producer's shape: each edge is a `[from, to]` pair (L-357).
+        "edges": [["src/a.py", "src/b.py"]],
         "imports": ["src/b.py"],
         "importers": [],
     }
