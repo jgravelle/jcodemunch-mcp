@@ -20,7 +20,7 @@ from jcodemunch_mcp.tools.plan_refactoring import _format_import_line, plan_refa
 
 def _edges(text):
     return [
-        {k: e[k] for k in ("specifier", "names", "aliases") if k in e}
+        {k: e[k] for k in ("specifier", "names", "aliases", "member") if k in e}
         for e in extract_imports(text, "M.scala", "scala")
     ]
 
@@ -30,11 +30,17 @@ def _edges(text):
     [
         (
             "import shop.pricing.roundIt\n",
-            [{"specifier": "shop.pricing.roundIt", "names": ["roundIt"]}],
+            [
+                {
+                    "specifier": "shop.pricing.roundIt",
+                    "names": ["roundIt"],
+                    "member": True,
+                }
+            ],
         ),
         (
             "  import shop.models.Order\n",
-            [{"specifier": "shop.models.Order", "names": ["Order"]}],
+            [{"specifier": "shop.models.Order", "names": ["Order"], "member": True}],
         ),
         # A wildcard and `given` select no member name.
         ("import shop.pricing._\n", [{"specifier": "shop.pricing._", "names": []}]),
@@ -45,11 +51,14 @@ def _edges(text):
         ),
         # A single segment names a package, not a member.
         ("import shop\n", [{"specifier": "shop", "names": []}]),
+        # The brace form is no plain import, even when its one selector
+        # repeats the last segment.
+        ("import shop.Fees.{Fees}\n", [{"specifier": "shop.Fees", "names": ["Fees"]}]),
         # Comma-joined clauses: every one is an edge, in source order.
         (
             "import a.b.C, c.d.E as F\n",
             [
-                {"specifier": "a.b.C", "names": ["C"]},
+                {"specifier": "a.b.C", "names": ["C"], "member": True},
                 {"specifier": "c.d", "names": ["E"], "aliases": {"F": "E"}},
             ],
         ),
@@ -57,15 +66,22 @@ def _edges(text):
             "import a.b.{C, D}, e.f.G\n",
             [
                 {"specifier": "a.b", "names": ["C", "D"]},
-                {"specifier": "e.f.G", "names": ["G"]},
+                {"specifier": "e.f.G", "names": ["G"], "member": True},
             ],
         ),
         (
             "import a.b.C , e.f._, g.h.{I => J}\n",
             [
-                {"specifier": "a.b.C", "names": ["C"]},
+                {"specifier": "a.b.C", "names": ["C"], "member": True},
                 {"specifier": "e.f._", "names": []},
                 {"specifier": "g.h", "names": ["I"], "aliases": {"J": "I"}},
+            ],
+        ),
+        (
+            "import a.b.*, e.f.G\n",
+            [
+                {"specifier": "a.b", "names": []},
+                {"specifier": "e.f.G", "names": ["G"], "member": True},
             ],
         ),
         # A comma inside a selector is not a clause separator.
@@ -73,9 +89,28 @@ def _edges(text):
             "import a.b.{C, D => E}\n",
             [{"specifier": "a.b", "names": ["C", "D"], "aliases": {"E": "D"}}],
         ),
-        # The next clause must sit on the import's own line: a comma that
-        # ends the line belongs to whatever the line holds, not a new clause.
-        ("import a.b.C\n, x.y.Z\n", [{"specifier": "a.b.C", "names": ["C"]}]),
+        # A statement cannot begin with `,` or end with one, so a newline
+        # on either side of the comma does not end the import (review of
+        # this fix): a formatter writes a long comma import this way.
+        (
+            "import a.b.C,\n  d.e.F\n",
+            [
+                {"specifier": "a.b.C", "names": ["C"], "member": True},
+                {"specifier": "d.e.F", "names": ["F"], "member": True},
+            ],
+        ),
+        (
+            "import a.b.C\n  , x.y.Z\n",
+            [
+                {"specifier": "a.b.C", "names": ["C"], "member": True},
+                {"specifier": "x.y.Z", "names": ["Z"], "member": True},
+            ],
+        ),
+        # A line with no comma ends the import.
+        (
+            "import a.b.C\nval x = 1\n",
+            [{"specifier": "a.b.C", "names": ["C"], "member": True}],
+        ),
     ],
 )
 def test_each_clause_is_recorded(text, edges):
@@ -85,12 +120,18 @@ def test_each_clause_is_recorded(text, edges):
 @pytest.mark.parametrize(
     "imp,line",
     [
-        # The specifier already ends in the member (the Java rule, L-373).
+        # A plain import: the specifier already ends in the member.
         (
-            {"specifier": "shop.pricing.roundIt", "names": ["roundIt"]},
+            {"specifier": "shop.pricing.roundIt", "names": ["roundIt"], "member": True},
             "import shop.pricing.roundIt",
         ),
-        # The brace and rename forms are written as before.
+        # The brace form with one selector is written as before, even when
+        # the selector repeats the last segment (review of this fix: a rule
+        # keyed on the specifier's ending wrote `import shop.Fees`).
+        (
+            {"specifier": "shop.Fees", "names": ["Fees"]},
+            "import shop.Fees.Fees",
+        ),
         (
             {"specifier": "shop.pricing", "names": ["roundIt"]},
             "import shop.pricing.roundIt",
@@ -103,6 +144,22 @@ def test_each_clause_is_recorded(text, edges):
 )
 def test_the_written_line_does_not_repeat_the_member(imp, line):
     assert _format_import_line(imp, "scala") == line
+
+
+@pytest.mark.parametrize(
+    "text,line",
+    [
+        ("import shop.pricing.roundIt\n", "import shop.pricing.roundIt"),
+        ("import shop.Fees.{Fees}\n", "import shop.Fees.Fees"),
+        (
+            "import shop.pricing.roundIt as rnd\n",
+            "import shop.pricing.{roundIt => rnd}",
+        ),
+    ],
+)
+def test_a_recorded_import_is_written_back_as_the_same_import(text, line):
+    (edge,) = extract_imports(text, "M.scala", "scala")
+    assert _format_import_line(edge, "scala") == line
 
 
 FILES = {

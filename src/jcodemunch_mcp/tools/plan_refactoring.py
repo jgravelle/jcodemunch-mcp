@@ -1221,8 +1221,10 @@ def _format_import_line(imp_dict, language):
             return f"import {spec}.{{{', '.join(names)}}}"
         elif names:
             # (L-383) A plain `import a.b.C` keeps C in its specifier, as
-            # the JVM languages' do (L-373); the member is not repeated.
-            if spec.endswith(f".{names[0]}"):
+            # the JVM languages' do (L-373); the member is not repeated. The
+            # record says so with `member`: `import a.b.{b}` has the same
+            # specifier and names and must still be written `a.b.b`.
+            if imp_dict.get("member"):
                 return f"import {spec}"
             return f"import {spec}.{names[0]}"
         return f"import {spec}"

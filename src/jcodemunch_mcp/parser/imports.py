@@ -215,9 +215,11 @@ _SCALA_IMPORT = re.compile(r"""^[ \t]*import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.
 _SCALA_SPECIAL = re.compile(r"""[/"'`]""")
 # (L-377) Scala 3 renames one member without braces: `import a.b.C as D`.
 _SCALA_BARE_RENAME = re.compile(r"""[ \t]+as[ \t]+(\w+)""")
-# (L-383) Scala joins import clauses with commas on one line:
-# `import a.b.C, c.d.E as F`. A clause after the first is read from the comma.
-_SCALA_NEXT_CLAUSE = re.compile(r"""[ \t]*,[ \t]*([\w.]+)(?:\{([^{}]*)\})?""")
+# (L-383) Scala joins import clauses with commas: `import a.b.C, c.d.E as F`.
+# A newline before or after the comma does not end the import, because a
+# statement cannot begin with `,` and a comma cannot end one, so a formatter's
+# `import a.b.C,\n  c.d.E` is one import of two clauses.
+_SCALA_NEXT_CLAUSE = re.compile(r"""\s*,\s*([\w.]+)(?:\{([^{}]*)\})?""")
 # One selector: `C`, `C => D`, `C as D` (Scala 3). `C => _` hides C, and `_`,
 # `*` and `given` select no name.
 _SCALA_SELECTOR = re.compile(r"""^(\w+)(?:\s*(?:=>|as)\s*(\w+))?$""")
@@ -1663,6 +1665,7 @@ def _scala_code_only(content: str) -> str:
 def _scala_clause(content: str, raw: str, selector: Optional[str], end: int) -> tuple[dict, int]:
     """One import clause (`a.b.C`, `a.b.{C, D}`, `a.b._`, `a.b.C as D`) and where it ends."""
     spec = raw.rstrip(".").strip()
+    plain = False
     if selector is not None:
         names, aliases = _scala_selector_names(selector)
     else:
@@ -1686,7 +1689,12 @@ def _scala_clause(content: str, raw: str, selector: Optional[str], end: int) -> 
             # reads the class path from it; C is its name, so a reader that
             # matches names (a `plan_refactoring` move) sees what it binds.
             names = [last]
+            plain = True
     edge = {"specifier": spec, "names": names}
+    if plain:
+        # The specifier ends in the member; the brace form `a.b.{b}` records
+        # the same specifier and names, so only this says which was written.
+        edge["member"] = True
     if aliases:
         edge["aliases"] = aliases
     return edge, end
