@@ -6,7 +6,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
-from ..parser.imports import specifier_stem, wildcard_edge_filter
+from ..parser.imports import java_static_imports, specifier_stem, wildcard_edge_filter
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 
@@ -1187,6 +1187,13 @@ def _format_import_line(imp_dict, language):
         return f'import "{spec}"'
     elif language in ("java", "kotlin", "groovy"):
         suffix = ";" if language in ("java", "groovy") else ""
+        if imp_dict.get("static"):
+            # (L-379) A static import names a member, or with no names every
+            # member: `import java.lang.Math.max;` does not compile.
+            if not names:
+                return f"import static {spec}.*{suffix}"
+            member = spec if spec.endswith(f".{names[0]}") else f"{spec}.{names[0]}"
+            return f"import static {member}{suffix}"
         # (L-373) The extractor's JVM specifier already ends in the imported
         # type (`java.util.List`, names `["List"]`), so appending the name
         # unconditionally wrote `import java.util.List.List;`. A package-only
@@ -1716,11 +1723,24 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     file_imports = index.imports.get(sym["file"], [])
     needed_imports = []
     dead_wildcard = wildcard_edge_filter(index)
+    # (L-379) The stored record has no `static` flag, so the source line says
+    # which Java imports are `import static`, read with the extractor's regexes.
+    static_named: frozenset[str] = frozenset()
+    static_wild: frozenset[str] = frozenset()
+    languages = getattr(index, "file_languages", None) or {}
+    if languages.get(sym["file"]) == "java" or sym["file"].endswith(".java"):
+        static_named, static_wild = java_static_imports(content)
     for imp in file_imports:
         if dead_wildcard(imp, sym["file"]):
             continue
         specifier = imp.get("specifier", "")
         imp_names = imp.get("names", [])
+        if specifier in static_wild and not imp_names:
+            # (L-379) `import static a.b.C.*` brings in members it does not
+            # name, so the body cannot be checked against it: it moves with
+            # the body, as a Rust glob does (L-368).
+            needed_imports.append({**imp, "static": True})
+            continue
         if "::" in specifier and (imp.get("glob") or imp.get("rename") == "_"):
             # (L-368) `use a::b::*` brings in items it does not name, and
             # `use a::Trait as _` binds no name at all: the body cannot be
@@ -1764,6 +1784,13 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             if _check_qualified_import_used(body, specifier):
                 needed_imports.append(imp)
 
+    if static_named:
+        # (L-379) Mark a kept `import static a.b.C.m;` on a COPY, so the
+        # writer keeps `static` and the stored index is never changed.
+        needed_imports = [
+            {**imp, "static": True} if imp.get("specifier") in static_named and not imp.get("static") else imp
+            for imp in needed_imports
+        ]
     return body, needed_imports
 
 

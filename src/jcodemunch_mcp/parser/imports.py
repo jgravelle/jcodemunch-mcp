@@ -1124,6 +1124,27 @@ def _extract_go_imports(content: str) -> list[dict]:
     return edges
 
 
+_JAVA_STATIC_PREFIX = re.compile(r"""import\s+static\s""")
+
+
+def java_static_imports(content: str) -> tuple[frozenset[str], frozenset[str]]:
+    """(L-379) The specifiers a Java file imports with `import static`.
+
+    Returns ``(named, wildcard)``: ``named`` holds `a.b.C.m` for each
+    `import static a.b.C.m;`, ``wildcard`` holds `a.b.C` for each
+    `import static a.b.C.*;`. Both are read with the extractor's own regexes,
+    so a line counts here exactly when it is an edge there. The stored import
+    record carries no `static` flag; resolution does not need one (a member
+    after the class resolves to the class's file), and a writer that does can
+    read it from the file without a re-parse of every index.
+    """
+    named = frozenset(
+        m.group(1) for m in _JAVA_IMPORT.finditer(content) if _JAVA_STATIC_PREFIX.match(m.group(0))
+    )
+    wildcard = frozenset(m.group(2) for m in _JAVA_WILDCARD_IMPORT.finditer(content) if m.group(1))
+    return named, wildcard
+
+
 def _extract_java_imports(content: str, language: str) -> list[dict]:
     edges = []
     for m in _JAVA_IMPORT.finditer(content):

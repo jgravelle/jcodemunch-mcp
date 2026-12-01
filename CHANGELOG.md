@@ -8,6 +8,12 @@
 
 Stored Scala records change on unchanged files, so `PARSER_GENERATION` moves to 37 and every index re-parses once on its next update. The call graph cannot use the alias yet: a Scala import does not resolve to a file at all (L-382).
 
+### A moved Java method keeps `import static` (L-379)
+
+A `plan_refactoring` move of a Java method that calls a statically imported member wrote `import java.lang.Math.max;` for the source's `import static java.lang.Math.max;`. That line does not compile, because `max` is a member, not a type. The extractor keeps no `static` flag on the stored record, so the writer could not know. A static wildcard, `import static java.lang.Math.*;`, brings in members it never names, so the body could not be matched against it and the line was written as a plain import or dropped.
+
+The move now reads which of the file's Java imports are `import static` from the file itself, with the extractor's own patterns, and writes them back with `static`. A static wildcard moves with the body, as a Rust glob does (L-368). The stored import records are unchanged, so no re-index is needed and `PARSER_GENERATION` does not move. Plain type imports are written as before.
+
 ## [1.108.515] - 2026-11-30 - a .svelte import reaches the rune module Vite loads for it
 
 ### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)
