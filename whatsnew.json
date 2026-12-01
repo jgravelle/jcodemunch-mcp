@@ -1,6 +1,12 @@
 {
-  "current": "1.108.517",
+  "current": "1.108.518",
   "entries": [
+    {
+      "version": "1.108.518",
+      "date": "2026-12-01",
+      "title": "a moved Python function keeps its star import",
+      "summary": "A plan_refactoring move of a Python function keeps from h import * with the body, and a rename from the same module (from h import a as b) beside it, instead of writing import h or dropping the import. No re-index is needed."
+    },
     {
       "version": "1.108.517",
       "date": "2026-12-01",
