@@ -1,6 +1,12 @@
 {
-  "current": "1.108.515",
+  "current": "1.108.516",
   "entries": [
+    {
+      "version": "1.108.516",
+      "date": "2026-12-01",
+      "title": "a moved Java method keeps import static",
+      "summary": "A plan_refactoring move of a Java method writes import static back as import static, including a static wildcard, instead of a plain import that does not compile. No re-index is needed."
+    },
     {
       "version": "1.108.515",
       "date": "2026-11-30",
