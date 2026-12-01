@@ -934,8 +934,9 @@ class CodeIndex:
         # gains an edge to the declaring file, the same ADDED-edge shape as
         # Racket's. Derived from the symbols on every construction, so a
         # declaration that moved files moves its edge.
+        # (L-382) Scala too: one file may declare any number of top-level names.
         langs = self.languages or {}
-        if self.imports and ("kotlin" in langs or "java" in langs):
+        if self.imports and ("kotlin" in langs or "java" in langs or "scala" in langs):
             try:
                 from ..parser.imports import augment_jvm_declaration_edges
                 augment_jvm_declaration_edges(self.imports, self.symbols, self._source_file_set)

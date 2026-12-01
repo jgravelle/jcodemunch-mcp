@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### A Scala import resolves to the file it names (L-382)
+
+A Scala import never became an edge. `resolve_specifier` sent only `.java`, `.kt` and `.kts` importers through the JVM step, so `import shop.pricing.{roundIt}` fell through to the Python and JavaScript readings and matched nothing. Every graph tool read a Scala repository as having no imports: `find_importers` found no importer of `shop/pricing.scala`, `get_call_hierarchy` no caller of `pricing.roundIt`, and the dead-code and delete-safety tools judged Scala code with no importers to see.
+
+Scala now takes the JVM step. A `.scala` or `.sc` file is an importer, a `.scala` file is a target, and sbt's `src/<sourceSet>/scala` is a source root, so a name resolves by its path below the source root, or the whole path at the repo root, as for Java and Kotlin. A Scala import is relative to the enclosing package first: inside `package shop`, `import util.Helper` reaches `shop/util/Helper.scala` when it exists and the root `util/Helper.scala` only when it does not, and `_root_.` makes a name absolute. The enclosing package is read from the importer's path. Java and Kotlin now reach a Scala class, and a directory holding only Scala files counts as a package to them (#1377's rule). A name the file is not named after (`object Pricing` in `Prices.scala`, or a Scala 3 top-level `def`) binds through the declaration edges added at load, as a Kotlin top-level function does. A file whose path does not follow its package and whose name is not declared at the top level still resolves to nothing, and so do imports indented inside a nested `package` block or an object (L-386); Scala gets no same-package or wildcard edges (L-387) and records no calls (L-388). Scala joins the languages whose edges are added at load, so a withheld Scala file keeps the dead-code cap. The stored import records are unchanged: no re-index is needed and `PARSER_GENERATION` does not move.
+
 ## [1.108.518] - 2026-12-01 - a moved Python function keeps its star import
 
 ### A moved Python function keeps `from h import *` (L-380)

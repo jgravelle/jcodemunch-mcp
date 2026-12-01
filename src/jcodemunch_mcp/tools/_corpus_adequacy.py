@@ -63,13 +63,13 @@ NUL = bytes([0])
 DATA_LANGUAGES = frozenset({"json", "yaml", "toml", "xml"})
 
 #: Languages whose import edges ``CodeIndex.__post_init__`` adds or resolves
-#: at load, beyond ``resolve_specifier``: Go module paths (L-264), Kotlin and
-#: Java top-level declarations (#1376), Racket collection paths, the PHP
+#: at load, beyond ``resolve_specifier``: Go module paths (L-264), Kotlin,
+#: Java and Scala top-level declarations (#1376, L-382), Racket collection paths, the PHP
 #: PSR-4 map, and Rust sibling workspace crates read from `Cargo.toml`
 #: (L-367). A withheld file in one of them would miss those edges, so it
 #: keeps the cap (L-352 review round 4). A ratchet reads ``index_store.py``
 #: and fails when a load-time gate names a language missing here.
-LOAD_AUGMENTED_LANGUAGES = frozenset({"go", "kotlin", "java", "racket", "php", "rust"})
+LOAD_AUGMENTED_LANGUAGES = frozenset({"go", "kotlin", "java", "scala", "racket", "php", "rust"})
 
 
 class CorpusAdequacy:
@@ -198,7 +198,7 @@ def read_withheld_files(index) -> Optional[dict]:
     - a file that is not UTF-8 text (a NUL byte or a failed decode), since
       text decoded with replacements would name nothing;
     - a file with no known language, whose imports nothing can extract;
-    - a file in :data:`LOAD_AUGMENTED_LANGUAGES` (Go, Kotlin, Java, Racket,
+    - a file in :data:`LOAD_AUGMENTED_LANGUAGES` (Go, Kotlin, Java, Scala, Racket,
       PHP, Rust): the index adds those edges at load, which ``resolve_specifier``
       does not apply to a text read from disk;
     - a data or config file (:data:`DATA_LANGUAGES`): manifests feed entry
