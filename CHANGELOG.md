@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### The dependency graph is served in its compact form (L-357)
+
+`get_dependency_graph` writes each edge as a `[from, to]` pair, and its compact encoder declared `edges` as a table of `from`/`to`/`depth` dicts. The table writer skips a row that is not a dict, so every pair was dropped. Since L-340 the dispatcher sees the edges missing from the decode and ships JSON, so no answer lost an edge, but the graph never got the compact form it has an encoder for.
+
+The encoder now writes the pairs as `from`/`to` rows, with repeated paths shared through the legend, and the decoder rebuilds the pairs, so the served answer is the producer's own shape. An edge that is not a pair of paths is carried as JSON rather than dropped. The encoding id moves to `dg2`; a `dg1` payload still decodes as it was written.
+
 ## [1.108.516] - 2026-12-01 - a moved Java method keeps import static
 
 ### A moved Java method keeps `import static` (L-379)

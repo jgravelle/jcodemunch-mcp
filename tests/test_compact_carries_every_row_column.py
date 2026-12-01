@@ -90,6 +90,7 @@ def _sample(spec: sd.TableSpec) -> dict:
 RESHAPED = {
     "find_references.__rows__",       # test_find_references_keeps_every_match_key
     "search_text.__rows__",           # test_search_text_keeps_every_match_key
+    "get_dependency_graph.__edge_pairs__",  # test_dependency_graph_edges_are_never_served_empty
 }
 
 
