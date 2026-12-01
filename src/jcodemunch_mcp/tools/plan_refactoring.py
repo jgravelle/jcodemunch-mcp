@@ -6,7 +6,12 @@ import re
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
-from ..parser.imports import java_static_imports, specifier_stem, wildcard_edge_filter
+from ..parser.imports import (
+    java_static_imports,
+    python_star_modules,
+    specifier_stem,
+    wildcard_edge_filter,
+)
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 
@@ -1164,6 +1169,10 @@ def _format_import_line(imp_dict, language):
     aliases = imp_dict.get("aliases") or {}
     local_of = {imported: local for local, imported in aliases.items()}
     if language == "python":
+        if imp_dict.get("star"):
+            # (L-380) `from m import *` and `import m` share one stored
+            # record; the matcher marks the star on a copy.
+            return f"from {spec} import *"
         if names or aliases:
             return f"from {spec} import {', '.join(_bound_names(names, aliases))}"
         return f"import {spec}"
@@ -1723,11 +1732,16 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     file_imports = index.imports.get(sym["file"], [])
     needed_imports = []
     dead_wildcard = wildcard_edge_filter(index)
+    languages = getattr(index, "file_languages", None) or {}
+    # (L-380) `from m import *` is stored as `import m` is, so the file
+    # says which Python modules are star-imported.
+    py_star: frozenset[str] = frozenset()
+    if languages.get(sym["file"]) == "python" or sym["file"].endswith(".py"):
+        py_star = python_star_modules(content)
     # (L-379) The stored record has no `static` flag, so the source line says
     # which Java imports are `import static`, read with the extractor's regexes.
     static_named: frozenset[str] = frozenset()
     static_wild: frozenset[str] = frozenset()
-    languages = getattr(index, "file_languages", None) or {}
     if languages.get(sym["file"]) == "java" or sym["file"].endswith(".java"):
         static_named, static_wild = java_static_imports(content)
     for imp in file_imports:
@@ -1735,6 +1749,27 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             continue
         specifier = imp.get("specifier", "")
         imp_names = imp.get("names", [])
+        if specifier in py_star:
+            # (L-380) A star brings in names it does not list, so the body
+            # cannot be checked against it: it moves with the body, as a
+            # Rust glob does (L-368). The file's other lines from the same
+            # module merged into this ONE record, in either order: a listed
+            # name or a rename moves when the body calls it (the L-373
+            # narrowing), and `import m` when the body uses `m.x`.
+            needed_imports.append({"specifier": specifier, "names": [], "star": True})
+            aliases = imp.get("aliases") or {}
+            plain = [n for n in dict.fromkeys(imp_names) if re.search(word_pattern(n), body)]
+            kept = {loc: name for loc, name in aliases.items() if re.search(word_pattern(loc), body)}
+            if plain or kept:
+                needed_imports.append({**imp, "names": [*plain, *kept.values()], "aliases": kept})
+            # Only when the file has that `import m` line: a parameter named
+            # `m`, or `m` in a string, is no reason to write one, and a
+            # relative module has no `import .m` form at all.
+            if _check_qualified_import_used(body, specifier) and re.search(
+                r"^[ \t]*import[ \t]+" + re.escape(specifier) + word_right(specifier), content, re.MULTILINE
+            ):
+                needed_imports.append({"specifier": specifier, "names": []})
+            continue
         if specifier in static_wild and not imp_names:
             # (L-379) `import static a.b.C.*` brings in members it does not
             # name, so the body cannot be checked against it: it moves with

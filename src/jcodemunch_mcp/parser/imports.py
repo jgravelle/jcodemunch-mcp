@@ -535,6 +535,25 @@ def _py_from_clause(content: str, first: str, pos: int, item: re.Pattern = _PY_C
     return clause
 
 
+def python_star_modules(content: str) -> frozenset[str]:
+    """(L-380) The modules a Python file imports with `from m import *`.
+
+    The stored record of `from m import *` is `{specifier: m, names: []}`,
+    the same as `import m`, so a reader that must tell them apart asks the
+    file. It reads with the extractor's own `_PY_FROM` and
+    `_py_from_clause`, so a line counts here exactly when it is an edge there.
+    """
+    out: set[str] = set()
+    for m in _PY_FROM.finditer(content):
+        module = m.group(1).strip()
+        if module == "__future__":
+            continue
+        clause = _py_from_clause(content, m.group(2), m.end())
+        if any(n.strip("()") == "*" for n in _clean_names(clause)):
+            out.add(module)
+    return frozenset(out)
+
+
 def _extract_python_imports(content: str) -> list[dict]:
     edges = []
     seen: set[str] = set()
