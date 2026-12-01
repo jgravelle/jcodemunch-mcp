@@ -2847,9 +2847,12 @@ def _gleam_source_roots(source_files) -> tuple[str, ...]:
 # (#1374) JVM imports. A `.kts` file (a Gradle script) imports classes but is
 # not one, so it is an importer and never a target. Java and Kotlin import each
 # other freely, so both target extensions are tried for every JVM importer.
-_JVM_IMPORTER_EXTENSIONS = (".java", ".kt", ".kts")
-_JVM_TARGET_EXTENSIONS = (".java", ".kt")
-_JVM_SOURCE_DIRS = ("java", "kotlin")
+# (L-382) Scala too: `.scala` is importer and target, a `.sc` script only an
+# importer, and sbt's source root is `src/<sourceSet>/scala`. Before this a
+# Scala import took no JVM step and resolved to nothing.
+_JVM_IMPORTER_EXTENSIONS = (".java", ".kt", ".kts", ".scala", ".sc")
+_JVM_TARGET_EXTENSIONS = (".java", ".kt", ".scala")
+_JVM_SOURCE_DIRS = ("java", "kotlin", "scala")
 
 # Cache: frozenset(source_files) -> {class path: ((file, module), ...)}.
 # Same keying rationale as _python_roots_cache, bounded like the specifier memo
@@ -3085,7 +3088,10 @@ def _resolve_jvm_import(specifier: str, importer_path: str, source_files) -> Opt
     _, own_module, _ = _jvm_split(importer_path)
     if own_module is None:
         own_module = posixpath.dirname(importer_path)
-    own_ext = ".java" if importer_path.endswith(".java") else ".kt"
+    own_ext = next(
+        (x for x in _JVM_TARGET_EXTENSIONS if importer_path.endswith(x)),
+        ".scala" if importer_path.endswith(".sc") else ".kt",
+    )
     packages: Optional[frozenset] = None
     for n in range(len(segments), 1, -1):
         path = "/".join(segments[:n])

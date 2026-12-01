@@ -1,0 +1,123 @@
+"""A Scala import resolves to the file that declares what it names (L-382).
+
+`_extract_scala_imports` records `import shop.pricing.{roundIt}` as
+`shop.pricing` and `import shop.pricing.roundIt` as `shop.pricing.roundIt`,
+and `resolve_specifier` had no Scala branch: the JVM step was gated on
+`.java`/`.kt`/`.kts` importers, so a dotted Scala name fell through to the
+Python and JavaScript readings and matched nothing. Every graph tool read a
+Scala repository as having no import edges, so `find_importers` found no
+importer and `get_call_hierarchy` no caller.
+
+Scala now takes the JVM step: `.scala`/`.sc` importers, `.scala` targets, and
+sbt's `src/<sourceSet>/scala` source root. The class path is the file's path
+below that root, the same rule as Java and Kotlin, so a file whose path does
+not follow its package is matched only through the declaration edges
+(`augment_jvm_declaration_edges`), as for Kotlin.
+"""
+
+from __future__ import annotations
+
+from jcodemunch_mcp.parser.imports import extract_imports, resolve_specifier
+from jcodemunch_mcp.tools.find_importers import find_importers
+from jcodemunch_mcp.tools.get_call_hierarchy import get_call_hierarchy
+from jcodemunch_mcp.tools.index_folder import index_folder
+
+PRICING = "src/main/scala/shop/pricing.scala"
+MAIN = "src/main/scala/app/Main.scala"
+CART = "src/main/scala/shop/Cart.scala"
+SBT = frozenset(
+    {PRICING, MAIN, CART, "src/test/scala/shop/CartSpec.scala", "build.sbt"}
+)
+
+FORMS = (
+    "import shop.pricing.{roundIt}",
+    "import shop.pricing.roundIt",
+    "import shop.pricing.{roundIt => rnd}",
+)
+
+
+def _edges(line, importer=MAIN):
+    return extract_imports(f"package app\n{line}\n", importer, "scala")
+
+
+def test_each_reported_form_resolves_to_the_object_file():
+    for line in FORMS:
+        edges = _edges(line)
+        assert edges, line
+        for e in edges:
+            assert resolve_specifier(e["specifier"], MAIN, SBT) == PRICING, (line, e)
+
+
+def test_a_class_import_resolves_across_source_sets():
+    assert (
+        resolve_specifier("shop.Cart", "src/test/scala/shop/CartSpec.scala", SBT)
+        == CART
+    )
+
+
+def test_the_repo_root_layout_resolves():
+    files = frozenset({"shop/pricing.scala", "app/Main.scala"})
+    assert (
+        resolve_specifier("shop.pricing", "app/Main.scala", files)
+        == "shop/pricing.scala"
+    )
+
+
+def test_a_library_name_and_a_wildcard_resolve_to_nothing():
+    files = SBT | {"src/main/scala/scala/collection/Helper.scala"}
+    assert resolve_specifier("scala.collection.mutable.Map", MAIN, SBT) is None
+    assert resolve_specifier("shop._", MAIN, SBT) is None
+    assert resolve_specifier("java.util.List", MAIN, files) is None
+
+
+def test_the_gate_leaves_other_importers_alone():
+    """A Python importer reads a dotted name as a module path, as before."""
+    files = frozenset({"shop/pricing.py", "shop/pricing.scala", "app/main.py"})
+    assert resolve_specifier("shop.pricing", "app/main.py", files) == "shop/pricing.py"
+
+
+def _repo(tmp_path, layout):
+    for rel, text in layout.items():
+        p = tmp_path / "proj" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    sp = str(tmp_path / "idx")
+    res = index_folder(
+        path=str(tmp_path / "proj"), use_ai_summaries=False, storage_path=sp
+    )
+    return res["repo"], sp
+
+
+PRICING_SRC = "package shop\n\nobject pricing {\n  def roundIt(x: Double): Long = math.round(x)\n}\n"
+
+
+def test_a_name_the_file_is_not_named_after_binds_by_declaration(tmp_path):
+    """Scala lets a file hold any number of top-level names: `object Pricing`
+    in `Prices.scala`, and a Scala 3 top-level `def`. The declaration edge
+    (#1376) reaches both, as it does for a Kotlin top-level function."""
+    prices = "src/main/scala/shop/Prices.scala"
+    layout = {
+        prices: "package shop\n\nobject Pricing {\n  def half(x: Int): Int = x / 2\n}\n\ndef twice(x: Int): Int = x * 2\n",
+        MAIN: "package app\n\nimport shop.Pricing\nimport shop.twice\n\nobject Main {\n  def run(): Int = twice(Pricing.half(4))\n}\n",
+    }
+    repo, sp = _repo(tmp_path, layout)
+    got = find_importers(repo=repo, file_path=prices, storage_path=sp)
+    assert MAIN in [r.get("file") for r in got.get("importers", [])], got
+
+
+def test_find_importers_and_callers_see_every_form(tmp_path):
+    for i, line in enumerate(FORMS):
+        call = "rnd(1.5)" if "=>" in line else "roundIt(1.5)"
+        main = (
+            f"package app\n\n{line}\n\nobject Main {{\n  def run(): Long = {call}\n}}\n"
+        )
+        repo, sp = _repo(tmp_path / str(i), {PRICING: PRICING_SRC, MAIN: main})
+        got = find_importers(repo=repo, file_path=PRICING, storage_path=sp)
+        files = [r.get("file") for r in got.get("importers", [])]
+        assert MAIN in files, (line, got)
+        sid = f"{PRICING}::pricing.roundIt#method"
+        hier = get_call_hierarchy(
+            repo=repo, symbol_id=sid, direction="callers", storage_path=sp
+        )
+        callers = [c.get("file") for c in hier.get("callers", [])]
+        assert MAIN in callers, (line, hier)

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### A Scala import resolves to the file it names (L-382)
+
+A Scala import never became an edge. `resolve_specifier` sent only `.java`, `.kt` and `.kts` importers through the JVM step, so `import shop.pricing.{roundIt}` fell through to the Python and JavaScript readings and matched nothing. Every graph tool read a Scala repository as having no imports: `find_importers` found no importer of `shop/pricing.scala`, `get_call_hierarchy` no caller of `pricing.roundIt`, and the dead-code and delete-safety tools judged Scala code with no importers to see.
+
+Scala now takes the JVM step. A `.scala` or `.sc` file is an importer, a `.scala` file is a target, and sbt's `src/<sourceSet>/scala` is a source root, so a name resolves by the same rule as Java and Kotlin: its path below the source root, or the whole path at the repo root. A name the file is not named after (`object Pricing` in `Prices.scala`, or a Scala 3 top-level `def`) binds through the declaration edges added at load, as a Kotlin top-level function does. A file whose path does not follow its package and whose name is not declared at the top level still resolves to nothing. Scala joins the languages whose edges are added at load, so a withheld Scala file keeps the dead-code cap. The stored import records are unchanged: no re-index is needed and `PARSER_GENERATION` does not move.
+
 ## [1.108.517] - 2026-12-01 - a Scala import rename is recorded, and the dependency graph is served compact
 
 ### A Scala import rename is recorded (L-377)
