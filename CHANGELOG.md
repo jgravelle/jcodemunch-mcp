@@ -4,7 +4,7 @@
 
 ### A Scala import inside a block is recorded (L-386)
 
-Scala allows an import anywhere a statement goes: in a nested `package a { package b { ... } }` block, an `object` or `class` body, or a method. The extractor matched only `import` at the start of a line, so every indented import was dropped, and the file had no edge to what it named. An indented import is recorded now. Comments and string literals are removed before matching, so an `import` line inside a block comment, a doc comment or a multi-line string is still not an import. Scala records change on unchanged files, so `PARSER_GENERATION` moves to 38 and every index re-parses once on its next update.
+Scala allows an import anywhere a statement goes: in a nested `package a { package b { ... } }` block, an `object` or `class` body, or a method. The extractor matched only `import` at the start of a line, so every indented import was dropped, and the file had no edge to what it named. An indented import is recorded now. Comments and string literals are removed before matching, by a small scanner that follows Scala's nested block comments (`/* a /* b */ still a comment */`), so an `import` line inside a block comment, a doc comment or a multi-line string is still not an import. An indented `import` line inside a Scala 2 XML literal is read as one (L-389). Scala records change on unchanged files, so `PARSER_GENERATION` moves to 38 and every index re-parses once on its next update.
 
 ## [1.108.518] - 2026-12-01 - a moved Python function keeps its star import
 

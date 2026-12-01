@@ -207,9 +207,12 @@ _SWIFT_IMPORT = re.compile(r"""^import\s+(\w+)""", re.MULTILINE)
 # closes at the next one, so it matches only the path.
 # (L-386) Indentation is allowed: Scala imports inside a nested `package`
 # block, an `object`, a `class` or a method. The extractor matches against the
-# text with comments and strings removed (`_JVM_NOISE`), so an indented
-# `import` line in a comment or a multi-line string is not taken for one.
+# text with comments and strings removed (`_scala_code_only`, which follows
+# nested block comments), so an indented `import` line in a comment or a
+# multi-line string is not taken for one.
 _SCALA_IMPORT = re.compile(r"""^[ \t]*import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
+# Where a comment, a string, a char literal or a backticked name can start.
+_SCALA_SPECIAL = re.compile(r"""[/"'`]""")
 # (L-377) Scala 3 renames one member without braces: `import a.b.C as D`.
 _SCALA_BARE_RENAME = re.compile(r"""[ \t]+as[ \t]+(\w+)""")
 # One selector: `C`, `C => D`, `C as D` (Scala 3). `C => _` hides C, and `_`,
@@ -1498,12 +1501,88 @@ def _scala_selector_names(body: str) -> tuple[list[str], dict[str, str]]:
     return names, aliases
 
 
+def _scala_code_only(content: str) -> str:
+    """(L-386) Scala source with each comment and string literal replaced by one space.
+
+    A replacement keeps no newline, so a multi-line comment or string cannot
+    leave an `import` at the start of a line it did not start. Block
+    comments NEST in Scala (`/* a /* b */ still a comment */`), which a
+    regex cannot follow: `_JVM_NOISE` stopped at the first `*/` and left the
+    rest of the comment as code. A `"` string ends at its closing quote or
+    the line's end, a triple-quoted one at the next triple quote; a char literal is `'x'` or a
+    short escape (`'\\n'`, `'\\u0041'`); any other `'` (a Scala 2 symbol,
+    `'foo`) and a backticked name pass through as code. An XML literal is not
+    recognised (L-389).
+    """
+    out: list[str] = []
+    i, n = 0, len(content)
+    while i < n:
+        nxt = _SCALA_SPECIAL.search(content, i)
+        if nxt is None:
+            out.append(content[i:])
+            break
+        if nxt.start() > i:
+            out.append(content[i : nxt.start()])
+            i = nxt.start()
+        ch = content[i]
+        two = content[i : i + 2]
+        if two == "//":
+            j = content.find("\n", i)
+            i = n if j == -1 else j
+            out.append(" ")
+            continue
+        if two == "/*":
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if content.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif content.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            i = j
+            out.append(" ")
+            continue
+        if content.startswith('"""', i):
+            j = content.find('"""', i + 3)
+            j = n if j == -1 else j + 3
+            while j < n and content[j] == '"':
+                j += 1
+            i = j
+            out.append(" ")
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n and content[j] not in '"\n':
+                j += 2 if content[j] == "\\" else 1
+            i = j + 1 if j < n and content[j] == '"' else j
+            out.append(" ")
+            continue
+        if ch == "'":
+            if i + 2 < n and content[i + 1] != "\\" and content[i + 2] == "'":
+                i += 3
+                out.append(" ")
+                continue
+            if content[i + 1 : i + 2] == "\\":
+                j = content.find("'", i + 2, i + 9)
+                if j != -1 and "\n" not in content[i:j]:
+                    i = j + 1
+                    out.append(" ")
+                    continue
+        if ch == "`":
+            j = content.find("`", i + 1)
+            if j != -1 and "\n" not in content[i:j]:
+                out.append(content[i : j + 1])
+                i = j + 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _extract_scala_imports(content: str) -> list[dict]:
     edges = []
-    # (L-386) Comments and string literals become one space each. A
-    # replacement keeps no newline, so a multi-line comment cannot leave an
-    # `import` at the start of a line it did not start.
-    content = _JVM_NOISE.sub(" ", content)
+    content = _scala_code_only(content)
     for m in _SCALA_IMPORT.finditer(content):
         spec = m.group(1).rstrip(".").strip()
         if m.group(2) is not None:

@@ -97,6 +97,38 @@ def test_column_zero_imports_are_unchanged():
     ]
 
 
+def test_a_nested_block_comment_hides_its_whole_body():
+    """Scala block comments nest. A strip that stops at the first `*/` left
+    `import fake.X` as code (review round 1 of this fix)."""
+    src = (
+        "object Main {\n"
+        "  /* outer /* inner */\n"
+        "     import fake.X\n"
+        "  */\n"
+        "  import real.Thing\n"
+        "}\n"
+    )
+    assert _specs(src) == ["real.Thing"]
+
+
+def test_literals_that_look_like_delimiters_keep_the_real_import():
+    """A char literal, a symbol, a backticked name, an interpolated string
+    and a `//` inside a string end where Scala ends them, so the import
+    after them is still read."""
+    src = (
+        "object Main {\n"
+        "  val q = '\"'\n"
+        "  val e = '\\''\n"
+        "  val sym = 'foo\n"
+        "  val `it's` = 1\n"
+        '  val url = "http://example.com/*"\n'
+        '  val s = s"${q}/*"\n'
+        "  import real.Thing\n"
+        "}\n"
+    )
+    assert _specs(src) == ["real.Thing"]
+
+
 def test_a_multi_line_selector_inside_a_block_is_recorded():
     src = "object Main {\n  import shop.{\n    Cart,\n    Price => P\n  }\n}\n"
     edges = extract_imports(src, "x.scala", "scala")
