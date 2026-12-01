@@ -8,6 +8,8 @@
 
 Stored Scala records change on unchanged files, so `PARSER_GENERATION` moves to 37 and every index re-parses once on its next update. The call graph cannot use the alias yet: a Scala import does not resolve to a file at all (L-382).
 
+## [1.108.515] - 2026-11-30 - a .svelte import reaches the rune module Vite loads for it
+
 ### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)
 
 Vite's default extension lookup loads `./lib/state.svelte` from

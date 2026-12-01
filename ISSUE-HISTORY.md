@@ -3692,3 +3692,9 @@ The 1.108.510 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.511 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.511):** **a Rust use that names an item by its full path is matched by that name** (L-368): a `::` path's last segment is its stem, so `use crate::pricing::compute_fee;` is found by `find_references`/`check_references` and kept by a `plan_refactoring` move; one `parser.imports.specifier_stem` replaces four copies. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-11-30, release 1.108.515)
+
+The 1.108.512 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.512):** **an idle process lets go of its index** (#1626, #1628): a timer releases an idle cached index, and the watcher builds its hash cache without loading a symbol. Full text: `CHANGELOG.md`.
