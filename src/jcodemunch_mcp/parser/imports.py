@@ -205,7 +205,11 @@ _SWIFT_IMPORT = re.compile(r"""^import\s+(\w+)""", re.MULTILINE)
 # Scala: import scala.collection.mutable  /  import a.b.{C, D => E}
 # (L-177) The selector body may span lines; `[^{}]` stops a brace that never
 # closes at the next one, so it matches only the path.
-_SCALA_IMPORT = re.compile(r"""^import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
+# (L-386) Indentation is allowed: Scala imports inside a nested `package`
+# block, an `object`, a `class` or a method. The extractor matches against the
+# text with comments and strings removed (`_JVM_NOISE`), so an indented
+# `import` line in a comment or a multi-line string is not taken for one.
+_SCALA_IMPORT = re.compile(r"""^[ \t]*import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
 # (L-377) Scala 3 renames one member without braces: `import a.b.C as D`.
 _SCALA_BARE_RENAME = re.compile(r"""[ \t]+as[ \t]+(\w+)""")
 # One selector: `C`, `C => D`, `C as D` (Scala 3). `C => _` hides C, and `_`,
@@ -1496,6 +1500,10 @@ def _scala_selector_names(body: str) -> tuple[list[str], dict[str, str]]:
 
 def _extract_scala_imports(content: str) -> list[dict]:
     edges = []
+    # (L-386) Comments and string literals become one space each. A
+    # replacement keeps no newline, so a multi-line comment cannot leave an
+    # `import` at the start of a line it did not start.
+    content = _JVM_NOISE.sub(" ", content)
     for m in _SCALA_IMPORT.finditer(content):
         spec = m.group(1).rstrip(".").strip()
         if m.group(2) is not None:

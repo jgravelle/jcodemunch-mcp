@@ -1,0 +1,115 @@
+"""A Scala import written below column 0 is recorded (L-386).
+
+`_SCALA_IMPORT` matched `^import`, so every import that Scala allows inside a
+block was dropped: in a nested `package a { package b { ... } }`, in an
+`object` or `class` body, and in a method. The file had no edge to what those
+imports name, and every graph tool read the file as importing less than it
+does.
+
+The extractor now accepts indentation and reads the text with comments and
+string literals removed first, the JVM package reader's rule, so an `import`
+line inside a block comment, a doc comment or a multi-line string is still
+not an import. Stored Scala records change, so `PARSER_GENERATION` moves.
+"""
+
+from __future__ import annotations
+
+from jcodemunch_mcp.parser.imports import extract_imports
+from jcodemunch_mcp.storage.index_store import PARSER_GENERATION
+
+
+def _specs(src: str) -> list[str]:
+    return [
+        e["specifier"]
+        for e in extract_imports(src, "src/main/scala/a/Main.scala", "scala")
+    ]
+
+
+def test_an_import_in_a_nested_package_block_is_recorded():
+    src = "package a {\n  package b {\n    import shop.Cart\n    object Main\n  }\n}\n"
+    assert _specs(src) == ["shop.Cart"]
+
+
+def test_an_import_in_an_object_class_and_method_is_recorded():
+    src = (
+        "package a\n\n"
+        "object Main {\n"
+        "  import shop.pricing.{roundIt => rnd}\n"
+        "  class Inner {\n"
+        "    import shop.Cart\n"
+        "    def run(): Unit = {\n"
+        "      import scala.util.Try\n"
+        "      ()\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+    )
+    edges = extract_imports(src, "src/main/scala/a/Main.scala", "scala")
+    assert [e["specifier"] for e in edges] == [
+        "shop.pricing",
+        "shop.Cart",
+        "scala.util.Try",
+    ]
+    assert edges[0]["aliases"] == {"rnd": "roundIt"}
+
+
+def test_a_tab_indented_rename_without_braces_is_recorded():
+    src = "object Main {\n\timport shop.pricing.roundIt as rnd\n}\n"
+    edges = extract_imports(src, "x.scala", "scala")
+    assert edges == [
+        {
+            "specifier": "shop.pricing",
+            "names": ["roundIt"],
+            "aliases": {"rnd": "roundIt"},
+        }
+    ]
+
+
+def test_an_import_in_a_comment_or_a_string_is_not_recorded():
+    src = (
+        "package a\n"
+        "/* old code:\n"
+        "   import legacy.Gone\n"
+        "*/\n"
+        "/**\n"
+        "  import doc.Example\n"
+        " */\n"
+        "// import line.Comment\n"
+        'object Main {\n  val s = """\n    import in.Text\n  """\n'
+        '  val t = "import in.String"\n'
+        "  import real.Thing\n"
+        "}\n"
+    )
+    assert _specs(src) == ["real.Thing"]
+
+
+def test_column_zero_imports_are_unchanged():
+    src = "package a\n\nimport shop.Cart\nimport shop.pricing.{roundIt, Price => P}\nimport shop._\n"
+    edges = extract_imports(src, "x.scala", "scala")
+    assert edges == [
+        {"specifier": "shop.Cart", "names": []},
+        {
+            "specifier": "shop.pricing",
+            "names": ["roundIt", "Price"],
+            "aliases": {"P": "Price"},
+        },
+        {"specifier": "shop._", "names": []},
+    ]
+
+
+def test_a_multi_line_selector_inside_a_block_is_recorded():
+    src = "object Main {\n  import shop.{\n    Cart,\n    Price => P\n  }\n}\n"
+    edges = extract_imports(src, "x.scala", "scala")
+    assert edges == [
+        {"specifier": "shop", "names": ["Cart", "Price"], "aliases": {"P": "Price"}}
+    ]
+
+
+def test_an_identifier_ending_in_import_is_not_an_import():
+    src = "object Main {\n  val reimport = 1\n  def doimport(x: Int) = x\n}\n"
+    assert _specs(src) == []
+
+
+def test_the_parser_generation_moved():
+    """Stored Scala records change on unchanged content: every index re-parses once."""
+    assert PARSER_GENERATION >= 38

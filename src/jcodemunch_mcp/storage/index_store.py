@@ -735,7 +735,12 @@ INDEX_VERSION = 17
 #   (`import a.b.{C => D}`, `{C as D}`, and Scala 3's `import a.b.C as D`,
 #   now recorded as `a.b` with names `[C]`, like the brace form).
 #   `files.imports` changes on UNCHANGED content (the generation-25 shape).
-PARSER_GENERATION = 37
+# 38 (L-386): a Scala import below column 0 (in a nested `package` block,
+#   an `object`, a `class` or a method) is recorded; only `^import` was.
+#   Comments and strings are removed before matching, so an indented
+#   `import` line inside one is not. `files.imports` changes on UNCHANGED
+#   content (the generation-25 shape).
+PARSER_GENERATION = 38
 
 
 @dataclass(frozen=True)
