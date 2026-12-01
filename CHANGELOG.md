@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.518] - 2026-12-01 - a moved Python function keeps its star import
+
 ### A moved Python function keeps `from h import *` (L-380)
 
 `from h import *` and `import h` are stored as the same record, `{specifier: "h", names: []}`, so a `plan_refactoring` move wrote `import h` for a star import, or dropped it when the body never named `h`, which a star-imported call never does. A rename from the same module (`from h import a as b`) merged into that record and went down the same branch, so a body calling `b()` and a star-imported `c()` moved with no import at all.
