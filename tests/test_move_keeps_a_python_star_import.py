@@ -41,6 +41,11 @@ FILES = {
     "pkg/dotted.py": "import pkg.h\nfrom pkg.h import *\n\n\ndef dot():\n    return pkg.h.a() + c()\n",
     # A relative star.
     "pkg/rel.py": "from .h import *\n\n\ndef rel():\n    return c()\n",
+    # No `import` line: a parameter that shares the module's name, a relative
+    # module used through an attribute, and the module's name in a string.
+    "pkg/param.py": "from pkg.h import *\n\n\ndef par(pkg):\n    return pkg.h.real + c()\n",
+    "pkg/relattr.py": "from .h import *\n\n\ndef rat(o):\n    return o.h + c()\n",
+    "pkg/text.py": "from pkg.h import *\n\n\ndef txt():\n    return 'pkg.h' + str(c())\n",
     # Two functions extracted together from a star-and-rename file.
     "pkg/two.py": (
         "from pkg.h import *\n"
@@ -104,6 +109,18 @@ def test_a_module_import_beside_the_star_moves_when_used(repo):
     needed = _needed(repo, "dot", "pkg/dotted2.py")
     assert "from pkg.h import *" in needed, needed
     assert "import pkg.h" in needed, needed
+
+
+@pytest.mark.parametrize(
+    "symbol,new_file,star",
+    [
+        ("par", "pkg/param2.py", "from pkg.h import *"),
+        ("rat", "pkg/relattr2.py", "from .h import *"),
+        ("txt", "pkg/text2.py", "from pkg.h import *"),
+    ],
+)
+def test_no_import_line_is_written_that_the_file_lacks(repo, symbol, new_file, star):
+    assert _needed(repo, symbol, new_file) == [star]
 
 
 def test_a_relative_star_moves(repo):

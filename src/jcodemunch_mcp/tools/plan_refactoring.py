@@ -1739,7 +1739,12 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             kept = {loc: name for loc, name in aliases.items() if re.search(word_pattern(loc), body)}
             if plain or kept:
                 needed_imports.append({**imp, "names": [*plain, *kept.values()], "aliases": kept})
-            if _check_qualified_import_used(body, specifier):
+            # Only when the file has that `import m` line: a parameter named
+            # `m`, or `m` in a string, is no reason to write one, and a
+            # relative module has no `import .m` form at all.
+            if _check_qualified_import_used(body, specifier) and re.search(
+                r"^[ \t]*import[ \t]+" + re.escape(specifier) + word_right(specifier), content, re.MULTILINE
+            ):
                 needed_imports.append({"specifier": specifier, "names": []})
             continue
         if "::" in specifier and (imp.get("glob") or imp.get("rename") == "_"):
