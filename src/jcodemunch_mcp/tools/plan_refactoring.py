@@ -1125,7 +1125,7 @@ _JS_IMPORT_LANGUAGES = ("typescript", "javascript", "tsx", "jsx", "vue", "svelte
 _LIST_IMPORT_LANGUAGES = frozenset({"python", "rust", *_JS_IMPORT_LANGUAGES})
 
 
-def _bound_names(names, aliases):
+def _bound_names(names, aliases, sep=" as "):
     """(L-373) The entries of a `{...}` list that bind what the import bound.
 
     `names` holds one entry per binding, by IMPORTED name: `a, a as b` is
@@ -1133,7 +1133,8 @@ def _bound_names(names, aliases):
     more often than its aliases, and every alias is written as
     `imported as local`, including one whose imported name is missing from
     `names` (the Python extractor merges a later same-module line's aliases
-    but not its names).
+    but not its names). `sep` is the language's rename word (Scala's
+    is ` => `, L-377).
     """
     aliases = aliases or {}
     locals_of: dict[str, list[str]] = {}
@@ -1147,10 +1148,10 @@ def _bound_names(names, aliases):
         seen.add(n)
         if names.count(n) > len(locals_of.get(n, [])):
             parts.append(n)
-        parts.extend(f"{n} as {local}" for local in locals_of.get(n, []))
+        parts.extend(f"{n}{sep}{local}" for local in locals_of.get(n, []))
     for imported, locals_ in locals_of.items():
         if imported not in seen:
-            parts.extend(f"{imported} as {local}" for local in locals_)
+            parts.extend(f"{imported}{sep}{local}" for local in locals_)
     return parts
 
 
@@ -1203,6 +1204,10 @@ def _format_import_line(imp_dict, language):
         alias = f" as {local_of[names[0]]}" if names and names[0] in local_of and language == "kotlin" else ""
         return f"import {target}{alias}{suffix}"
     elif language == "scala":
+        if aliases:
+            # (L-377) A rename is written back in the brace form, which
+            # Scala 2 and 3 both read: `import a.b.{C => D}`.
+            return f"import {spec}.{{{', '.join(_bound_names(names, aliases, ' => '))}}}"
         if names and len(names) > 1:
             return f"import {spec}.{{{', '.join(names)}}}"
         elif names:
