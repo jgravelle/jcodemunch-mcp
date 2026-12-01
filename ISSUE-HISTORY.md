@@ -3698,3 +3698,9 @@ The 1.108.511 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.512 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.512):** **an idle process lets go of its index** (#1626, #1628): a timer releases an idle cached index, and the watcher builds its hash cache without loading a symbol. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-01, release 1.108.516)
+
+The 1.108.513 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.513):** **the managed watcher's log stops growing** (#1627, #1629, L-376): the service log rotates at 10 MiB on every platform, a commented Rust `use` group keeps its edges (`PARSER_GENERATION` 36), and the idle timer waits at most a day. Full text: `CHANGELOG.md`.
