@@ -3716,3 +3716,9 @@ The 1.108.514 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.515 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.515):** **a .svelte import reaches the rune module Vite loads for it** (#1638, @mmashwani): a `.svelte` specifier with no matching component resolves to `.svelte.js`, then `.svelte.ts`, at query time, so no re-index. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-01, release 1.108.519)
+
+The 1.108.516 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.516):** **a moved Java method keeps import static** (L-379): `plan_refactoring` reads which Java imports are `import static` from the source file and writes them back that way, wildcard included. Full text: `CHANGELOG.md`.
