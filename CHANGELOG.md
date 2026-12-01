@@ -8,6 +8,28 @@
 
 The move now reads which modules the file star-imports from the file itself, with the extractor's own patterns. A star moves with the body as `from h import *`, the way a Rust glob does (L-368), because the names it brings in are not listed. The file's other lines from the same module merge into the same record, in either order: a listed name or a rename moves when the body calls it, and `import h` moves when the body uses `h.x`. The stored records are unchanged, so no re-index is needed and `PARSER_GENERATION` does not move. A plain `import h` is written as before.
 
+## [1.108.517] - 2026-12-01 - a Scala import rename is recorded, and the dependency graph is served compact
+
+### A Scala import rename is recorded (L-377)
+
+`import shop.pricing.{roundIt => rnd}` was recorded as `names: ["roundIt"]` with no `aliases`, so a `plan_refactoring` move of a function calling `rnd()` kept no import for it. L-360 gave every other extractor that reads a rename `aliases: {local: imported}`; the Scala one was missed. It now records `{C => D}` and Scala 3's `{C as D}` that way, and Scala 3's brace-less `import a.b.C as D` as `a.b` with names `[C]`, the same record as the brace form. A hidden name (`C => _`, or `C as _` without braces) and a rename to the same name record no alias. The move writes the rename back as `import a.b.{C => D}`, which Scala 2 and 3 both read, with the same list writer Python, JavaScript and Rust use, so `{C, C => D}` keeps both bindings.
+
+Stored Scala records change on unchanged files, so `PARSER_GENERATION` moves to 37 and every index re-parses once on its next update. The call graph cannot use the alias yet: a Scala import does not resolve to a file at all (L-382).
+
+### The dependency graph is served in its compact form (L-357)
+
+`get_dependency_graph` writes each edge as a `[from, to]` pair, and its compact encoder declared `edges` as a table of `from`/`to`/`depth` dicts. The table writer skips a row that is not a dict, so every pair was dropped. Since L-340 the dispatcher sees the edges missing from the decode and ships JSON, so no answer lost an edge, but the graph never got the compact form it has an encoder for.
+
+The encoder now writes the pairs as `from`/`to` rows, with repeated paths shared through the legend, and the decoder rebuilds the pairs, so the served answer is the producer's own shape. An edge that is not a pair of paths is carried as JSON rather than dropped. The encoding id moves to `dg2`; a `dg1` payload still decodes as it was written. The reference TypeScript decoder in `clients/ts` reads tables without a schema, so it returns the rows under a private key rather than `edges`, as it already does for `find_references` and `search_text` (L-385).
+
+## [1.108.516] - 2026-12-01 - a moved Java method keeps import static
+
+### A moved Java method keeps `import static` (L-379)
+
+A `plan_refactoring` move of a Java method that calls a statically imported member wrote `import java.lang.Math.max;` for the source's `import static java.lang.Math.max;`. That line does not compile, because `max` is a member, not a type. The extractor keeps no `static` flag on the stored record, so the writer could not know. A static wildcard, `import static java.lang.Math.*;`, brings in members it never names, so the body could not be matched against it and the line was written as a plain import or dropped.
+
+The move now reads which of the file's Java imports are `import static` from the file itself, with the extractor's own patterns, and writes them back with `static`. A static wildcard moves with the body, as a Rust glob does (L-368). The stored import records are unchanged, so no re-index is needed and `PARSER_GENERATION` does not move. Plain type imports are written as before.
+
 ## [1.108.515] - 2026-11-30 - a .svelte import reaches the rune module Vite loads for it
 
 ### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)

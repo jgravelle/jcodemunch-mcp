@@ -6,7 +6,12 @@ import re
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
-from ..parser.imports import python_star_modules, specifier_stem, wildcard_edge_filter
+from ..parser.imports import (
+    java_static_imports,
+    python_star_modules,
+    specifier_stem,
+    wildcard_edge_filter,
+)
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 
@@ -1125,7 +1130,7 @@ _JS_IMPORT_LANGUAGES = ("typescript", "javascript", "tsx", "jsx", "vue", "svelte
 _LIST_IMPORT_LANGUAGES = frozenset({"python", "rust", *_JS_IMPORT_LANGUAGES})
 
 
-def _bound_names(names, aliases):
+def _bound_names(names, aliases, sep=" as "):
     """(L-373) The entries of a `{...}` list that bind what the import bound.
 
     `names` holds one entry per binding, by IMPORTED name: `a, a as b` is
@@ -1133,7 +1138,8 @@ def _bound_names(names, aliases):
     more often than its aliases, and every alias is written as
     `imported as local`, including one whose imported name is missing from
     `names` (the Python extractor merges a later same-module line's aliases
-    but not its names).
+    but not its names). `sep` is the language's rename word (Scala's
+    is ` => `, L-377).
     """
     aliases = aliases or {}
     locals_of: dict[str, list[str]] = {}
@@ -1147,10 +1153,10 @@ def _bound_names(names, aliases):
         seen.add(n)
         if names.count(n) > len(locals_of.get(n, [])):
             parts.append(n)
-        parts.extend(f"{n} as {local}" for local in locals_of.get(n, []))
+        parts.extend(f"{n}{sep}{local}" for local in locals_of.get(n, []))
     for imported, locals_ in locals_of.items():
         if imported not in seen:
-            parts.extend(f"{imported} as {local}" for local in locals_)
+            parts.extend(f"{imported}{sep}{local}" for local in locals_)
     return parts
 
 
@@ -1190,6 +1196,13 @@ def _format_import_line(imp_dict, language):
         return f'import "{spec}"'
     elif language in ("java", "kotlin", "groovy"):
         suffix = ";" if language in ("java", "groovy") else ""
+        if imp_dict.get("static"):
+            # (L-379) A static import names a member, or with no names every
+            # member: `import java.lang.Math.max;` does not compile.
+            if not names:
+                return f"import static {spec}.*{suffix}"
+            member = spec if spec.endswith(f".{names[0]}") else f"{spec}.{names[0]}"
+            return f"import static {member}{suffix}"
         # (L-373) The extractor's JVM specifier already ends in the imported
         # type (`java.util.List`, names `["List"]`), so appending the name
         # unconditionally wrote `import java.util.List.List;`. A package-only
@@ -1200,6 +1213,10 @@ def _format_import_line(imp_dict, language):
         alias = f" as {local_of[names[0]]}" if names and names[0] in local_of and language == "kotlin" else ""
         return f"import {target}{alias}{suffix}"
     elif language == "scala":
+        if aliases:
+            # (L-377) A rename is written back in the brace form, which
+            # Scala 2 and 3 both read: `import a.b.{C => D}`.
+            return f"import {spec}.{{{', '.join(_bound_names(names, aliases, ' => '))}}}"
         if names and len(names) > 1:
             return f"import {spec}.{{{', '.join(names)}}}"
         elif names:
@@ -1715,12 +1732,18 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     file_imports = index.imports.get(sym["file"], [])
     needed_imports = []
     dead_wildcard = wildcard_edge_filter(index)
+    languages = getattr(index, "file_languages", None) or {}
     # (L-380) `from m import *` is stored as `import m` is, so the file
     # says which Python modules are star-imported.
-    languages = getattr(index, "file_languages", None) or {}
     py_star: frozenset[str] = frozenset()
     if languages.get(sym["file"]) == "python" or sym["file"].endswith(".py"):
         py_star = python_star_modules(content)
+    # (L-379) The stored record has no `static` flag, so the source line says
+    # which Java imports are `import static`, read with the extractor's regexes.
+    static_named: frozenset[str] = frozenset()
+    static_wild: frozenset[str] = frozenset()
+    if languages.get(sym["file"]) == "java" or sym["file"].endswith(".java"):
+        static_named, static_wild = java_static_imports(content)
     for imp in file_imports:
         if dead_wildcard(imp, sym["file"]):
             continue
@@ -1746,6 +1769,12 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
                 r"^[ \t]*import[ \t]+" + re.escape(specifier) + word_right(specifier), content, re.MULTILINE
             ):
                 needed_imports.append({"specifier": specifier, "names": []})
+            continue
+        if specifier in static_wild and not imp_names:
+            # (L-379) `import static a.b.C.*` brings in members it does not
+            # name, so the body cannot be checked against it: it moves with
+            # the body, as a Rust glob does (L-368).
+            needed_imports.append({**imp, "static": True})
             continue
         if "::" in specifier and (imp.get("glob") or imp.get("rename") == "_"):
             # (L-368) `use a::b::*` brings in items it does not name, and
@@ -1790,6 +1819,13 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             if _check_qualified_import_used(body, specifier):
                 needed_imports.append(imp)
 
+    if static_named:
+        # (L-379) Mark a kept `import static a.b.C.m;` on a COPY, so the
+        # writer keeps `static` and the stored index is never changed.
+        needed_imports = [
+            {**imp, "static": True} if imp.get("specifier") in static_named and not imp.get("static") else imp
+            for imp in needed_imports
+        ]
     return body, needed_imports
 
 
