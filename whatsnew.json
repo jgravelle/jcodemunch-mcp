@@ -1,6 +1,12 @@
 {
-  "current": "1.108.518",
+  "current": "1.108.519",
   "entries": [
+    {
+      "version": "1.108.519",
+      "date": "2026-12-01",
+      "title": "a Scala import resolves to the file it names",
+      "summary": "A Scala import now resolves to the .scala file it names, relative to the enclosing package first, so find_importers, get_call_hierarchy and the dead-code and delete-safety tools see Scala imports. Java and Kotlin reach Scala classes too. No re-index is needed."
+    },
     {
       "version": "1.108.518",
       "date": "2026-12-01",
