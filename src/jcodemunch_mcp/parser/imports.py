@@ -1559,7 +1559,6 @@ def _scala_code_only(content: str) -> str:
     out: list[str] = []
     i, n = 0, len(content)
     comment_ends: dict[int, int] = {}
-    triple_unclosed_from = n + 1
     while i < n:
         nxt = _SCALA_SPECIAL.search(content, i)
         if nxt is None:
@@ -1588,10 +1587,11 @@ def _scala_code_only(content: str) -> str:
             out.append(" ")
             continue
         if content.startswith('"""', i):
-            j = -1 if i >= triple_unclosed_from else content.find('"""', i + 3)
+            # Unclosed only when no `"""` starts 3 or more characters later,
+            # which holds for at most the last 3 quote positions of a file,
+            # so this search cannot repeat per opener the way `/*` did.
+            j = content.find('"""', i + 3)
             if j == -1:
-                # No `"""` follows, so none after this one closes either.
-                triple_unclosed_from = min(triple_unclosed_from, i)
                 out.append(ch)  # never closed: read as code, as above
                 i += 1
                 continue
