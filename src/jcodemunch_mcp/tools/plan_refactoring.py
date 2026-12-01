@@ -11,6 +11,7 @@ from ..parser.imports import (
     python_star_modules,
     specifier_stem,
     wildcard_edge_filter,
+    written_imports,
 )
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
@@ -1735,7 +1736,11 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     body = _symbol_body(lines, sym)
 
     # Find which imports from the file are used by the symbol
-    file_imports = index.imports.get(sym["file"], [])
+    # (L-383 review) Only the imports the file WROTE. An edge derived at
+    # index time (`declared_by`, a Go module or Rust crate edge, #1376) is
+    # no line of the file; matched by name, a JVM one was written out as
+    # `import shop.util` beside the file's own `import shop.helper`.
+    file_imports = written_imports(index.imports.get(sym["file"], []))
     needed_imports = []
     dead_wildcard = wildcard_edge_filter(index)
     languages = getattr(index, "file_languages", None) or {}

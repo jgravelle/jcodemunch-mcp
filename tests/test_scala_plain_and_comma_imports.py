@@ -213,6 +213,50 @@ def test_a_moved_function_keeps_its_second_clause(repo):
     )
 
 
+TOP_LEVEL = {
+    "scala": {
+        "src/main/scala/shop/util.scala": "package shop\n\ndef helper(x: Int): Int = x\n",
+        "src/main/scala/app/fees.scala": (
+            "package app\n\nimport shop.helper\n\nobject fees {\n"
+            "  def fee(x: Int): Int = helper(x) + 1\n}\n"
+        ),
+        "dest": "src/main/scala/app/fees2.scala",
+        "want": ["import shop.helper"],
+    },
+    "kotlin": {
+        "src/main/kotlin/shop/Util.kt": "package shop\n\nfun helper(x: Int): Int = x\n",
+        "src/main/kotlin/app/Fees.kt": (
+            "package app\n\nimport shop.helper\n\nfun fee(x: Int): Int = helper(x) + 1\n"
+        ),
+        "dest": "src/main/kotlin/app/Fees2.kt",
+        "want": ["import shop.helper"],
+    },
+}
+
+
+@pytest.mark.parametrize("lang", sorted(TOP_LEVEL))
+def test_a_move_writes_no_derived_edge(tmp_path, lang):
+    """(L-383 review) `import shop.helper` of a top-level function makes the
+    index derive an edge to the declaring file (`declared_by`, #1376). That
+    edge is no line of the file, so a move must not write it: it wrote
+    `import shop.util`, which names no object in Scala, and
+    `import shop.Util.helper` in Kotlin."""
+    case = dict(TOP_LEVEL[lang])
+    dest, want = case.pop("dest"), case.pop("want")
+    root, store = tmp_path / "repo", tmp_path / "store"
+    for rel, text in case.items():
+        f = root / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8", newline="\n")
+    r = index_folder(path=str(root), use_ai_summaries=False, storage_path=str(store))
+    assert r.get("success"), r
+    plan = plan_refactoring(
+        r["repo"], "fee", "move", new_file=dest, storage_path=str(store)
+    )
+    assert "error" not in plan, plan
+    assert plan["destination"]["needed_imports"] == want, plan["destination"]
+
+
 def test_parser_generation_moved():
     # Stored Scala records change on unchanged content, so every index re-parses.
     assert PARSER_GENERATION >= 39
