@@ -154,12 +154,36 @@ def _writes_a_cache(step: dict) -> bool:
 
 
 def test_the_bundle_job_has_no_cache_beside_the_scripts_it_runs():
-    """The bundle job runs scripts from the checked-out commit. Beside a cache,
-    in a workflow that runs on the default branch, such a step could write a
-    poisoned cache entry (CodeQL actions/cache-poisoning/poisonable-step, raised
-    when the bundle steps sat in the build job next to setup-uv's cache)."""
+    """The bundle job runs scripts from its checkout; it holds no cache an
+    executed script could write."""
     steps = _release_jobs()["bundle"]["steps"]
     assert not [s.get("uses") for s in steps if _writes_a_cache(s)]
+
+
+def test_the_bundle_job_runs_only_the_pinned_commit_from_a_trusted_checkout():
+    """CodeQL (actions/cache-poisoning/poisonable-step) read a checkout of
+    `needs.preflight.outputs.sha` as untrusted and flagged the scripts run
+    after it, in the build job and again in a cache-free job of its own. The
+    bundle job checks out the dispatched commit (no `ref`) and refuses to run
+    anything else unless that commit is the pre-flight's SHA, before any
+    script from the checkout runs."""
+    steps = _release_jobs()["bundle"]["steps"]
+    checkouts = [
+        i
+        for i, s in enumerate(steps)
+        if s.get("uses", "").startswith("actions/checkout")
+    ]
+    assert len(checkouts) == 1
+    assert "ref" not in (steps[checkouts[0]].get("with") or {})
+    verify = next(
+        i for i, s in enumerate(steps) if '"$GOT" != "$WANT"' in s.get("run", "")
+    )
+    assert steps[verify]["env"]["WANT"] == "${{ needs.preflight.outputs.sha }}"
+    assert "exit 1" in steps[verify]["run"]
+    first_script = next(
+        i for i, s in enumerate(steps) if "mcpb/build.py" in s.get("run", "")
+    )
+    assert checkouts[0] < verify < first_script
 
 
 def test_the_cache_check_sees_each_cache_spelling():
