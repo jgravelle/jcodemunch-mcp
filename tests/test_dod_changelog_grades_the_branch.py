@@ -53,16 +53,18 @@ def test_a_branch_behind_a_longer_main_entry_passes_with_its_own_entry():
 
 
 def test_a_branch_with_no_entry_fails_even_when_main_is_shorter():
-    base = cl(["### Main's short entry"])
-    head = cl(["### Main's short entry", "### An older line", "another older line"][:1])
-    ok, _ = dod.verdict(SRC, set(), base, head)
-    assert not ok
-    # A head that only carries lines the base already has is no entry either,
-    # however long its `[Unreleased]` is against the base's.
-    base2 = cl([], {"1.0.1": OWN_ENTRY + MAIN_ENTRY})
-    head2 = cl(OWN_ENTRY + MAIN_ENTRY)
-    ok2, lines2 = dod.verdict(SRC, set(), base2, head2)
-    assert not ok2, lines2
+    # A head that only carries lines the base already has is no entry, however
+    # long its `[Unreleased]` is against the base's.
+    base = cl([], {"1.0.1": OWN_ENTRY + MAIN_ENTRY})
+    head = cl(OWN_ENTRY + MAIN_ENTRY)
+    ok, lines = dod.verdict(SRC, set(), base, head)
+    assert not ok, lines
+
+
+def test_re_indenting_a_line_is_not_an_entry():
+    base = cl(["- fixed foo"])
+    ok, lines = dod.verdict(SRC, set(), base, cl(["  - fixed foo"]))
+    assert not ok, lines
 
 
 def test_a_branch_cut_before_a_release_does_not_count_the_released_entry():

@@ -65,8 +65,9 @@ def verdict(
     # between the branch and main: a branch behind a longer main entry failed
     # with its own entry present, and one cut before a release counted the
     # released entry as its own.
-    base_lines = Counter(ln for lines in base.values() for ln in lines)
-    own = Counter(head.get("Unreleased", [])) - base_lines
+    # Compared stripped, so re-indenting a line is not an entry.
+    base_lines = Counter(ln.strip() for lines in base.values() for ln in lines)
+    own = Counter(ln.strip() for ln in head.get("Unreleased", [])) - base_lines
     if own:
         return True, [
             f"{len(src_changed)} file(s) under src/ changed; `[Unreleased]` holds {sum(own.values())} line(s) the base does not"
