@@ -129,6 +129,26 @@ def test_literals_that_look_like_delimiters_keep_the_real_import():
     assert _specs(src) == ["real.Thing"]
 
 
+def test_an_unclosed_comment_opener_never_hides_a_later_import():
+    """A `/*` the scanner cannot close (inside an interpolation it misread,
+    or in XML text) is read as code. Treated as running to the end of the
+    file, it dropped every later import, column-0 ones included, which the
+    column-0 extractor before this fix recorded (review round 2)."""
+    for line in (
+        'val s = s"${"/*"}"',
+        'val s = s"${ if (x) "/*" else "b" }"',
+        "val x = <p>/* x</p>",
+        'val t = """never closed /*',
+    ):
+        src = f"{line}\nimport a.B\nobject Main {{\n  import c.D\n}}\n"
+        assert _specs(src) == ["a.B", "c.D"], line
+
+
+def test_an_inner_quote_in_an_interpolation_does_not_end_the_string():
+    src = 'object Main {\n  val s = s"${"x"} /* still the string */"\n  import real.Thing\n}\n'
+    assert _specs(src) == ["real.Thing"]
+
+
 def test_a_multi_line_selector_inside_a_block_is_recorded():
     src = "object Main {\n  import shop.{\n    Cart,\n    Price => P\n  }\n}\n"
     edges = extract_imports(src, "x.scala", "scala")

@@ -1540,21 +1540,59 @@ def _scala_code_only(content: str) -> str:
                     depth, j = depth - 1, j + 2
                 else:
                     j += 1
+            if depth:
+                # Never closed: not a comment this scanner can bound (a `/*`
+                # inside a string it misread, or XML text). Read the `/` as
+                # code and go on, so no import after it is lost (review 2).
+                out.append(ch)
+                i += 1
+                continue
             i = j
             out.append(" ")
             continue
         if content.startswith('"""', i):
             j = content.find('"""', i + 3)
-            j = n if j == -1 else j + 3
+            if j == -1:
+                out.append(ch)  # never closed: read as code, as above
+                i += 1
+                continue
+            j += 3
             while j < n and content[j] == '"':
                 j += 1
             i = j
             out.append(" ")
             continue
         if ch == '"':
-            j = i + 1
-            while j < n and content[j] not in '"\n':
-                j += 2 if content[j] == "\\" else 1
+            # An interpolated string (`s"..."`, `f"..."`, `raw"..."`) may hold
+            # `${...}` with strings of its own; its braces are followed so an
+            # inner quote does not end the outer string.
+            interpolated = i > 0 and (content[i - 1].isalnum() or content[i - 1] == "_")
+            j, braces = i + 1, 0
+            while j < n and content[j] != "\n":
+                c = content[j]
+                if braces:
+                    if c == "{":
+                        braces += 1
+                    elif c == "}":
+                        braces -= 1
+                    elif c == '"':
+                        k = content.find('"', j + 1)
+                        if k == -1 or "\n" in content[j:k]:
+                            break
+                        j = k
+                    j += 1
+                    continue
+                if c == '"':
+                    break
+                if c == "\\":
+                    if content[j + 1 : j + 2] == "\n":
+                        break
+                    j += 2
+                    continue
+                if interpolated and content.startswith("${", j):
+                    braces, j = 1, j + 2
+                    continue
+                j += 1
             i = j + 1 if j < n and content[j] == '"' else j
             out.append(" ")
             continue
