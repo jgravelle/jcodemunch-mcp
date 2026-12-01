@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.519] - 2026-12-01 - a Scala import resolves to the file it names
+
 ### A Scala import resolves to the file it names (L-382)
 
 A Scala import never became an edge. `resolve_specifier` sent only `.java`, `.kt` and `.kts` importers through the JVM step, so `import shop.pricing.{roundIt}` fell through to the Python and JavaScript readings and matched nothing. Every graph tool read a Scala repository as having no imports: `find_importers` found no importer of `shop/pricing.scala`, `get_call_hierarchy` no caller of `pricing.roundIt`, and the dead-code and delete-safety tools judged Scala code with no importers to see.
