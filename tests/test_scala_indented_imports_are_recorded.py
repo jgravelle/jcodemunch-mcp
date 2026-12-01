@@ -144,6 +144,36 @@ def test_an_unclosed_comment_opener_never_hides_a_later_import():
         assert _specs(src) == ["a.B", "c.D"], line
 
 
+class _CountingPattern:
+    def __init__(self, pattern):
+        self.pattern, self.calls = pattern, 0
+
+    def search(self, *args):
+        self.calls += 1
+        return self.pattern.search(*args)
+
+
+def test_many_unclosed_openers_cost_one_pass(monkeypatch):
+    """Each unclosed `/*` rescanned to the end of the file, so N of them cost
+    O(N x size): 13 s on 103 KB (review round 3). The comment scan now
+    settles every opener once. Counted in marker searches, not seconds, so a
+    slow box cannot fail it and a fast one cannot hide a rescan."""
+    from jcodemunch_mcp.parser import imports
+
+    lines = 2000
+    for tail in ("", "*/\n", '"""\n'):
+        counter = _CountingPattern(imports._SCALA_COMMENT_MARK)
+        monkeypatch.setattr(imports, "_SCALA_COMMENT_MARK", counter)
+        src = (
+            "import a.B\n"
+            + 'val x = <p>/* t</p> val t = """\n' * lines
+            + tail
+            + "object Main {\n  import c.D\n}\n"
+        )
+        assert _specs(src) == ["a.B", "c.D"], repr(tail)
+        assert counter.calls <= 3 * lines + 10, (repr(tail), counter.calls)
+
+
 def test_an_inner_quote_in_an_interpolation_does_not_end_the_string():
     src = 'object Main {\n  val s = s"${"x"} /* still the string */"\n  import real.Thing\n}\n'
     assert _specs(src) == ["real.Thing"]

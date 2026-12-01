@@ -1501,6 +1501,48 @@ def _scala_selector_names(body: str) -> tuple[list[str], dict[str, str]]:
     return names, aliases
 
 
+_SCALA_COMMENT_MARK = re.compile(r"/\*|\*/")
+
+
+def _scala_comment_end(content: str, start: int, ends: dict[int, int]) -> int:
+    """(L-386) Where the nested block comment opened at `start` ends, or -1.
+
+    -1 means it never closes. `ends` remembers every opener this scan settles,
+    so a later scan jumps over a closed comment and stops at once on an
+    unclosed one. A file of N unclosed `/*` costs one pass, not N: the
+    character-by-character walk this replaced took 13 s on 103 KB of XML
+    text holding one `/*` a line (review round 3).
+    """
+    known = ends.get(start)
+    if known is not None:
+        return known
+    stack, j = [start], start + 2
+    while True:
+        m = _SCALA_COMMENT_MARK.search(content, j)
+        if m is None:
+            for p in stack:
+                ends[p] = -1
+            return -1
+        p = m.start()
+        if m.group() == "/*":
+            hit = ends.get(p)
+            if hit is None:
+                stack.append(p)
+                j = p + 2
+            elif hit == -1:
+                # An unclosed comment inside this one: this one never closes.
+                for q in stack:
+                    ends[q] = -1
+                return -1
+            else:
+                j = hit
+        else:
+            ends[stack.pop()] = p + 2
+            if not stack:
+                return p + 2
+            j = p + 2
+
+
 def _scala_code_only(content: str) -> str:
     """(L-386) Scala source with each comment and string literal replaced by one space.
 
@@ -1516,6 +1558,8 @@ def _scala_code_only(content: str) -> str:
     """
     out: list[str] = []
     i, n = 0, len(content)
+    comment_ends: dict[int, int] = {}
+    triple_unclosed_from = n + 1
     while i < n:
         nxt = _SCALA_SPECIAL.search(content, i)
         if nxt is None:
@@ -1532,15 +1576,8 @@ def _scala_code_only(content: str) -> str:
             out.append(" ")
             continue
         if two == "/*":
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if content.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif content.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            if depth:
+            j = _scala_comment_end(content, i, comment_ends)
+            if j == -1:
                 # Never closed: not a comment this scanner can bound (a `/*`
                 # inside a string it misread, or XML text). Read the `/` as
                 # code and go on, so no import after it is lost (review 2).
@@ -1551,8 +1588,10 @@ def _scala_code_only(content: str) -> str:
             out.append(" ")
             continue
         if content.startswith('"""', i):
-            j = content.find('"""', i + 3)
+            j = -1 if i >= triple_unclosed_from else content.find('"""', i + 3)
             if j == -1:
+                # No `"""` follows, so none after this one closes either.
+                triple_unclosed_from = min(triple_unclosed_from, i)
                 out.append(ch)  # never closed: read as code, as above
                 i += 1
                 continue
