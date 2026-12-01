@@ -179,16 +179,17 @@ def test_get_dependency_graph_round_trip():
         "depth_reached": 2,
         "node_count": 3,
         "edge_count": 2,
+        # The producer writes each edge as a `[from, to]` pair (L-357); the
+        # dict rows this fixture used were the schema's shape, never served.
         "edges": [
-            {"from": "src/main.py", "to": "src/lib/a.py", "depth": 1},
-            {"from": "src/main.py", "to": "src/lib/b.py", "depth": 1},
+            ["src/main.py", "src/lib/a.py"],
+            ["src/main.py", "src/lib/b.py"],
         ],
         "cross_repo_edges": [],
         "_meta": {"timing_ms": 2.1, "truncated": False, "cross_repo": False},
     }
     out = _rt("get_dependency_graph", resp)
-    assert len(out["edges"]) == 2
-    assert out["edges"][0]["from"] == "src/main.py"
+    assert out["edges"] == resp["edges"]
 
 
 def test_get_blast_radius_round_trip():
