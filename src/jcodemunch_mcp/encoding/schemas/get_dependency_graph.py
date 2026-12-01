@@ -58,7 +58,8 @@ def _is_pair(edge) -> bool:
     return (
         isinstance(edge, (list, tuple))
         and len(edge) == 2
-        and all(isinstance(end, str) for end in edge)
+        # An empty cell decodes as None, so an empty end rides as JSON.
+        and all(isinstance(end, str) and end for end in edge)
     )
 
 

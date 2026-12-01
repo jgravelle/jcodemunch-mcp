@@ -101,6 +101,20 @@ def test_an_edge_that_is_not_a_pair_is_not_lost():
     assert back["edges"] == response["edges"]
 
 
+def test_an_empty_end_keeps_its_value():
+    """An empty cell decodes as None, so a pair with an empty end must not ride
+    as a row."""
+    response = {
+        "repo": "r",
+        "file": "a.py",
+        "direction": "imports",
+        "depth": 1,
+        "edges": [["a.py", "b.py"], ["", "c.py"]],
+    }
+    _, back = _served(response)
+    assert back["edges"] == response["edges"]
+
+
 def test_a_file_path_holding_a_delimiter_survives():
     response = {
         "repo": "r",
