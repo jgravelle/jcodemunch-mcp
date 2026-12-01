@@ -85,6 +85,29 @@ def test_an_import_is_relative_to_the_enclosing_package_first():
     assert resolve_specifier("util.Helper", SHOP_MAIN, root_only) == ROOT_HELPER
 
 
+def test_the_relative_attempt_never_drops_into_the_enclosing_package():
+    """A file named for a package beside it (`models.scala` beside `models/`)
+    is no target for a name the package does not hold. The round-1 draft
+    dropped trailing segments of `com.acme.models.user.scala.util.Try` down
+    to `com.acme.models` and bound every library import in the subtree there."""
+    root = "src/main/scala/com/acme/"
+    sibling = root + "models.scala"
+    main = root + "models/user/Main.scala"
+    files = frozenset({sibling, root + "models/user/User.scala", main})
+    for spec in (
+        "scala.util.Try",
+        "java.util.List",
+        "cats.effect.IO",
+        "acme.App",
+        "models.Foo",
+    ):
+        assert resolve_specifier(spec, main, files) is None, spec
+    # A name the relative reading does reach still drops segments down to it.
+    assert (
+        resolve_specifier("User.apply", main, files) == root + "models/user/User.scala"
+    )
+
+
 def test_root_prefix_is_absolute():
     both = frozenset({ROOT_HELPER, SHOP_HELPER, SHOP_MAIN})
     assert resolve_specifier("_root_.util.Helper", SHOP_MAIN, both) == ROOT_HELPER

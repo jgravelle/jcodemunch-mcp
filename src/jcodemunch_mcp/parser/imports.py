@@ -3104,6 +3104,10 @@ def _resolve_jvm_import(specifier: str, importer_path: str, source_files) -> Opt
     when that exists, and only otherwise the root ``util.Helper``. The
     enclosing package is read from the importer's class path, the same
     path rule every JVM name here uses. ``_root_.a.b`` is always absolute.
+    ⚠ The relative attempt drops trailing segments only while one segment
+    of the import itself remains: dropping into the enclosing package's own
+    prefix bound every unresolvable import (``scala.util.Try``) to a sibling
+    ``models.scala`` beside the ``models/`` package (L-382 review round 2).
     """
     if not specifier or "/" in specifier or "\\" in specifier:
         return None
@@ -3113,14 +3117,24 @@ def _resolve_jvm_import(specifier: str, importer_path: str, source_files) -> Opt
         else:
             own_package = posixpath.dirname(_jvm_split(importer_path)[2]).replace("/", ".")
             if own_package and not specifier.startswith(own_package + "."):
-                found = _resolve_jvm_name(own_package + "." + specifier, importer_path, source_files)
+                found = _resolve_jvm_name(
+                    own_package + "." + specifier,
+                    importer_path,
+                    source_files,
+                    min_segments=own_package.count(".") + 2,
+                )
                 if found is not None:
                     return found
     return _resolve_jvm_name(specifier, importer_path, source_files)
 
 
-def _resolve_jvm_name(specifier: str, importer_path: str, source_files) -> Optional[str]:
-    """`_resolve_jvm_import` for a name read as absolute."""
+def _resolve_jvm_name(
+    specifier: str, importer_path: str, source_files, min_segments: int = 2
+) -> Optional[str]:
+    """`_resolve_jvm_import` for a name read as absolute.
+
+    Trailing segments are dropped down to ``min_segments`` and no further.
+    """
     segments = specifier.split(".")
     if not all(segments):
         return None
@@ -3133,7 +3147,7 @@ def _resolve_jvm_name(specifier: str, importer_path: str, source_files) -> Optio
         ".scala" if importer_path.endswith(".sc") else ".kt",
     )
     packages: Optional[frozenset] = None
-    for n in range(len(segments), 1, -1):
+    for n in range(len(segments), max(min_segments, 2) - 1, -1):
         path = "/".join(segments[:n])
         hits = classes.get(path)
         if hits and n < len(segments):
