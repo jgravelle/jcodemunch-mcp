@@ -94,10 +94,80 @@ def test_the_stub_calls_the_console_entry_point():
     assert (module, func) in imports
 
 
-def test_the_release_job_builds_and_checks_the_bundle():
+def _release_jobs() -> dict:
+    import yaml
+
     text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert "python mcpb/build.py --out dist" in text
-    assert 'python scripts/mcpb_check.py "dist/jcodemunch-mcp-$V.mcpb" "$V"' in text
+    return yaml.safe_load(text)["jobs"]
+
+
+def _runs(job: dict) -> str:
+    return "\n".join(s.get("run", "") for s in job["steps"])
+
+
+def test_the_bundle_is_built_and_checked_before_anything_is_published():
+    """A builder or checker defect must stop the release in the build job.
+    Built after the PyPI publish, a failure there skipped the GitHub release
+    and the registry with PyPI already live (review of this change)."""
+    jobs = _release_jobs()
+    build_runs = _runs(jobs["build"])
+    assert "mcpb/build.py --out mcpb-dist" in build_runs
+    assert 'scripts/mcpb_check.py "mcpb-dist/jcodemunch-mcp-$V.mcpb" "$V"' in build_runs
+    uploads = [
+        s for s in jobs["build"]["steps"] if "upload-artifact" in s.get("uses", "")
+    ]
+    assert {u["with"]["name"] for u in uploads} == {"dist", "mcpb"}
+    dist_upload = next(u for u in uploads if u["with"]["name"] == "dist")
+    assert dist_upload["with"]["path"] == "dist/", (
+        "the bundle must not ride in the PyPI artifact"
+    )
+    for name, job in jobs.items():
+        if name != "build":
+            assert "mcpb/build.py" not in _runs(job), name
+
+
+def test_the_release_attaches_the_bundle_after_signing():
+    steps = _release_jobs()["github-release"]["steps"]
+    uses = [s.get("uses", "") for s in steps]
+    sign = next(i for i, u in enumerate(uses) if "sigstore" in u)
+    fetch = next(
+        i
+        for i, s in enumerate(steps)
+        if "download-artifact" in s.get("uses", "") and s["with"]["name"] == "mcpb"
+    )
+    attach = next(i for i, s in enumerate(steps) if '"v$V" dist/*' in s.get("run", ""))
+    assert sign < fetch < attach
+    assert steps[fetch]["with"]["path"] == "dist/"
+
+
+def _rewrite(bundle, member: str, edit) -> None:
+    with zipfile.ZipFile(bundle) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files[member] = edit(files[member].decode("utf-8")).encode("utf-8")
+    with zipfile.ZipFile(bundle, "w") as z:
+        for n, data in files.items():
+            z.writestr(n, data)
+
+
+def test_the_check_refuses_another_server_type(tmp_path):
+    out = build.build(tmp_path)
+    _rewrite(
+        out, "manifest.json", lambda s: s.replace('"type": "uv"', '"type": "python"')
+    )
+    assert any("server.type" in p for p in check.problems(str(out), _version()))
+
+
+def test_the_check_refuses_an_extra_dependency(tmp_path):
+    out = build.build(tmp_path)
+    _rewrite(out, "pyproject.toml", lambda s: s.replace('"]\n', '", "requests"]\n'))
+    assert any("dependencies" in p for p in check.problems(str(out), _version()))
+
+
+def test_the_check_refuses_a_manifest_and_pin_that_disagree(tmp_path):
+    out = build.build(tmp_path)
+    _rewrite(out, "pyproject.toml", lambda s: s.replace(f"=={_version()}", "==0.0.1"))
+    found = check.problems(str(out), _version())
+    assert found and all("manifest version" not in p for p in found)
 
 
 def test_the_checker_cli_exit_codes(tmp_path, capsys):
