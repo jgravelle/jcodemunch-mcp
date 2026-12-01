@@ -205,7 +205,14 @@ _SWIFT_IMPORT = re.compile(r"""^import\s+(\w+)""", re.MULTILINE)
 # Scala: import scala.collection.mutable  /  import a.b.{C, D => E}
 # (L-177) The selector body may span lines; `[^{}]` stops a brace that never
 # closes at the next one, so it matches only the path.
-_SCALA_IMPORT = re.compile(r"""^import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
+# (L-386) Indentation is allowed: Scala imports inside a nested `package`
+# block, an `object`, a `class` or a method. The extractor matches against the
+# text with comments and strings removed (`_scala_code_only`, which follows
+# nested block comments), so an indented `import` line in a comment or a
+# multi-line string is not taken for one.
+_SCALA_IMPORT = re.compile(r"""^[ \t]*import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
+# Where a comment, a string, a char literal or a backticked name can start.
+_SCALA_SPECIAL = re.compile(r"""[/"'`]""")
 # (L-377) Scala 3 renames one member without braces: `import a.b.C as D`.
 _SCALA_BARE_RENAME = re.compile(r"""[ \t]+as[ \t]+(\w+)""")
 # One selector: `C`, `C => D`, `C as D` (Scala 3). `C => _` hides C, and `_`,
@@ -1494,8 +1501,165 @@ def _scala_selector_names(body: str) -> tuple[list[str], dict[str, str]]:
     return names, aliases
 
 
+_SCALA_COMMENT_MARK = re.compile(r"/\*|\*/")
+
+
+def _scala_comment_end(content: str, start: int, ends: dict[int, int]) -> int:
+    """(L-386) Where the nested block comment opened at `start` ends, or -1.
+
+    -1 means it never closes. `ends` remembers every opener this scan settles,
+    so a later scan jumps over a closed comment and stops at once on an
+    unclosed one. A file of N unclosed `/*` costs one pass, not N: the
+    character-by-character walk this replaced took 13 s on 103 KB of XML
+    text holding one `/*` a line (review round 3).
+    """
+    known = ends.get(start)
+    if known is not None:
+        return known
+    stack, j = [start], start + 2
+    while True:
+        m = _SCALA_COMMENT_MARK.search(content, j)
+        if m is None:
+            for p in stack:
+                ends[p] = -1
+            return -1
+        p = m.start()
+        if m.group() == "/*":
+            hit = ends.get(p)
+            if hit is None:
+                stack.append(p)
+                j = p + 2
+            elif hit == -1:
+                # An unclosed comment inside this one: this one never closes.
+                for q in stack:
+                    ends[q] = -1
+                return -1
+            else:
+                j = hit
+        else:
+            ends[stack.pop()] = p + 2
+            if not stack:
+                return p + 2
+            j = p + 2
+
+
+def _scala_code_only(content: str) -> str:
+    """(L-386) Scala source with each comment and string literal replaced by one space.
+
+    A replacement keeps no newline, so a multi-line comment or string cannot
+    leave an `import` at the start of a line it did not start. Block
+    comments NEST in Scala (`/* a /* b */ still a comment */`), which a
+    regex cannot follow: `_JVM_NOISE` stopped at the first `*/` and left the
+    rest of the comment as code. A `"` string ends at its closing quote or
+    the line's end, a triple-quoted one at the next triple quote; a char literal is `'x'` or a
+    short escape (`'\\n'`, `'\\u0041'`); any other `'` (a Scala 2 symbol,
+    `'foo`) and a backticked name pass through as code. An XML literal is not
+    recognised (L-389).
+    """
+    out: list[str] = []
+    i, n = 0, len(content)
+    comment_ends: dict[int, int] = {}
+    while i < n:
+        nxt = _SCALA_SPECIAL.search(content, i)
+        if nxt is None:
+            out.append(content[i:])
+            break
+        if nxt.start() > i:
+            out.append(content[i : nxt.start()])
+            i = nxt.start()
+        ch = content[i]
+        two = content[i : i + 2]
+        if two == "//":
+            j = content.find("\n", i)
+            i = n if j == -1 else j
+            out.append(" ")
+            continue
+        if two == "/*":
+            j = _scala_comment_end(content, i, comment_ends)
+            if j == -1:
+                # Never closed: not a comment this scanner can bound (a `/*`
+                # inside a string it misread, or XML text). Read the `/` as
+                # code and go on, so no import after it is lost (review 2).
+                out.append(ch)
+                i += 1
+                continue
+            i = j
+            out.append(" ")
+            continue
+        if content.startswith('"""', i):
+            # Unclosed only when no `"""` starts 3 or more characters later,
+            # which holds for at most the last 3 quote positions of a file,
+            # so this search cannot repeat per opener the way `/*` did.
+            j = content.find('"""', i + 3)
+            if j == -1:
+                out.append(ch)  # never closed: read as code, as above
+                i += 1
+                continue
+            j += 3
+            while j < n and content[j] == '"':
+                j += 1
+            i = j
+            out.append(" ")
+            continue
+        if ch == '"':
+            # An interpolated string (`s"..."`, `f"..."`, `raw"..."`) may hold
+            # `${...}` with strings of its own; its braces are followed so an
+            # inner quote does not end the outer string.
+            interpolated = i > 0 and (content[i - 1].isalnum() or content[i - 1] == "_")
+            j, braces = i + 1, 0
+            while j < n and content[j] != "\n":
+                c = content[j]
+                if braces:
+                    if c == "{":
+                        braces += 1
+                    elif c == "}":
+                        braces -= 1
+                    elif c == '"':
+                        k = content.find('"', j + 1)
+                        if k == -1 or "\n" in content[j:k]:
+                            break
+                        j = k
+                    j += 1
+                    continue
+                if c == '"':
+                    break
+                if c == "\\":
+                    if content[j + 1 : j + 2] == "\n":
+                        break
+                    j += 2
+                    continue
+                if interpolated and content.startswith("${", j):
+                    braces, j = 1, j + 2
+                    continue
+                j += 1
+            i = j + 1 if j < n and content[j] == '"' else j
+            out.append(" ")
+            continue
+        if ch == "'":
+            if i + 2 < n and content[i + 1] != "\\" and content[i + 2] == "'":
+                i += 3
+                out.append(" ")
+                continue
+            if content[i + 1 : i + 2] == "\\":
+                j = content.find("'", i + 2, i + 9)
+                if j != -1 and "\n" not in content[i:j]:
+                    i = j + 1
+                    out.append(" ")
+                    continue
+        if ch == "`":
+            j = content.find("`", i + 1)
+            if j != -1 and "\n" not in content[i:j]:
+                out.append(content[i : j + 1])
+                i = j + 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _extract_scala_imports(content: str) -> list[dict]:
     edges = []
+    content = _scala_code_only(content)
     for m in _SCALA_IMPORT.finditer(content):
         spec = m.group(1).rstrip(".").strip()
         if m.group(2) is not None:
