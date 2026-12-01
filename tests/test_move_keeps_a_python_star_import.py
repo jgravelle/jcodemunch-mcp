@@ -33,6 +33,27 @@ FILES = {
     "pkg/star.py": (
         "import json\nfrom pkg.h import *\n\n\ndef go():\n    return json.dumps(c())\n"
     ),
+    # The same two lines in the other order: the first record keeps names.
+    "pkg/rev.py": "from pkg.h import a as b\nfrom pkg.h import *\n\n\ndef rev():\n    return b() + c()\n",
+    # A listed name the body does not call, then the star.
+    "pkg/named.py": "from pkg.h import a\nfrom pkg.h import *\n\n\ndef nam():\n    return c()\n",
+    # `import pkg.h` and the star share one record; the body uses both.
+    "pkg/dotted.py": "import pkg.h\nfrom pkg.h import *\n\n\ndef dot():\n    return pkg.h.a() + c()\n",
+    # A relative star.
+    "pkg/rel.py": "from .h import *\n\n\ndef rel():\n    return c()\n",
+    # Two functions extracted together from a star-and-rename file.
+    "pkg/two.py": (
+        "from pkg.h import *\n"
+        "from pkg.h import a as b\n"
+        "\n"
+        "\n"
+        "def g1():\n"
+        "    return b()\n"
+        "\n"
+        "\n"
+        "def g2():\n"
+        "    return c()\n"
+    ),
 }
 
 
@@ -67,6 +88,37 @@ def test_a_star_alone_moves_as_a_star(repo):
     assert "import pkg.h" not in needed, needed
     # A plain module import is still matched by its name in the body.
     assert "import json" in needed, needed
+
+
+def test_the_line_order_does_not_matter(repo):
+    needed = _needed(repo, "rev", "pkg/rev2.py")
+    assert "from pkg.h import *" in needed, needed
+    assert "from pkg.h import a as b" in needed, needed
+
+
+def test_a_listed_name_the_body_does_not_call_stays(repo):
+    assert _needed(repo, "nam", "pkg/named2.py") == ["from pkg.h import *"]
+
+
+def test_a_module_import_beside_the_star_moves_when_used(repo):
+    needed = _needed(repo, "dot", "pkg/dotted2.py")
+    assert "from pkg.h import *" in needed, needed
+    assert "import pkg.h" in needed, needed
+
+
+def test_a_relative_star_moves(repo):
+    assert "from .h import *" in _needed(repo, "rel", "pkg/rel2.py")
+
+
+def test_an_extract_keeps_the_star_and_the_rename(repo):
+    name, store = repo
+    plan = plan_refactoring(
+        name, "g1,g2", "extract", new_file="pkg/two2.py", storage_path=store
+    )
+    assert "error" not in plan, plan
+    lines = plan["new_file"]["content"].splitlines()
+    assert "from pkg.h import *" in lines, lines
+    assert "from pkg.h import a as b" in lines, lines
 
 
 @pytest.mark.parametrize(

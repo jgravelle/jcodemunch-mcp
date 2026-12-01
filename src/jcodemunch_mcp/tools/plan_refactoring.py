@@ -1719,26 +1719,28 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     # says which Python modules are star-imported.
     languages = getattr(index, "file_languages", None) or {}
     py_star: frozenset[str] = frozenset()
-    if languages.get(sym["file"]) == "python" or sym["file"].endswith((".py", ".pyi")):
+    if languages.get(sym["file"]) == "python" or sym["file"].endswith(".py"):
         py_star = python_star_modules(content)
     for imp in file_imports:
         if dead_wildcard(imp, sym["file"]):
             continue
         specifier = imp.get("specifier", "")
         imp_names = imp.get("names", [])
-        if specifier in py_star and not imp_names:
+        if specifier in py_star:
             # (L-380) A star brings in names it does not list, so the body
             # cannot be checked against it: it moves with the body, as a
-            # Rust glob does (L-368). A rename from the same module merged
-            # into this record moves when the body calls its local name.
+            # Rust glob does (L-368). The file's other lines from the same
+            # module merged into this ONE record, in either order: a listed
+            # name or a rename moves when the body calls it (the L-373
+            # narrowing), and `import m` when the body uses `m.x`.
             needed_imports.append({"specifier": specifier, "names": [], "star": True})
-            kept = {
-                loc: name
-                for loc, name in (imp.get("aliases") or {}).items()
-                if re.search(word_pattern(loc), body)
-            }
-            if kept:
-                needed_imports.append({**imp, "names": list(kept.values()), "aliases": kept})
+            aliases = imp.get("aliases") or {}
+            plain = [n for n in dict.fromkeys(imp_names) if re.search(word_pattern(n), body)]
+            kept = {loc: name for loc, name in aliases.items() if re.search(word_pattern(loc), body)}
+            if plain or kept:
+                needed_imports.append({**imp, "names": [*plain, *kept.values()], "aliases": kept})
+            if _check_qualified_import_used(body, specifier):
+                needed_imports.append({"specifier": specifier, "names": []})
             continue
         if "::" in specifier and (imp.get("glob") or imp.get("rename") == "_"):
             # (L-368) `use a::b::*` brings in items it does not name, and
