@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### A moved Python function keeps `from h import *` (L-380)
+
+`from h import *` and `import h` are stored as the same record, `{specifier: "h", names: []}`, so a `plan_refactoring` move wrote `import h` for a star import, or dropped it when the body never named `h`, which a star-imported call never does. A rename from the same module (`from h import a as b`) merged into that record and went down the same branch, so a body calling `b()` and a star-imported `c()` moved with no import at all.
+
+The move now reads which modules the file star-imports from the file itself, with the extractor's own patterns. A star moves with the body as `from h import *`, the way a Rust glob does (L-368), because the names it brings in are not listed; a rename beside it moves when the body calls its local name. The stored records are unchanged, so no re-index is needed and `PARSER_GENERATION` does not move. A plain `import h` is written as before.
+
 ## [1.108.515] - 2026-11-30 - a .svelte import reaches the rune module Vite loads for it
 
 ### A `.svelte` import reaches the `.svelte.ts` or `.svelte.js` rune module it loads (#1638)
