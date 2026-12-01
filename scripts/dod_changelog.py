@@ -3,8 +3,9 @@
 `python scripts/dod_changelog.py --base-ref origin/main --labels "a,b" [--summary FILE]`
 
 Rule: if any file under `src/` changed relative to the base, `CHANGELOG.md`
-must have gained at least one non-heading line inside `## [Unreleased]` or
-inside a `## [X.Y.Z]` block that the base did not have. The `no-changelog`
+must hold at least one non-heading line inside `## [Unreleased]` that appears
+nowhere in the base's CHANGELOG (L-375), or a `## [X.Y.Z]` block that the base
+did not have. The `no-changelog`
 label exempts a PR, and the exemption is printed so it is visible in the
 check summary. Docs-only, CI-only and test-only PRs trigger nothing.
 """
@@ -15,6 +16,7 @@ import argparse
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -58,10 +60,17 @@ def verdict(
         ]
     base, head = blocks(base_text), blocks(head_text)
     new_versions = [v for v in head if v not in base and v.lower() != "unreleased"]
-    unreleased_grew = len(head.get("Unreleased", [])) > len(base.get("Unreleased", []))
-    if unreleased_grew:
+    # (L-375) The branch's own lines: a head `[Unreleased]` line found nowhere
+    # in the base's CHANGELOG. Comparing line COUNTS graded the difference
+    # between the branch and main: a branch behind a longer main entry failed
+    # with its own entry present, and one cut before a release counted the
+    # released entry as its own.
+    # Compared stripped, so re-indenting a line is not an entry.
+    base_lines = Counter(ln.strip() for lines in base.values() for ln in lines)
+    own = Counter(ln.strip() for ln in head.get("Unreleased", [])) - base_lines
+    if own:
         return True, [
-            f"{len(src_changed)} file(s) under src/ changed; `[Unreleased]` gained {len(head['Unreleased']) - len(base.get('Unreleased', []))} line(s)"
+            f"{len(src_changed)} file(s) under src/ changed; `[Unreleased]` holds {sum(own.values())} line(s) the base does not"
         ]
     if new_versions:
         return True, [
