@@ -59,7 +59,9 @@ RECORDS = {
     "scala hidden and wildcard": ("scala", "import a.b.{C => _, D, _}\n", {"a.b": ["D"]}),
     "scala given and a name that starts with it": ("scala", "import a.b.{given, given Ord[Int], givenName, C}\n",
                                                    {"a.b": ["givenName", "C"]}),
-    "scala plain, as before":("scala", "import a.b.C\n", {"a.b.C": []}),
+    # (L-383) A plain import names its member and keeps it in the specifier,
+    # as Java's does; it recorded no name.
+    "scala plain names its member":("scala", "import a.b.C\n", {"a.b.C": ["C"]}),
     # PHP: a group use is one edge per member, as `use A\B\C;` is.
     "php group one line": ("php", "<?php\nuse App" + BS + "Models" + BS + "{User, Post};\n",
                            {"App\\Models\\User": ["User"], "App\\Models\\Post": ["Post"]}),

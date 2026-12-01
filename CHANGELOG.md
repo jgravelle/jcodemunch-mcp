@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### A plain Scala import names its member, and a comma import keeps every clause (L-383)
+
+`import shop.pricing.roundIt` was recorded with no names, so a `plan_refactoring` move of a function calling `roundIt(x)` matched nothing and listed no import for the destination. Java and Kotlin record the last segment of such an import as its name and keep it in the specifier, which the JVM resolver reads; a Scala import now does the same, and the move writes `import shop.pricing.roundIt` back without repeating the member. Scala also joins import clauses with commas on one line (`import a.b.C, c.d.E as F`), and only the first clause was read: every clause is an edge now, with its own selector or rename. A wildcard (`_`, `*`) and `given` still name no member. Stored Scala records change on unchanged files, so `PARSER_GENERATION` moves to 39 and every index re-parses once.
+
 ## [1.108.520] - 2026-12-01 - a Scala import inside a block is recorded
 
 ### A Scala import inside a block is recorded (L-386)

@@ -87,7 +87,8 @@ def test_column_zero_imports_are_unchanged():
     src = "package a\n\nimport shop.Cart\nimport shop.pricing.{roundIt, Price => P}\nimport shop._\n"
     edges = extract_imports(src, "x.scala", "scala")
     assert edges == [
-        {"specifier": "shop.Cart", "names": []},
+        # (L-383) A plain import names its member.
+        {"specifier": "shop.Cart", "names": ["Cart"]},
         {
             "specifier": "shop.pricing",
             "names": ["roundIt", "Price"],
