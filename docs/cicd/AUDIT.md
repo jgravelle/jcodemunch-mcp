@@ -51,7 +51,7 @@ the maintainer on this Windows box; nothing in `.github/` cuts a release.
 1. **Bump five pin sites by hand**: `pyproject.toml`, `server.json` (two
    fields), `plugin/jcodemunch/.claude-plugin/plugin.json`, `uv.lock` (the name-scoped
    `version =` line only, never `uv lock`), `whatsnew.json` (`current` plus a
-   new `entries[]` record). `mcpb/manifest.json` is generated and gitignored.
+   new `entries[]` record). The MCPB bundle's manifest and pyproject are generated into the bundle by `mcpb/build.py` (a stale `mcpb/manifest.json` is gitignored).
    Guarded by `tests/test_lockfile_version_sync.py`,
    `test_plugin_manifest_sync.py`, `test_server_json_sync.py`,
    `test_whatsnew.py`; `scripts/release_preflight.py` (2026-09-03) reads all
