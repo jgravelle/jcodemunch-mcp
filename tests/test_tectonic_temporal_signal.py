@@ -136,7 +136,7 @@ def test_get_tectonic_map_reports_the_temporal_signal(tmp_path):
 
 def test_a_git_failure_is_logged_with_its_stderr(tmp_path, monkeypatch, caplog):
     def fake_run(cmd, **kw):
-        return subprocess.CompletedProcess(cmd, 128, "", "fatal: invalid --pretty format: X\n")
+        return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: invalid --pretty format: X\n")
 
     monkeypatch.setattr(gtm.subprocess, "run", fake_run)
     with caplog.at_level(logging.WARNING, logger=gtm.logger.name):
