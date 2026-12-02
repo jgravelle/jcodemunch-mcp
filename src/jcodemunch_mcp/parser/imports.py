@@ -215,6 +215,11 @@ _SCALA_IMPORT = re.compile(r"""^[ \t]*import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.
 _SCALA_SPECIAL = re.compile(r"""[/"'`]""")
 # (L-377) Scala 3 renames one member without braces: `import a.b.C as D`.
 _SCALA_BARE_RENAME = re.compile(r"""[ \t]+as[ \t]+(\w+)""")
+# (L-383) Scala joins import clauses with commas: `import a.b.C, c.d.E as F`.
+# A newline before or after the comma does not end the import, because a
+# statement cannot begin with `,` and a comma cannot end one, so a formatter's
+# `import a.b.C,\n  c.d.E` is one import of two clauses.
+_SCALA_NEXT_CLAUSE = re.compile(r"""\s*,\s*([\w.]+)(?:\{([^{}]*)\})?""")
 # One selector: `C`, `C => D`, `C as D` (Scala 3). `C => _` hides C, and `_`,
 # `*` and `given` select no name.
 _SCALA_SELECTOR = re.compile(r"""^(\w+)(?:\s*(?:=>|as)\s*(\w+))?$""")
@@ -1657,28 +1662,54 @@ def _scala_code_only(content: str) -> str:
     return "".join(out)
 
 
+def _scala_clause(content: str, raw: str, selector: Optional[str], end: int) -> tuple[dict, int]:
+    """One import clause (`a.b.C`, `a.b.{C, D}`, `a.b._`, `a.b.C as D`) and where it ends."""
+    spec = raw.rstrip(".").strip()
+    plain = False
+    if selector is not None:
+        names, aliases = _scala_selector_names(selector)
+    else:
+        names, aliases = [], {}
+        if raw.endswith(".") and content.startswith("*", end):
+            end += 1  # Scala 3's wildcard `a.b.*` selects no member name.
+        bare = _SCALA_BARE_RENAME.match(content, end)
+        last = spec.rsplit(".", 1)[1] if "." in spec else None
+        if bare and last is not None and last != "given":
+            # (L-377) `import a.b.C as D` means `import a.b.{C as D}`,
+            # so it is recorded the same way: `as _` hides C and
+            # binds nothing, as `{C => _}` does.
+            end = bare.end()
+            spec, member = spec.rsplit(".", 1)
+            names = [] if bare.group(1) == "_" else [member]
+            if bare.group(1) not in (member, "_"):
+                aliases = {bare.group(1): member}
+        elif last is not None and last not in ("_", "given") and not raw.endswith("."):
+            # (L-383) `import a.b.C` imports the member C. The specifier
+            # keeps C, as Java's and Kotlin's do, because the JVM resolver
+            # reads the class path from it; C is its name, so a reader that
+            # matches names (a `plan_refactoring` move) sees what it binds.
+            names = [last]
+            plain = True
+    edge = {"specifier": spec, "names": names}
+    if plain:
+        # The specifier ends in the member; the brace form `a.b.{b}` records
+        # the same specifier and names, so only this says which was written.
+        edge["member"] = True
+    if aliases:
+        edge["aliases"] = aliases
+    return edge, end
+
+
 def _extract_scala_imports(content: str) -> list[dict]:
     edges = []
     content = _scala_code_only(content)
     for m in _SCALA_IMPORT.finditer(content):
-        spec = m.group(1).rstrip(".").strip()
-        if m.group(2) is not None:
-            names, aliases = _scala_selector_names(m.group(2))
-        else:
-            names, aliases = [], {}
-            bare = _SCALA_BARE_RENAME.match(content, m.end())
-            if bare and "." in spec and spec.rsplit(".", 1)[1] != "given":
-                # (L-377) `import a.b.C as D` means `import a.b.{C as D}`,
-                # so it is recorded the same way: `as _` hides C and
-                # binds nothing, as `{C => _}` does.
-                spec, member = spec.rsplit(".", 1)
-                names = [] if bare.group(1) == "_" else [member]
-                if bare.group(1) not in (member, "_"):
-                    aliases = {bare.group(1): member}
-        edge = {"specifier": spec, "names": names}
-        if aliases:
-            edge["aliases"] = aliases
+        edge, end = _scala_clause(content, m.group(1), m.group(2), m.end())
         edges.append(edge)
+        # (L-383) Every further clause on the line: `import a.b.C, c.d.E`.
+        while (nxt := _SCALA_NEXT_CLAUSE.match(content, end)) is not None:
+            edge, end = _scala_clause(content, nxt.group(1), nxt.group(2), nxt.end())
+            edges.append(edge)
     return edges
 
 

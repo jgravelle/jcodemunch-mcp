@@ -740,7 +740,11 @@ INDEX_VERSION = 17
 #   Comments and strings are removed before matching, so an indented
 #   `import` line inside one is not. `files.imports` changes on UNCHANGED
 #   content (the generation-25 shape).
-PARSER_GENERATION = 38
+# 39 (L-383): a plain Scala import `import a.b.C` records C as its name
+#   (it recorded none), and every comma-joined clause of one import line
+#   is an edge (`import a.b.C, c.d.E` recorded only the first).
+#   `files.imports` changes on UNCHANGED content (the generation-25 shape).
+PARSER_GENERATION = 39
 
 
 @dataclass(frozen=True)

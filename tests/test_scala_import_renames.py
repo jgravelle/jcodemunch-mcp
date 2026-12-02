@@ -62,7 +62,8 @@ def test_a_rename_is_recorded_as_an_alias(text, names, aliases):
             "shop.pricing",
             ["roundIt", "other"],
         ),
-        ("import shop.pricing.roundIt\n", "shop.pricing.roundIt", []),
+        # (L-383) A plain import names its member; it recorded none.
+        ("import shop.pricing.roundIt\n", "shop.pricing.roundIt", ["roundIt"]),
         # A rename to the same name is no rename.
         ("import shop.pricing.{roundIt => roundIt}\n", "shop.pricing", ["roundIt"]),
         # The bare form hides the same way the brace form does.
@@ -70,8 +71,8 @@ def test_a_rename_is_recorded_as_an_alias(text, names, aliases):
         # `given` is no member name, as in the brace form.
         ("import shop.pricing.given as G\n", "shop.pricing.given", []),
         # The rename word must sit on the import's own line.
-        ("import shop.pricing.roundIt\nas rnd\n", "shop.pricing.roundIt", []),
-        ("import shop.pricing.roundIt // as rnd\n", "shop.pricing.roundIt", []),
+        ("import shop.pricing.roundIt\nas rnd\n", "shop.pricing.roundIt", ["roundIt"]),
+        ("import shop.pricing.roundIt // as rnd\n", "shop.pricing.roundIt", ["roundIt"]),
     ],
 )
 def test_no_rename_records_no_alias(text, spec, names):
