@@ -744,7 +744,10 @@ INDEX_VERSION = 17
 #   (it recorded none), and every comma-joined clause of one import line
 #   is an edge (`import a.b.C, c.d.E` recorded only the first).
 #   `files.imports` changes on UNCHANGED content (the generation-25 shape).
-PARSER_GENERATION = 39
+# 40: parameter counts include later parameters after nested parentheses in
+#   tuple defaults and callback types. Stored metrics change on unchanged
+#   content, so indexes and parse caches must use the new generation.
+PARSER_GENERATION = 40
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Parameter counts include parameters after nested parentheses
+
+`get_symbol_complexity` could undercount declarations whose first parameter contains parentheses, such as a Python tuple default or a TypeScript callback type. The parameter counter now uses its existing balanced scan when the first regular-expression match ends inside that nested expression, so later parameters are included. Stored counts change for unchanged source, so `PARSER_GENERATION` moves to 40 and indexes reparse once on their next normal update. A parenthesis inside a string default, such as `def f(a=")", b=1)`, can still cause a miscount, as it did before. Fixes #1662. Thanks to @mmashwani.
+
 ## [1.108.522] - 2026-12-02 - an sdist ships only what it names
 
 ### An sdist built under a `var/`, `build/` or `lib/` parent ships only what it names (L-395)

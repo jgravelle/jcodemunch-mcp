@@ -47,13 +47,14 @@ def _count_params(signature: str) -> int:
     Returns 0 for signatures with no parentheses or empty param lists.
     """
     m = re.search(r"\(([^)]*)\)", signature, re.DOTALL)
-    if not m:
-        # Try wider match when params span multiple lines / contain nested ()
+    # Keep the regex result unless the scan finds a matching outer close.
+    params_str = m.group(1).strip() if m else ""
+    if not m or "(" in m.group(1):
+        # A first ')' inside nested parameters does not close the outer list.
         start = signature.find("(")
         if start == -1:
             return 0
         depth = 0
-        end = start
         for i, ch in enumerate(signature[start:], start):
             parse_budget.checkpoint()
             if ch == "(":
@@ -61,11 +62,8 @@ def _count_params(signature: str) -> int:
             elif ch == ")":
                 depth -= 1
                 if depth == 0:
-                    end = i
+                    params_str = signature[start + 1 : i].strip()
                     break
-        params_str = signature[start + 1 : end].strip()
-    else:
-        params_str = m.group(1).strip()
 
     # Empty or C-style "no parameters" marker (void foo(void) → 0 params)
     if not params_str or params_str == "void":
