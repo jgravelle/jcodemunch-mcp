@@ -3734,3 +3734,9 @@ The 1.108.517 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.518 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.518):** **a moved Python function keeps its star import** (L-380): a `plan_refactoring` move writes `from h import *` back with the body, and a rename from the same module beside it. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-02, release 1.108.522)
+
+The 1.108.519 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.519):** **a Scala import resolves to the file it names** (L-382): a Scala import becomes an edge to the `.scala` file it names, relative to the enclosing package first. Full text: `CHANGELOG.md`.
