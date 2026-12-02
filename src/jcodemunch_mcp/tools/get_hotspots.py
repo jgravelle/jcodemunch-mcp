@@ -26,7 +26,10 @@ from ._utils import resolve_repo
 logger = logging.getLogger(__name__)
 
 
-from ._git_history import attach_history_coverage, churn_is_measurable
+from ._git_history import (
+    GitHistoryQueryError, attach_history_coverage, churn_is_measurable,
+    history_query_succeeded,
+)
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, str, str]:
@@ -60,14 +63,7 @@ def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
         cwd=cwd,
         timeout=60,
     )
-    if rc == 128:
-        # The caller's rev-parse gate already passed, so 128 here is an unborn
-        # branch ("does not have any commits yet"): no churn is the right answer.
-        logger.debug("git log exited 128 in %s (no commits yet)", cwd)
-        return {}
-    if rc != 0:
-        # A failing git is not a repository with no churn; say so.
-        logger.warning("churn unavailable: git log exited %s in %s: %s", rc, cwd, (err or "").strip()[:500])
+    if not history_query_succeeded(cwd, rc, err):
         return {}
     if not out:
         return {}
@@ -128,7 +124,10 @@ def get_hotspots(
         rc_check, _, _ = _run_git(["rev-parse", "--git-dir"], cwd=index.source_root)
         if rc_check == 0:
             git_available = True
-            file_churn = _get_file_churn(index.source_root, days)
+            try:
+                file_churn = _get_file_churn(index.source_root, days)
+            except GitHistoryQueryError as exc:
+                return exc.to_result()
 
     # Normalise file paths: git outputs forward-slash paths; index may use either
     file_churn_norm = {k.replace("\\", "/"): v for k, v in file_churn.items()}

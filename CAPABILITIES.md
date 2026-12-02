@@ -48,6 +48,8 @@ AST-derived analysis is fast and language-broad, but dynamic dispatch and barrel
 
 ### Better engineering workflows
 
+`get_churn_rate`, `get_hotspots`, churn-dependent `winnow_symbols`, and `get_pr_risk_profile` report a required Git history query failure with `error_code: "git_history_unavailable"`, without a successful churn or risk assessment. A confirmed unborn branch still has empty history. Hotspots keeps its non-Git fallback, and Winnow queries without churn criteria or churn ranking do not require history. `get_repo_health` marks `churn_surface` unmeasurable for the same failure and withholds the composite and grade while retaining measured axes.
+
 Useful for onboarding, debugging, refactoring, impact analysis, and exploring unfamiliar repos without brute-force file reading.
 
 ### Refactoring Planner

@@ -356,6 +356,7 @@ def get_pr_risk_profile(
     # Step 4: Churn signal (historical volatility of touched files)
     # -------------------------------------------------------------------
     from .get_hotspots import _run_git as _hotspot_git, _get_file_churn
+    from ._git_history import GitHistoryQueryError
 
     cwd = index.source_root
     file_churn: dict[str, int] = {}
@@ -363,7 +364,10 @@ def get_pr_risk_profile(
     rc, _, _ = _hotspot_git(["rev-parse", "--git-dir"], cwd=cwd)
     if rc == 0:
         git_ok = True
-        file_churn = _get_file_churn(cwd, days)
+        try:
+            file_churn = _get_file_churn(cwd, days)
+        except GitHistoryQueryError as exc:
+            return exc.to_result()
         # Normalise paths
         file_churn = {k.replace("\\", "/"): v for k, v in file_churn.items()}
 

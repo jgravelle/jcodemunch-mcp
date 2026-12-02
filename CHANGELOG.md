@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Failed Git history queries do not become zero-churn assessments
+
+`get_churn_rate`, `get_hotspots`, churn-dependent `winnow_symbols`, and `get_pr_risk_profile` now return `error_code: "git_history_unavailable"` when a required history query fails. A missing HEAD object or historical tree previously became a stable or low-risk result because exit 128 was treated as an unborn branch. Unborn history is now established by symbolic HEAD and exact ref absence; other failures discard partial stdout rather than measuring it. `get_repo_health` marks `churn_surface` unmeasurable for the same failure and withholds the composite and grade while retaining measured axes. Valid empty history, hotspots' non-Git fallback, and Winnow queries that do not request churn keep their existing behavior. No reindex or stored-format change is required. Fixes #1673. Reported by @mmashwani.
+
 ## [1.108.522] - 2026-12-02 - an sdist ships only what it names
 
 ### An sdist built under a `var/`, `build/` or `lib/` parent ships only what it names (L-395)
