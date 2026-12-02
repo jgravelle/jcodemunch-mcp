@@ -5118,7 +5118,9 @@ def _build_tools_list(
                 "composes: kind, language, name (regex), file glob, cyclomatic complexity, "
                 "decorator, direct call references, summary/docstring text, and git churn. "
                 "Survivors are ranked by importance (PageRank, default), complexity, churn, "
-                "or name. Use for questions like 'complex untested functions that call db.Exec' "
+                "or name. When churn is requested, returned churn counts and churn ranking use the largest effective "
+                "churn-criterion window, or 90 days without churn criteria. "
+                "Use for questions like 'complex untested functions that call db.Exec' "
                 "or 'deprecated methods still churning in the last 30 days' — cases that would "
                 "otherwise require 4-5 separate calls and client-side merging."
             ),
@@ -5147,7 +5149,7 @@ def _build_tools_list(
                                 "value": {},
                                 "window_days": {
                                     "type": "integer",
-                                    "description": "Only used when axis='churn'. Days of git history to scan (default 90).",
+                                    "description": "Only used when axis='churn'. This criterion's days of git history to scan (default 90).",
                                 },
                             },
                             "required": ["axis", "op", "value"],

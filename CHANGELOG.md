@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Winnow honors each churn criterion's window
+
+A `window_days` below 90 counted 90 days, and all churn criteria read one shared count. As a result, a 7-day `== 0` AND 90-day `>= 1` query matched nothing. `winnow_symbols` now evaluates each criterion over its own window. Returned `churn` counts and churn ranking use the largest effective criterion window, so a single short window now controls both instead of always covering at least 90 days. Omitted windows and churn ranking without a churn criterion retain the 90-day default; queries that do not request churn still leave it unmeasured. Fixes #1660. Reported by @mmashwani.
+
+The clarified description adds 31 tokens to the full and standard schema arms and the full surface's non-deferring total; core, counter, and deferred loading totals are unchanged.
+
 ## [1.108.522] - 2026-12-02 - an sdist ships only what it names
 
 ### An sdist built under a `var/`, `build/` or `lib/` parent ships only what it names (L-395)
