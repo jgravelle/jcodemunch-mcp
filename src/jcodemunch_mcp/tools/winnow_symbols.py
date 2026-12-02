@@ -118,10 +118,21 @@ def _apply_numeric(op: str, sym_val: Any, threshold: Any) -> bool:
     return False
 
 
+DEFAULT_CHURN_WINDOW = 90
+
+
+def _churn_window(criterion: dict) -> int:
+    """The days a churn criterion counts: its `window_days`, else the default."""
+    w = criterion.get("window_days")
+    if isinstance(w, int) and not isinstance(w, bool) and w > 0:
+        return w
+    return DEFAULT_CHURN_WINDOW
+
+
 def _match_criterion(
     sym: dict,
     criterion: dict,
-    file_churn: dict[str, int],
+    churn_by_window: dict[int, dict[str, int]],
 ) -> bool:
     axis = criterion.get("axis")
     op = criterion.get("op")
@@ -180,8 +191,11 @@ def _match_criterion(
         return needle in hay
 
     if axis == "churn":
+        # (#1660) Each criterion reads the count for its OWN window. One map for
+        # the largest window made a 7-day criterion count 90 days, and two
+        # criteria with different windows read the same number.
         file_norm = (sym.get("file", "") or "").replace("\\", "/")
-        count = file_churn.get(file_norm, 0)
+        count = churn_by_window.get(_churn_window(criterion), {}).get(file_norm, 0)
         return _apply_numeric(op, count, value)
 
     return False
@@ -251,14 +265,13 @@ def winnow_symbols(
     if index is None:
         return {"error": f"No index found for {repo!r}. Run index_folder first."}
 
-    # Churn window: largest window requested across churn criteria, default 90.
-    churn_window = 90
-    for c in criteria:
-        if c.get("axis") == "churn":
-            w = c.get("window_days")
-            if isinstance(w, int) and w > 0:
-                churn_window = max(churn_window, w)
+    # (#1660) One churn map per distinct window a criterion asks for. The
+    # `churn` field and `rank_by="churn"` keep the largest window, never less
+    # than the default, as before.
+    criterion_windows = {_churn_window(c) for c in criteria if c.get("axis") == "churn"}
+    churn_window = max(criterion_windows | {DEFAULT_CHURN_WINDOW})
 
+    churn_by_window: dict[int, dict[str, int]] = {}
     file_churn: dict[str, int] = {}
     git_available = False
     needs_churn = rank_by == "churn" or any(c.get("axis") == "churn" for c in criteria)
@@ -266,8 +279,10 @@ def winnow_symbols(
         rc, _ = _run_git(["rev-parse", "--git-dir"], cwd=index.source_root)
         if rc == 0:
             git_available = True
-            raw = _get_file_churn(index.source_root, churn_window)
-            file_churn = {k.replace("\\", "/"): v for k, v in raw.items()}
+            for days in sorted(criterion_windows | {churn_window}):
+                raw = _get_file_churn(index.source_root, days)
+                churn_by_window[days] = {k.replace("\\", "/"): v for k, v in raw.items()}
+            file_churn = churn_by_window[churn_window]
 
     # File-level PageRank → per-symbol importance (file score inherited).
     importance_by_file: dict[str, float] = {}
@@ -290,7 +305,7 @@ def winnow_symbols(
         total += 1
         ok = True
         for c in criteria:
-            if not _match_criterion(sym, c, file_churn):
+            if not _match_criterion(sym, c, churn_by_window):
                 ok = False
                 break
         if not ok:
