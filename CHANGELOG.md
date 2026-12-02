@@ -8,6 +8,11 @@ A `window_days` below 90 counted 90 days, and all churn criteria read one shared
 
 The clarified description adds 31 tokens to the full and standard schema arms and the full surface's non-deferring total; core, counter, and deferred loading totals are unchanged.
 
+### Git history retains literal filenames
+
+Git quoted non-ASCII filenames, and the history readers stripped filename whitespace. Those files could report zero churn and lose their co-change pairs. `get_hotspots`, `winnow_symbols`, and `get_tectonic_map` now use a shared binary pathname decoder that preserves literal names and per-commit membership. Component-relative scope and each tool's existing window and error policies are unchanged; no re-index is needed. Fixes #1664. Thanks to @mmashwani.
+
+
 ## [1.108.522] - 2026-12-02 - an sdist ships only what it names
 
 ### An sdist built under a `var/`, `build/` or `lib/` parent ships only what it names (L-395)

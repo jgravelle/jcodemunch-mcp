@@ -1,5 +1,6 @@
 """Tests for the embedded watcher (--watcher flag on serve subcommand)."""
 import asyncio
+import logging
 import os
 import signal
 from pathlib import Path
@@ -676,12 +677,11 @@ class TestLoggerPropagation:
 # Bug 5: Log file permission error produces warning, not crash
 # ---------------------------------------------------------------------------
 
-def test_watcher_log_permission_error_is_warning_not_crash(tmp_path):
-    """Unopenable log file is handled gracefully inside watch_folders — no crash at server level.
+def test_watcher_survives_log_open_failure(tmp_path, caplog):
+    """An unopenable watcher log does not crash the server lifecycle.
 
-    Permission handling is in _run_server_with_watcher, which catches OSError
-    on log file open and falls back to quiet mode with a warning.
-    The server never sees the error.
+    _run_server_with_watcher contains the real log-open OSError and
+    continues without a log handle.
     """
     from jcodemunch_mcp.server import _run_server_with_watcher
 
@@ -720,8 +720,8 @@ def test_watcher_log_permission_error_is_warning_not_crash(tmp_path):
             if self._stop_event:
                 self._stop_event.set()
 
-    # A path that will fail to open for write on Windows (system dir)
-    protected_path = "C:\\Windows\\System32\\protected_test.log"
+    # Opening the existing directory as a log file fails on POSIX and Windows.
+    protected_path = str(tmp_path)
 
     async def run():
         with patch("jcodemunch_mcp.server.WatcherManager", side_effect=FakeWatcherManager):
@@ -735,8 +735,13 @@ def test_watcher_log_permission_error_is_warning_not_crash(tmp_path):
 
     # The function must NOT raise PermissionError/OSError — server stays up
     # Even if the log file can't be opened, the manager is created with log_file_handle=None
-    asyncio.run(run())
-    # Test passes if no exception is raised
+    with caplog.at_level(logging.WARNING, logger="jcodemunch_mcp.server"):
+        asyncio.run(run())
+    assert any(
+        record.levelno == logging.WARNING
+        and record.getMessage().startswith(f"Could not open watcher log {protected_path!r}:")
+        for record in caplog.records
+    ), "Watcher log-open failure warning was not reached"
 
 
 # ---------------------------------------------------------------------------
