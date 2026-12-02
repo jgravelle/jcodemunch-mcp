@@ -1,7 +1,7 @@
 # jcodemunch-mcp — Project Brief
 
 ## Current State
-- **Version:** 1.108.523 — **a churn count reads the file it names** (#1665): Git quoted non-ASCII filenames and the history readers stripped whitespace, so such a file could report zero churn and lose its co-change pairs; `get_hotspots`, `winnow_symbols` and `get_tectonic_map` now share one binary pathname decoder that keeps the literal name. Full text: `CHANGELOG.md`.
+- **Version:** 1.108.523 — **a churn count reads the file it names** (#1665): a non-ASCII or space-bearing filename could report zero churn; the Git history readers now share one decoder that keeps the literal name. Full text: `CHANGELOG.md`.
 - **Prior (1.108.522):** **an sdist ships only what it names** (L-395): an sdist built under a parent folder the `.gitignore` names (`var`, `build`, `lib`, `.worktrees`) shipped every gitignored file; an `only-include` allowlist and restated excludes stop it, and a test builds from a `var/` parent. Full text: `CHANGELOG.md`.
 - **Prior (1.108.521):** **a plain Scala import names its member** (L-383): `import a.b.C` records `C`, every comma clause is an edge, and a `plan_refactoring` move writes only the imports the file wrote (`PARSER_GENERATION` 39); each release also carries a Claude Desktop bundle. Full text: `CHANGELOG.md`.
 - **Older releases (1.108.520 and earlier):** see `CHANGELOG.md` (1.108.303-.310, 1.108.314-.315, 1.108.316 through 1.108.520 in `ISSUE-HISTORY.md`). The 1.108.182 entry ("a stall has a name and a ceiling", #375) and the 1.108.177-.181 #377 hardening arc are there in full.
