@@ -207,6 +207,8 @@ only-include = [
 # Nested .gitignore files do not reach hatchling, only the root one does.
 exclude = [
     ".claude/",
+    # Local project guidance is not needed to build or run the package.
+    "CLAUDE.md",
     # Inbound-layer prompts and helper scripts, and every workflow: repository
     # plumbing, never something an installed package needs (docs/inbound/FINDINGS.md IN-10).
     ".github/",
