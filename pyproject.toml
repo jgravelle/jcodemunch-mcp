@@ -259,9 +259,11 @@ exclude = [
     # root's path matches it (see `only-include` above). In a normal build these
     # match exactly what the .gitignore already excludes, so they change
     # nothing; under a `var/` parent they are the only thing that excludes a
-    # nested `__pycache__`, a `*.log` or a token file. A rule added to the
-    # .gitignore and not here fails tests/test_sdist_from_an_ignored_parent.py,
-    # which plants one file per .gitignore rule.
+    # nested `*.log` or a token file. hatchling already drops `__pycache__/`,
+    # `*.py[cod]`, `.venv/`, `.pytest_cache/`, `.tox/` and `.mypy_cache/` on its
+    # own; they are listed anyway so this block reads as the .gitignore does.
+    # Any other rule added to the .gitignore and not here fails
+    # tests/test_sdist_from_an_ignored_parent.py, which plants one file per rule.
     "__pycache__/",
     "*.py[cod]",
     "*$py.class",
