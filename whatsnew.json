@@ -1,6 +1,12 @@
 {
-  "current": "1.108.521",
+  "current": "1.108.522",
   "entries": [
+    {
+      "version": "1.108.522",
+      "date": "2026-12-02",
+      "title": "an sdist ships only what it names",
+      "summary": "A source distribution built from a checkout under a folder named var, build, lib or .worktrees no longer ships gitignored files: the sdist names what it contains. The published 1.108.521 packages hold only tracked files."
+    },
     {
       "version": "1.108.521",
       "date": "2026-12-01",
