@@ -51,8 +51,9 @@ convenience. See CLAUDE.md policy 2e.
 #    is the only reliable enumeration — the list GROWS (plugin.json arrived
 #    after this checklist was written and the checklist said "pyproject AND
 #    server.json" straight through it).
-#    ⚠ That grep also hits GENERATED files. `mcpb/manifest.json` is gitignored
-#    and written by mcpb/build.py from pyproject — editing it does nothing.
+#    ⚠ That grep also hits GENERATED files. The MCPB bundle's manifest and
+#    pyproject are written into the bundle by mcpb/build.py from pyproject;
+#    a stale `mcpb/manifest.json` (gitignored) is no pin site.
 #    Check `git check-ignore` before adding a hit to this list.
 #    ⚠ uv.lock: edit ONLY the `name = "<pkg>"` version line. Do NOT `uv lock` to
 #    bump a version — a local uv newer than the CI pin rewrites unrelated
