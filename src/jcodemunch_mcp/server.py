@@ -3588,11 +3588,13 @@ def _build_tools_list(
         Tool(
             name="get_symbol_provenance",
             description=(
-                "Trace the complete authorship lineage and evolution narrative of a symbol "
-                "through git history. Returns every commit that touched the symbol (or its file), "
+                "Trace a bounded authorship lineage and evolution narrative of a symbol "
+                "through available git history. Returns commits touching the symbol (or its file), "
                 "classified into semantic categories (creation, bugfix, refactor, feature, perf, "
                 "rename, revert, etc.) with extracted commit intent. Includes a human-readable "
-                "narrative summarising who created it, why, how it evolved, and how volatile it is. "
+                "narrative describing who contributed to its observed evolution. history_coverage reports the selected "
+                "query's count cap only; origin is unknown when truncated. Author counts and "
+                "evolution statistics describe returned lineage, not complete Git history. "
                 "Use before refactoring unfamiliar code to understand the 'why' behind it. "
                 "Requires a locally indexed repo (index_folder)."
             ),

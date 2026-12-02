@@ -43,7 +43,7 @@
     "deferred_name_tokens": 1084,
     "instructions_tokens": 255,
     "deferring_total": 1339,
-    "non_deferring_total": 22009,
+    "non_deferring_total": 22029,
     "schema_tokens_per_tool": {
       "index_repo": 142,
       "index_folder": 248,
@@ -93,7 +93,7 @@
       "get_blast_radius": 611,
       "get_call_hierarchy": 355,
       "get_impact_preview": 248,
-      "get_symbol_provenance": 199,
+      "get_symbol_provenance": 219,
       "get_pr_risk_profile": 268,
       "get_dependency_cycles": 116,
       "get_coupling_metrics": 172,
