@@ -1,6 +1,12 @@
 {
-  "current": "1.108.520",
+  "current": "1.108.521",
   "entries": [
+    {
+      "version": "1.108.521",
+      "date": "2026-12-01",
+      "title": "a plain Scala import names its member",
+      "summary": "A plain Scala import such as import shop.pricing.roundIt records its member, so a plan_refactoring move and find_references see it, and every clause of a comma import is recorded. A move writes only the imports the file wrote. Each GitHub release also carries a Claude Desktop bundle (.mcpb). Every index re-parses once on the next update (PARSER_GENERATION 39)."
+    },
     {
       "version": "1.108.520",
       "date": "2026-12-01",
