@@ -21,6 +21,7 @@ from collections import defaultdict
 from typing import Optional
 
 from ..storage import IndexStore
+from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from ._utils import resolve_repo
 
 logger = logging.getLogger(__name__)
@@ -29,21 +30,21 @@ logger = logging.getLogger(__name__)
 from ._git_history import attach_history_coverage, churn_is_measurable
 
 
-def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, str, str]:
+def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes, str]:
     try:
         r = subprocess.run(
             ["git"] + args,
-            cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
-        return r.returncode, r.stdout.strip(), r.stderr.strip()
+        return r.returncode, r.stdout, r.stderr.decode("utf-8", errors="replace").strip()
     except FileNotFoundError:
-        return -1, "", "git not found on PATH"
+        return -1, b"", "git not found on PATH"
     except subprocess.TimeoutExpired:
-        return -2, "", "git command timed out"
+        return -2, b"", "git command timed out"
     except Exception as exc:
         logger.debug("git subprocess error: %s", exc, exc_info=True)
-        return -3, "", str(exc)
+        return -3, b"", str(exc)
 
 
 def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
@@ -55,8 +56,9 @@ def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
     # index holds them from `source_root`, and an index rooted below the top
     # level (`identity_mode="local"`) would miss every name: churn 0 reads as a
     # cold file, not as an error.
+    # Signature diagnostics are unrelated stdout, not pathname records.
     rc, out, err = _run_git(
-        ["log", f"--since={days} days ago", "--relative", "--name-only", "--format="],
+        ["log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT],
         cwd=cwd,
         timeout=60,
     )
@@ -73,10 +75,9 @@ def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
         return {}
 
     counts: dict[str, int] = defaultdict(int)
-    for line in out.splitlines():
-        line = line.strip()
-        if line:
-            counts[line] += 1
+    for paths in parse_changed_path_commits(out):
+        for path in paths:
+            counts[path] += 1
     return dict(counts)
 
 
