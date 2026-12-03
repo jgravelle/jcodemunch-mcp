@@ -137,12 +137,22 @@ jobs:
     needs: [fast-harness, fast-format, fast-types, fast-deps, fast-secrets]
     if: github.event.pull_request.draft == false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 32   # ci.test_job_timeout_minutes; the harness asserts this literal against the Floor
+    timeout-minutes: 35   # ci.test_job_timeout_minutes; the harness asserts this literal against the Floor
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        # No coverage on the two windows C-tracer legs (J, 2026-12-03, i1802; F-38).
+        # Each leg gates coverage.min for itself, so the six others keep the Floor.
+        # These includes match existing legs and add none: the job names stay.
+        include:
+          - os: windows-latest
+            python-version: "3.10"
+            harness_flags: --no-coverage
+          - os: windows-latest
+            python-version: "3.11"
+            harness_flags: --no-coverage
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
         with:
@@ -157,7 +167,7 @@ jobs:
       - run: uv sync --locked --group dev --extra watch --python ${{ matrix.python-version }}
       - name: Full tier (all of tests/, coverage Floor, skip ceiling, wall ceiling)
         shell: bash
-        run: uv run --python ${{ matrix.python-version }} python -m harness full --summary "$GITHUB_STEP_SUMMARY" --annotate
+        run: uv run --python ${{ matrix.python-version }} python -m harness full --summary "$GITHUB_STEP_SUMMARY" --annotate ${{ matrix.harness_flags }}
       - name: Verify sdist contains no sensitive paths (the v0.2.6 credential-leak guard)
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash
