@@ -698,7 +698,12 @@ def _m_ci_timeout() -> int:
 
 def _measure_types() -> int:
     """pyright error count over src/ (STANDARD N3, types half). Ratchet: may only fall."""
-    rc, out, _ = _run(["uvx", "pyright@1.1.405", "src/", "--outputjson"])
+    # One platform, whatever box runs it: unpinned, pyright checks the host's
+    # `sys.platform` branches, and main b411e191 read 359 pinned to Linux, 365
+    # unpinned on Windows. Linux is what CI's ubuntu job measures.
+    rc, out, _ = _run(
+        ["uvx", "pyright@1.1.405", "src/", "--pythonplatform", "Linux", "--outputjson"]
+    )
     try:
         data = json.loads(out[out.index("{") : out.rindex("}") + 1])
         return int(data["summary"]["errorCount"])
