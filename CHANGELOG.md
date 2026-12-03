@@ -6,6 +6,16 @@
 
 `find_similar_symbols` now reports `semantic_edges` and `structural_only_edges` for the unique qualifying edges used in each cluster's average. Request-wide mode and verdict tiers alone did not disclose whether an individual cluster used semantic evidence. Positive semantic weight counts participation even at zero cosine; zero weight remains structural-only. Scores, membership, ordering, vector loading, and token packing are unchanged. Fixes #1679. Reported by @mmashwani.
 
+### Fixed - shallow merge coverage and visible churn qualification
+
+The history gate now checks actual parent-hiding shallow cuts reached by the existing `HEAD`/`--since` query. An old merge branch no longer certifies another branch truncated inside the window, and a genuine recent root listed in shallow metadata does not cause a false alarm. Git resolves the shallow marker path for linked worktrees. The small memo was removed so a same-process `HEAD` change cannot reuse another history's verdict; each tool request computes coverage once and shares it with its consumers. Incomplete or unknown coverage is carried in body-level `git_history` as well as optional metadata, so the default metadata projection cannot hide the qualifier. Counts and scores retain their existing calculations, temporal withholding remains explicit, and nullable boundary dates remain informational.
+
+The maintained `cl100k_base` capture records `get_churn_rate` at 191 schema tokens (175 before, +16), and the full non-deferring surface at 22,076 tokens (22,060 before, +16).
+
+The undated-boundary test was replaced because missing author dates do not decide coverage; its replacement preserves the graph verdict with nullable `oldest_commit`.
+
+Fixes #1676. Reported by @mmashwani.
+
 ## [1.108.524] - 2026-12-03 - a partial history is not reported as the whole
 
 ### Failed Git history queries do not become zero-churn assessments
