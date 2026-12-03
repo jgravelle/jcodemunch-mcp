@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Group contract dates follow returned provenance categories
+
+`get_group_contracts` read obsolete `commits` and `classification` keys, so it omitted `last_breaking_change` even when provenance returned qualifying history. It now reads `lineage`, `category`, and `date`, returning the first dated `refactor`, `rename`, `revert`, or `feature` row in returned newest-first order and omitting the field when none qualifies. The dormant positional fallback is removed. This legacy field remains a best-effort commit-subject heuristic and may inherit file-level context for single-line symbols. Fixes #1685. Reported by @mmashwani.
+
+The maintained `cl100k_base` schema baseline adds 41 tokens in each full and standard profile arm; core and counter arms are unchanged. The surface-token record and schema-baseline corpus checksum are refreshed.
+
 ## [1.108.524] - 2026-12-03 - a partial history is not reported as the whole
 
 ### Failed Git history queries do not become zero-churn assessments
