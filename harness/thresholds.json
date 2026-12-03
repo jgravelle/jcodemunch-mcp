@@ -459,7 +459,7 @@
       "set_at": {
         "commit": "0a11ee06",
         "date": "2026-12-03",
-        "reason": "Two windows-latest 3.11 legs of the PR gate were cancelled at the 32-minute limit on 2026-12-03 (jobs 144010300805 and 144295917047, release PRs #1678 and #1687), each job 1931 to 1937 s long with its last progress line at 99%, so they wrote no summary and no verdict. Across 79 green windows legs of the 20 most recent pr-gate runs the job ran at most 40.4 s longer than the pytest wall the harness observed, and the slowest green wall was 1611.81 s (F-38). 35 min leaves a leg up to about 2060 s of pytest a summary with its verdict; it does not move `suite.full_seconds_ci_windows`, so such a leg still fails that Floor, by name."
+        "reason": "Two windows-latest 3.11 legs of the PR gate were cancelled at the 32-minute limit on 2026-12-03 (jobs 144010300805 and 144295917047, release PRs #1678 and #1687), each job 1931 to 1937 s long with its last progress line at 99%, so they wrote no summary and no verdict. Across 79 green windows legs of the 19 most recent pr-gate runs with windows legs the job ran at most 40.4 s longer than the pytest wall the harness observed, and the slowest green wall was 1611.81 s (F-38). 35 min leaves a leg up to about 2060 s of pytest a summary with its verdict; it does not move `suite.full_seconds_ci_windows`, so such a leg still fails that Floor, by name."
       },
       "measured": null,
       "history": [
