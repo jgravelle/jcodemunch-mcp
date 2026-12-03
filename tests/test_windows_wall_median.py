@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import itertools
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -264,7 +265,8 @@ def test_windows_legs_report_and_one_job_judges_exactly_their_count(name):
         for s in job["steps"]
         if "harness wall-median" in str(s.get("run", ""))
     )
-    assert f"--expect {len(windows)}" in run, (run, len(windows))
+    m = re.search(r"--expect (\d+)\b", run)
+    assert m and int(m.group(1)) == len(windows), (run, len(windows))
     assert len(windows) == 4
 
 

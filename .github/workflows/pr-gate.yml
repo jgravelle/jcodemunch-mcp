@@ -176,6 +176,9 @@ jobs:
           path: ${{ runner.temp }}/wall/wall.json
           if-no-files-found: ignore
           retention-days: 3
+          # A re-run of one slow leg (F-38's remedy) must replace its wall, never
+          # fail on the name or leave the aggregate judging the first attempt's.
+          overwrite: true
       - name: Verify sdist contains no sensitive paths (the v0.2.6 credential-leak guard)
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash
@@ -196,7 +199,9 @@ jobs:
   windows-wall:
     name: "full: windows wall (median of 4)"
     needs: [full]
-    if: ${{ !cancelled() && github.event.pull_request.draft == false }}
+    # Not when `full` itself was skipped (a stage-1 job failed): that run has no
+    # legs to judge, and a second red check would only repeat the real cause.
+    if: ${{ !cancelled() && github.event.pull_request.draft == false && needs.full.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

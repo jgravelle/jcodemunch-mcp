@@ -101,6 +101,9 @@ jobs:
           path: ${{ runner.temp }}/wall/wall.json
           if-no-files-found: ignore
           retention-days: 3
+          # A re-run of one slow leg (F-38's remedy) must replace its wall, never
+          # fail on the name or leave the aggregate judging the first attempt's.
+          overwrite: true
       - if: always()
         shell: bash
         run: cat "${RUNNER_TEMP}/summary.md" >> "$GITHUB_STEP_SUMMARY"
@@ -121,7 +124,7 @@ jobs:
   windows-wall:
     name: "nightly: windows wall (median of 4)"
     needs: [full]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.full.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

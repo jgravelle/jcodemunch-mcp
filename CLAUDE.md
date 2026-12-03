@@ -80,7 +80,7 @@ Open findings: `docs/competitive/FINDINGS.md`.
 **`docs/cicd/DESIGN.md` is the pipeline; `docs/cicd/RUNBOOK.md` is what a
 human does.** `pr-gate.yml` runs `python -m harness fast|full|check <id>` in
 five stages; every job is a REQUIRED check on `main` BY NAME (`fast: *`,
-`full: test (<os>, <py>)` x8, `package: install and handshake (<os>)` x2,
+`full: test (<os>, <py>)` x8, `full: windows wall (median of 4)`, `package: install and handshake (<os>)` x2,
 `bench: *`, `done: *`, `license/cla`; the list is one `gh api` call, RUNBOOK
 §8, and renaming a job is a protection change). `main.yml` re-runs full +
 online bench after a merge and OPENS a `regression` issue per failing Floor;
