@@ -40,6 +40,7 @@ from ._utils import resolve_repo
 from ..path_glob import matches as _glob_match
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from .pagerank import compute_pagerank
+from ._git_history import GitHistoryQueryError, history_query_succeeded
 
 logger = logging.getLogger(__name__)
 
@@ -83,14 +84,7 @@ def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
         ["log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT],
         cwd=cwd, timeout=60,
     )
-    if rc == 128:
-        # The caller's rev-parse gate already passed, so 128 here is an unborn
-        # branch ("does not have any commits yet"): no churn is the right answer.
-        logger.debug("git log exited 128 in %s (no commits yet)", cwd)
-        return {}
-    if rc != 0:
-        # A failing git is not a repository with no churn; say so.
-        logger.warning("churn unavailable: git log exited %s in %s", rc, cwd)
+    if not history_query_succeeded(cwd, rc):
         return {}
     if not out:
         return {}
@@ -273,9 +267,12 @@ def winnow_symbols(
         rc, _ = _run_git(["rev-parse", "--git-dir"], cwd=index.source_root)
         if rc == 0:
             git_available = True
-            for window in churn_windows or {churn_window}:
-                raw = _get_file_churn(index.source_root, window)
-                churn_by_window[window] = {k.replace("\\", "/"): v for k, v in raw.items()}
+            try:
+                for window in churn_windows or {churn_window}:
+                    raw = _get_file_churn(index.source_root, window)
+                    churn_by_window[window] = {k.replace("\\", "/"): v for k, v in raw.items()}
+            except GitHistoryQueryError as exc:
+                return exc.to_result()
     file_churn = churn_by_window.get(churn_window, {})
 
     # File-level PageRank → per-symbol importance (file score inherited).

@@ -23,7 +23,7 @@ from ._utils import resolve_repo
 logger = logging.getLogger(__name__)
 
 
-from ._git_history import attach_history_coverage
+from ._git_history import GitHistoryQueryError, attach_history_coverage, history_query_succeeded
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 15) -> tuple[int, str, str]:
@@ -132,8 +132,11 @@ def get_churn_rate(
         cwd=cwd,
         timeout=30,
     )
-    if rc2 not in (0, 128):  # 128 = no commits but still OK
-        return {"error": f"git log failed: {log_err}"}
+    try:
+        if not history_query_succeeded(cwd, rc2, log_err):
+            log_out = ""
+    except GitHistoryQueryError as exc:
+        return exc.to_result()
 
     commits_raw = [line for line in log_out.splitlines() if line.strip()] if log_out else []
     commit_count = len(commits_raw)

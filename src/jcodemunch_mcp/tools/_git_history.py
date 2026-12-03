@@ -70,6 +70,42 @@ def _git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str]:
         return -3, ""
 
 
+class GitHistoryQueryError(RuntimeError):
+    """A required history query failed rather than measuring an empty history."""
+
+    def __init__(self, returncode: int, stderr: str = ""):
+        self.returncode = returncode
+        message = f"Git history unavailable: git log exited {returncode}."
+        if stderr.strip():
+            message += f" {stderr.strip()[:500]}"
+        super().__init__(message)
+
+    def to_result(self) -> dict:
+        """Use the existing public body-error contract for every history reader."""
+        return {"error": str(self), "error_code": "git_history_unavailable"}
+
+
+def history_query_succeeded(cwd: str, returncode: int, stderr: str = "") -> bool:
+    """Allow output only on success; False means independently proven unborn.
+
+    All failed-query output must be discarded, including partial stdout. A
+    repository probe or failed HEAD lookup cannot establish an unborn branch.
+    """
+    if returncode == 0:
+        return True
+    if returncode == 128:
+        rc, branch = _git(["symbolic-ref", "--quiet", "HEAD"], cwd)
+        if rc == 0 and branch.startswith("refs/heads/"):
+            ref_rc, _ = _git(["show-ref", "--verify", "--quiet", "--", branch], cwd)
+            if ref_rc == 1:  # Exact ref is missing; another error is not absence.
+                return False
+    logger.warning(
+        "churn unavailable: git log exited %s in %s: %s",
+        returncode, cwd, stderr.strip()[:500],
+    )
+    raise GitHistoryQueryError(returncode, stderr)
+
+
 def _shallow_marker_key(cwd: str) -> tuple:
     """Identity of the shallow marker file, so the memo cannot outlive a fetch.
 

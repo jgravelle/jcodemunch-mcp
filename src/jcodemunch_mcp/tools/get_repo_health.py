@@ -290,9 +290,8 @@ def get_repo_health(
     else:
         summary = "Issues found: " + "; ".join(health_issues) + "."
 
-    # Six-axis radar (see health_radar.py). Test-gap and churn-surface inputs
-    # are best-effort — failures degrade gracefully and the relevant axis
-    # is omitted from the radar's composite.
+    # Six-axis radar (see health_radar.py). Test-gap input is best-effort;
+    # unavailable churn is explicitly unmeasurable below.
     untested_pct: Optional[float] = None
     try:
         from .get_untested_symbols import get_untested_symbols
@@ -315,20 +314,22 @@ def get_repo_health(
         except (TypeError, ValueError):
             top_hotspot_score = None
 
-    # ⚠⚠ A truncated history makes `churn_surface` UNMEASURABLE, not zero.
+    # A truncated or unreadable history makes `churn_surface` UNMEASURABLE, not zero.
     # `git log --since=N days` on a shallow clone returns a small count and exit
     # 0, so the axis ranks nothing but complexity and the composite comes out
     # FLATTERING -- measured at one identical commit: 81.3 (B) shallow versus
     # 75.6 (C) full, with churn_surface the only axis that moved.
     #
-    # ⚠ Passing None omits the axis, which is the convention this radar already
-    # uses for `test_gap` and `runtime_coverage`. The composite then rests on
-    # what was actually measured and `omitted_axes` says so. Publishing the
-    # number instead would be reporting a measurement we could not make.
+    # Passing None with unmeasurable_axes retains measured siblings while
+    # withholding the composite and grade. None alone would only omit an
+    # inapplicable axis and could still publish a grade.
     unmeasurable_axes: list[str] = []
     if not dead_code_measurable:
         unmeasurable_axes.append("dead_code")
-    if hotspot_result.get("churn_measurable") is False:
+    if (
+        hotspot_result.get("churn_measurable") is False
+        or hotspot_result.get("error_code") == "git_history_unavailable"
+    ):
         top_hotspot_score = None
         unmeasurable_axes.append("churn_surface")
 
