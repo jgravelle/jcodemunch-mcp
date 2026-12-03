@@ -1,6 +1,6 @@
 """get_symbol_provenance — git archaeology for a symbol: who wrote it, when, and *why*.
 
-Traces the complete authorship lineage of a symbol through git history:
+Traces a bounded authorship lineage of a symbol through available git history:
 commit messages, authors, date ranges, semantic change categories, and
 a distilled "origin story" that explains the symbol's evolution.
 
@@ -196,7 +196,7 @@ def get_symbol_provenance(
     max_commits: int = 25,
     storage_path: Optional[str] = None,
 ) -> dict:
-    """Trace the complete authorship lineage and evolution narrative of a symbol.
+    """Trace a bounded authorship lineage and evolution narrative of a symbol.
 
     Args:
         repo:         Repository identifier (owner/repo or bare name).
@@ -207,17 +207,21 @@ def get_symbol_provenance(
     Returns:
         Dict with:
           - symbol: {name, kind, file, line, id}
-          - origin: first commit that introduced the symbol's file
+          - origin: oldest available commit, or None when count-truncated or empty
+          - history_coverage: {max_commits, truncated}; count cap of the selected
+            query only, not a guarantee of complete Git or symbol history
           - lineage: list of commits, each with {sha, author, date, subject,
             category, intent}
-          - authors: ranked list of contributors by commit count
+          - authors: ranked contributors by commits in returned lineage
           - evolution_summary: {total_commits, categories (count per category),
-            dominant_category, lifespan_days, avg_commits_per_month}
-          - narrative: a single-paragraph human-readable origin story
+            dominant_category, lifespan_days, avg_commits_per_month}, all
+            calculated from returned lineage
+          - narrative: a single-paragraph summary of the available observations
           - _meta
     """
     t0 = time.perf_counter()
     max_commits = max(1, min(max_commits, 100))
+    query_limit = max_commits + 1
 
     try:
         owner, name = resolve_repo(repo, storage_path)
@@ -281,7 +285,7 @@ def get_symbol_provenance(
         log_args = [
             "log",
             f"-L{sym_line},{sym_end_line}:{sym_file}",
-            f"-n{max_commits}",
+            f"-n{query_limit}",
             "--no-patch",
             "--format=%H|%an|%aI|%s%n%b%n---PROVENANCE_DELIM---",
         ]
@@ -290,7 +294,7 @@ def get_symbol_provenance(
         log_args = [
             "log",
             "--follow",
-            f"-n{max_commits}",
+            f"-n{query_limit}",
             "--format=%H|%an|%aI|%s%n%b%n---PROVENANCE_DELIM---",
             "--",
             sym_file,
@@ -304,7 +308,7 @@ def get_symbol_provenance(
         log_args = [
             "log",
             "--follow",
-            f"-n{max_commits}",
+            f"-n{query_limit}",
             "--format=%H|%an|%aI|%s%n%b%n---PROVENANCE_DELIM---",
             "--",
             sym_file,
@@ -316,6 +320,7 @@ def get_symbol_provenance(
 
     # Parse commits from delimited output
     lineage: list[dict] = []
+    history_truncated = False
     raw_blocks = log_out.split("---PROVENANCE_DELIM---")
 
     for block in raw_blocks:
@@ -329,6 +334,12 @@ def get_symbol_provenance(
         parts = header.split("|", 3)
         if len(parts) < 4:
             continue
+
+        # Observe the query cap before symbol filtering, without analyzing the
+        # lookahead record or including it in returned statistics.
+        if len(lineage) == max_commits:
+            history_truncated = True
+            break
 
         sha, author, date, subject = parts[0], parts[1], parts[2], parts[3]
         # Reconstruct full message (body after header line)
@@ -390,11 +401,14 @@ def get_symbol_provenance(
         except Exception:
             logger.debug("Date parsing failed for lifespan calc", exc_info=True)
 
-    # Origin commit (last in the list = oldest)
-    origin = lineage[-1] if lineage else None
+    # A count-truncated query cannot establish the origin.
+    origin = lineage[-1] if lineage and not history_truncated else None
 
     # Generate narrative
-    narrative = _build_narrative(sym_name, sym_kind, lineage, authors_ranked, dominant_category, lifespan_days)
+    narrative = _build_narrative(
+        sym_name, sym_kind, lineage, authors_ranked, dominant_category,
+        lifespan_days, history_truncated,
+    )
 
     # Phase 5: optional runtime stack-frequency enrichment. Zero-cost when
     # runtime_stack_events is empty (or the table doesn't exist on a
@@ -426,6 +440,7 @@ def get_symbol_provenance(
             "id": sym_id,
         },
         "origin": origin,
+        "history_coverage": {"max_commits": max_commits, "truncated": history_truncated},
         "lineage": lineage,
         "lineage_count": len(lineage),
         "authors": authors_ranked,
@@ -443,6 +458,10 @@ def get_symbol_provenance(
             "confidence_level": "high" if use_line_log else "medium",
             "tip": (
                 "lineage = commits from newest to oldest. "
+                "history_coverage.truncated = the selected query exceeded the count limit, "
+                "not a claim about global history completeness. "
+                "authors and evolution_summary describe returned lineage only. "
+                "confidence_level describes the retrieval method, not history completeness. "
                 "category = semantic classification of each commit. "
                 "intent = extracted motivation from commit body. "
                 "narrative = human-readable summary of the symbol's evolution. "
@@ -482,30 +501,37 @@ def _build_narrative(
     authors: list[dict],
     dominant_category: str,
     lifespan_days: int,
+    history_truncated: bool,
 ) -> str:
-    """Build a human-readable origin story for the symbol."""
+    """Build a human-readable summary of the available lineage."""
     if not lineage:
         return f"No git history found for {sym_kind} `{sym_name}`."
 
-    origin = lineage[-1]
+    oldest = lineage[-1]
     latest = lineage[0]
     num_authors = len(authors)
     num_commits = len(lineage)
 
-    # Opening: who created it and when
+    # A bounded query cannot establish who introduced the symbol.
     parts: list[str] = []
-    parts.append(
-        f"`{sym_name}` was introduced by {origin['author']} on {origin['date']}"
-    )
-    if origin["intent"] and origin["intent"] != origin["subject"]:
-        parts.append(f' ("{origin["intent"][:120]}")')
+    if history_truncated:
+        parts.append(
+            f"`{sym_name}` has count-limited history; its introduction is unverified. "
+            f"The oldest returned change was by {oldest['author']} on {oldest['date']}"
+        )
     else:
-        parts.append(f' ("{origin["subject"][:120]}")')
+        parts.append(
+            f"`{sym_name}` was introduced by {oldest['author']} on {oldest['date']}"
+        )
+    if oldest["intent"] and oldest["intent"] != oldest["subject"]:
+        parts.append(f' ("{oldest["intent"][:120]}")')
+    else:
+        parts.append(f' ("{oldest["subject"][:120]}")')
     parts.append(".")
 
     # Middle: evolution summary
     if num_commits > 1:
-        parts.append(f" Over {lifespan_days} days and {num_commits} commits")
+        parts.append(f" Across the returned {num_commits} commits spanning {lifespan_days} days")
         if num_authors > 1:
             parts.append(f" by {num_authors} contributors")
         parts.append(f", the dominant change pattern is **{dominant_category}**")

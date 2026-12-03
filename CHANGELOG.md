@@ -6,6 +6,12 @@
 
 `get_churn_rate`, `get_hotspots`, churn-dependent `winnow_symbols`, and `get_pr_risk_profile` now return `error_code: "git_history_unavailable"` when a required history query fails. A missing HEAD object or historical tree previously became a stable or low-risk result because exit 128 was treated as an unborn branch. Unborn history is now established by symbolic HEAD and exact ref absence; other failures discard partial stdout rather than measuring it. `get_repo_health` marks `churn_surface` unmeasurable for the same failure and withholds the composite and grade while retaining measured axes. Valid empty history, hotspots' non-Git fallback, and Winnow queries that do not request churn keep their existing behavior. No reindex or stored-format change is required. Fixes #1673. Reported by @mmashwani.
 
+### Count-limited symbol provenance keeps introduction unverified
+
+The commit cap was applied before the origin was chosen, with no look past the cap, so `get_symbol_provenance` could call its oldest returned edit the introduction. It now uses one lookahead commit and reports `history_coverage: {max_commits, truncated}` in the response body, including with metadata suppressed. With the default `max_commits` of 25, a symbol with more than 25 commits now returns `origin: null`, where it used to name an origin. A count-truncated query describes bounded observations. The lookahead is discarded before file filtering and summary calculations; author counts, commit totals, and time spans describe only returned lineage. Coverage describes the selected query's count cap, not complete Git history. Fixes #1667. Thanks to @mmashwani.
+
+The maintained provenance description adds 20 schema tokens to the full and standard profiles and the full-surface record. The canonical schema and surface measurements and schema corpus checksum are refreshed; thresholds are unchanged.
+
 ## [1.108.523] - 2026-12-02 - a count reads what it names
 
 ### Parameter counts include parameters after nested parentheses
