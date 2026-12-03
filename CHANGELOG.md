@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Group contract dates follow returned provenance categories
+
+`get_group_contracts` read obsolete `commits` and `classification` keys, so it omitted `last_breaking_change` even when provenance returned qualifying history. It now reads `lineage`, `category`, and `date`, returning the first dated `refactor`, `rename`, `revert`, or `feature` row in returned newest-first order and omitting the field when none qualifies. The dormant positional fallback is removed. This legacy field remains a best-effort commit-subject heuristic and may inherit file-level context for single-line symbols. Fixes #1685. Reported by @mmashwani.
+
+The maintained `cl100k_base` schema baseline adds 41 tokens in each full and standard profile arm; core and counter arms are unchanged. The surface-token record and schema-baseline corpus checksum are refreshed.
+
 ### Python parameter counts follow declared bindings
 
 `get_symbol_complexity` estimated Python parameters from signature punctuation, so a quoted default could hide later parameters while separators, comments, and trailing commas could add nonexistent ones. Python functions and methods now count recognized identifier-backed declarations from their existing clean parameter subtree, including `self`, `cls`, and each variadic binding. Annotations and default-expression contents add no parameters; unknown, unsupported, or recovered parameter shapes preserve the whole-symbol text estimate. This corrects Python's remaining quoted-parenthesis limitation documented in 1.108.523. Other languages retain the text estimator and its quoted-parenthesis limitation, for example `function f(a=")", b=1) {}`. Corrected Python counts can change similarity grouping and scores, implementation explanations, and mixed-language parity comparisons, including for equivalent declarations whose other language still has an approximate count. Stored counts change for unchanged source, so `PARSER_GENERATION` advances from 40 to 41 and indexes and parse caches refresh through the existing update path. Follow-up to #1663. Fixes #1683. Reported by @mmashwani.

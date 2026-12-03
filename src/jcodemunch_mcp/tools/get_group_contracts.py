@@ -2,7 +2,7 @@
 
 For each symbol exported by one group member and imported by ≥N other members,
 classify the contract into one of four verdict tiers, attach stability metrics,
-breaking-change history, and runtime evidence (when traces exist).
+commit-subject provenance hints, and runtime evidence (when traces exist).
 
 Verdict tiers:
   - de_facto_api          — symbol is used by ≥min_importers external repos
@@ -108,22 +108,20 @@ def _churn_for_symbol(
 
 
 def _last_breaking_change(symbol_id: str, owner: str, name: str, storage_path: Optional[str]) -> Optional[str]:
-    """Best-effort last breaking change date from get_symbol_provenance."""
+    """Best-effort date of the first dated refactor/rename/revert/feature lineage row.
+
+    Uses returned newest-first provenance and commit-subject categories; single-line symbols may inherit file-level context.
+    """
     try:
         from .get_symbol_provenance import get_symbol_provenance  # noqa: PLC0415
         out = get_symbol_provenance(
             f"{owner}/{name}", symbol=symbol_id, storage_path=storage_path,
         )
-        commits = out.get("commits", []) if isinstance(out, dict) else []
-        # Walk newest-first looking for refactor/rename — those are the
-        # signal-bearing breaking-change shapes the provenance classifier emits.
-        for c in commits:
-            kind = (c.get("classification") or "").lower()
-            if kind in {"refactor", "rename", "revert", "feature"}:
-                return c.get("date") or c.get("authored") or c.get("committed")
-        # Fall back to the first non-creation commit, if any
-        for c in commits[1:]:
-            return c.get("date") or c.get("authored")
+        lineage = out.get("lineage", []) if isinstance(out, dict) else []
+        for entry in lineage:
+            category = (entry.get("category") or "").lower()
+            if category in {"refactor", "rename", "revert", "feature"} and entry.get("date"):
+                return entry["date"]
     except Exception as exc:  # noqa: BLE001
         logger.debug("get_group_contracts: provenance lookup failed for %s: %s",
                      symbol_id, exc, exc_info=True)
@@ -160,8 +158,10 @@ def get_group_contracts(
     """Surface the de-facto API contracts shared across a group of repos.
 
     For every symbol exported by a group member and imported by ≥min_importers
-    other group members, returns a classified contract entry with stability +
-    breaking-change history + runtime evidence.
+    other group members, returns a classified contract entry with stability,
+    commit-subject provenance hints, and runtime evidence.
+
+    Optional ``last_breaking_change`` is a best-effort heuristic: the first dated refactor/rename/revert/feature row in returned newest-first provenance. Omitted when no row qualifies; single-line symbols may inherit file-level context.
 
     Args:
         repos: List of indexed repo IDs (owner/name or bare names). Treated as the
