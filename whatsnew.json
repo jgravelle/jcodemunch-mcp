@@ -1,6 +1,12 @@
 {
-  "current": "1.108.525",
+  "current": "1.108.526",
   "entries": [
+    {
+      "version": "1.108.526",
+      "date": "2026-12-03",
+      "title": "an answer shows the evidence it rests on",
+      "summary": "Answers show the evidence they rest on. find_similar_symbols reports, per cluster, how many of the edges behind its average were semantic and how many structural only. get_group_contracts returns last_breaking_change again, read from the provenance categories. get_symbol_complexity counts Python parameters from the declared bindings, so a quoted default or a comment no longer skews the count; indexes refresh on their own, no manual re-index is needed."
+    },
     {
       "version": "1.108.525",
       "date": "2026-12-03",

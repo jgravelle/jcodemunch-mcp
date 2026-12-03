@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.526] - 2026-12-03 - an answer shows the evidence it rests on
+
 ### Group contract dates follow returned provenance categories
 
 `get_group_contracts` read obsolete `commits` and `classification` keys, so it omitted `last_breaking_change` even when provenance returned qualifying history. It now reads `lineage`, `category`, and `date`, returning the first dated `refactor`, `rename`, `revert`, or `feature` row in returned newest-first order and omitting the field when none qualifies. The dormant positional fallback is removed. This legacy field remains a best-effort commit-subject heuristic and may inherit file-level context for single-line symbols. Fixes #1685. Reported by @mmashwani.
