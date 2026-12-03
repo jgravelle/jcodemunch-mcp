@@ -6,6 +6,23 @@
 
 `get_churn_rate`, `get_hotspots`, churn-dependent `winnow_symbols`, and `get_pr_risk_profile` now return `error_code: "git_history_unavailable"` when a required history query fails. A missing HEAD object or historical tree previously became a stable or low-risk result because exit 128 was treated as an unborn branch. Unborn history is now established by symbolic HEAD and exact ref absence; other failures discard partial stdout rather than measuring it. `get_repo_health` marks `churn_surface` unmeasurable for the same failure and withholds the composite and grade while retaining measured axes. Valid empty history, hotspots' non-Git fallback, and Winnow queries that do not request churn keep their existing behavior. No reindex or stored-format change is required. Fixes #1673. Reported by @mmashwani.
 
+## [1.108.523] - 2026-12-02 - a count reads what it names
+
+### Parameter counts include parameters after nested parentheses
+
+`get_symbol_complexity` could undercount declarations whose first parameter contains parentheses, such as a Python tuple default or a TypeScript callback type. The parameter counter now uses its existing balanced scan when the first regular-expression match ends inside that nested expression, so later parameters are included. Stored counts change for unchanged source, so `PARSER_GENERATION` moves to 40 and indexes reparse once on their next normal update. A parenthesis inside a string default, such as `def f(a=")", b=1)`, can still cause a miscount, as it did before. Fixes #1662. Thanks to @mmashwani.
+
+### Winnow honors each churn criterion's window
+
+A `window_days` below 90 counted 90 days, and all churn criteria read one shared count. As a result, a 7-day `== 0` AND 90-day `>= 1` query matched nothing. `winnow_symbols` now evaluates each criterion over its own window. Returned `churn` counts and churn ranking use the largest effective criterion window, so a single short window now controls both instead of always covering at least 90 days. Omitted windows and churn ranking without a churn criterion retain the 90-day default; queries that do not request churn still leave it unmeasured. Fixes #1660. Reported by @mmashwani.
+
+The clarified description adds 31 tokens to the full and standard schema arms and the full surface's non-deferring total; core, counter, and deferred loading totals are unchanged.
+
+### Git history retains literal filenames
+
+Git quoted non-ASCII filenames, and the history readers stripped filename whitespace. Those files could report zero churn and lose their co-change pairs. `get_hotspots`, `winnow_symbols`, and `get_tectonic_map` now use a shared binary pathname decoder that preserves literal names and per-commit membership. Component-relative scope and each tool's existing window and error policies are unchanged; no re-index is needed. Fixes #1664. Thanks to @mmashwani.
+
+
 ## [1.108.522] - 2026-12-02 - an sdist ships only what it names
 
 ### An sdist built under a `var/`, `build/` or `lib/` parent ships only what it names (L-395)

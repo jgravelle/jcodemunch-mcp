@@ -21,6 +21,8 @@ Supported axes in v1:
     calls        contains                       [str | list]    (any call_reference)
     summary      contains                       [str]           (case-insensitive)
     churn        > | < | >= | <= | ==           [int]           + optional window_days
+
+When churn is requested, each churn criterion uses its own window_days (default 90), and returned churn counts and churn ranking use the largest effective churn-criterion window, or 90 days when there are no churn criteria.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
 from ._utils import symbol_span_bytes
 from ._utils import resolve_repo
 from ..path_glob import matches as _glob_match
+from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from .pagerank import compute_pagerank
 from ._git_history import GitHistoryQueryError, history_query_succeeded
 
@@ -54,21 +57,21 @@ _CONTAINS_OPS = {"contains"}
 _RANK_AXES = frozenset({"importance", "complexity", "churn", "name"})
 
 
-def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, str]:
+def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes]:
     try:
         r = subprocess.run(
             ["git"] + args,
-            cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
-        return r.returncode, r.stdout.strip()
+        return r.returncode, r.stdout
     except FileNotFoundError:
-        return -1, ""
+        return -1, b""
     except subprocess.TimeoutExpired:
-        return -2, ""
+        return -2, b""
     except Exception as exc:
         logger.debug("git subprocess error: %s", exc, exc_info=True)
-        return -3, ""
+        return -3, b""
 
 
 def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
@@ -76,8 +79,9 @@ def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
     # index holds them from `source_root`, and an index rooted below the top
     # level (`identity_mode="local"`) would miss every name: churn 0 reads as a
     # cold file, not as an error.
+    # Signature diagnostics are unrelated stdout, not pathname records.
     rc, out = _run_git(
-        ["log", f"--since={days} days ago", "--relative", "--name-only", "--format="],
+        ["log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT],
         cwd=cwd, timeout=60,
     )
     if not history_query_succeeded(cwd, rc):
@@ -85,11 +89,15 @@ def _get_file_churn(cwd: str, days: int) -> dict[str, int]:
     if not out:
         return {}
     counts: dict[str, int] = defaultdict(int)
-    for line in out.splitlines():
-        line = line.strip()
-        if line:
-            counts[line] += 1
+    for paths in parse_changed_path_commits(out):
+        for path in paths:
+            counts[path] += 1
     return dict(counts)
+
+
+def _criterion_churn_window(criterion: dict) -> int:
+    window = criterion.get("window_days")
+    return window if isinstance(window, int) and window > 0 else 90
 
 
 def _normalize_list(val: Any) -> list[str]:
@@ -213,7 +221,7 @@ def winnow_symbols(
 
     Args:
         repo:          Repo id (owner/repo or bare name).
-        criteria:      Ordered list of ``{axis, op, value}`` filters (AND).
+        criteria:      Ordered list of ``{axis, op, value}`` filters (AND). When churn is requested, each churn filter uses its own ``window_days`` (default 90).
         rank_by:       ``importance`` (default) | ``complexity`` | ``churn`` | ``name``.
         order:         ``desc`` (default) | ``asc``.
         max_results:   Hard cap on returned symbols.
@@ -223,6 +231,7 @@ def winnow_symbols(
         Dict with ``repo``, ``criteria``, ``rank_by``, ``matched``, ``total_scanned``,
         ``results``, ``_meta``. Each result: ``{symbol_id, name, kind, language,
         file, line, signature, summary, cyclomatic, churn, importance}``.
+        When churn is requested, returned ``churn`` and churn ranking use the largest effective churn-criterion window, or 90 days without churn criteria.
     """
     t0 = time.perf_counter()
 
@@ -245,26 +254,26 @@ def winnow_symbols(
     if index is None:
         return {"error": f"No index found for {repo!r}. Run index_folder first."}
 
-    # Churn window: largest window requested across churn criteria, default 90.
-    churn_window = 90
-    for c in criteria:
-        if c.get("axis") == "churn":
-            w = c.get("window_days")
-            if isinstance(w, int) and w > 0:
-                churn_window = max(churn_window, w)
+    # Each filter uses its own window; display and ranking use the widest one.
+    churn_windows = {
+        _criterion_churn_window(c) for c in criteria if c.get("axis") == "churn"
+    }
+    churn_window = max(churn_windows, default=90)
 
-    file_churn: dict[str, int] = {}
+    churn_by_window: dict[int, dict[str, int]] = {}
     git_available = False
-    needs_churn = rank_by == "churn" or any(c.get("axis") == "churn" for c in criteria)
+    needs_churn = rank_by == "churn" or bool(churn_windows)
     if needs_churn and index.source_root:
         rc, _ = _run_git(["rev-parse", "--git-dir"], cwd=index.source_root)
         if rc == 0:
             git_available = True
             try:
-                raw = _get_file_churn(index.source_root, churn_window)
+                for window in churn_windows or {churn_window}:
+                    raw = _get_file_churn(index.source_root, window)
+                    churn_by_window[window] = {k.replace("\\", "/"): v for k, v in raw.items()}
             except GitHistoryQueryError as exc:
                 return exc.to_result()
-            file_churn = {k.replace("\\", "/"): v for k, v in raw.items()}
+    file_churn = churn_by_window.get(churn_window, {})
 
     # File-level PageRank → per-symbol importance (file score inherited).
     importance_by_file: dict[str, float] = {}
@@ -287,7 +296,11 @@ def winnow_symbols(
         total += 1
         ok = True
         for c in criteria:
-            if not _match_criterion(sym, c, file_churn):
+            criterion_churn = (
+                churn_by_window.get(_criterion_churn_window(c), {})
+                if c.get("axis") == "churn" else file_churn
+            )
+            if not _match_criterion(sym, c, criterion_churn):
                 ok = False
                 break
         if not ok:

@@ -9,6 +9,11 @@ import tarfile
 import re
 from pathlib import Path
 
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
+
 REPO_ROOT = Path(__file__).parent.parent
 
 # Patterns that must never appear in a published sdist
@@ -19,12 +24,13 @@ SENSITIVE_PATTERNS = re.compile(
 
 
 def test_pyproject_excludes_claude_dir():
-    """pyproject.toml must have .claude/ in the sdist exclude list."""
-    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert '[tool.hatch.build.targets.sdist]' in text, \
-        "Missing [tool.hatch.build.targets.sdist] section in pyproject.toml"
-    assert '.claude/' in text, \
+    """The explicit sdist excludes cover .claude/ and root CLAUDE.md."""
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    excludes = config["tool"]["hatch"]["build"]["targets"]["sdist"]["exclude"]
+    assert '.claude/' in excludes, \
         ".claude/ must be listed in [tool.hatch.build.targets.sdist] exclude"
+    assert 'CLAUDE.md' in excludes, \
+        "CLAUDE.md must be listed in [tool.hatch.build.targets.sdist] exclude"
 
 
 def test_gitignore_excludes_claude_dir():

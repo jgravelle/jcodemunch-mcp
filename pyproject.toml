@@ -1,6 +1,6 @@
 [project]
 name = "jcodemunch-mcp"
-version = "1.108.522"
+version = "1.108.523"
 description = "MCP server that gives AI coding agents the exact function or class they asked for, not the whole file. Runs on your machine, 81 languages. Free for non-commercial use; commercial use needs a one-time license."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -207,6 +207,8 @@ only-include = [
 # Nested .gitignore files do not reach hatchling, only the root one does.
 exclude = [
     ".claude/",
+    # Local project guidance is not needed to build or run the package.
+    "CLAUDE.md",
     # Inbound-layer prompts and helper scripts, and every workflow: repository
     # plumbing, never something an installed package needs (docs/inbound/FINDINGS.md IN-10).
     ".github/",
