@@ -190,14 +190,37 @@ class TestFindSimilarSymbolsStates:
         assert "semantic_state" not in out
         assert "note" not in out
 
-    def test_too_few_candidates_is_not_applicable(self, tmp_path):
-        """The early exit never consults the store, so it must not imply either reason."""
-        from jcodemunch_mcp.tools.find_similar_symbols import find_similar_symbols
+    def test_too_few_candidates_is_not_applicable(self, tmp_path, monkeypatch):
+        """The early result keeps its meaning and zero limits through compact delivery."""
+        import asyncio
+
+        from jcodemunch_mcp.encoding.decoder import decode
+        from jcodemunch_mcp.server import call_tool
 
         repo, store_dir = self._index(tmp_path)
-        out = find_similar_symbols(repo=repo, storage_path=store_dir, scope="b.py")
-        assert out.get("candidates_considered", 0) < 2
-        assert out.get("semantic_state") == "not_applicable"
+        monkeypatch.setenv("CODE_INDEX_PATH", store_dir)
+        response = asyncio.run(call_tool("find_similar_symbols", {
+            "repo": repo, "scope": "b.py", "format": "compact",
+        }))
+        text = response[0].text
+        assert text.startswith("#MUNCH/")
+        assert "tool=find_similar_symbols " in text.splitlines()[0]
+        out = decode(text)
+        assert out["candidates_considered"] == 1
+        assert out["semantic_state"] == "not_applicable"
+        selection = out["selection_limits"]
+        output = out["output_limits"]
+        for value, expected in (
+            (selection["group_size_cap"], 200),
+            (selection["groups_truncated"], 0),
+            (selection["pair_cap"], 100000),
+            (output["max_clusters"], 25),
+            (output["clusters_omitted_by_max_clusters"], 0),
+            (output["clusters_omitted_by_token_budget"], 0),
+        ):
+            assert type(value) is int
+            assert value == expected
+        assert selection["pair_cap_reached"] is False
 
 
 @pytest.mark.parametrize("state", ["repo_not_embedded", "candidates_not_embedded", "unknown"])

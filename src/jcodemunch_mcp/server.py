@@ -4871,14 +4871,16 @@ def _build_tools_list(
             name="get_tectonic_map",
             description=(
                 "What are the real modules of this codebase? Discovers the logical module topology by fusing three coupling signals: "
-                "structural (import edges), behavioral (shared symbol references), and temporal "
+                "structural (import edges), behavioral (shared lowercased imported names and import-specifier stems), and temporal "
                 "(git co-churn). Returns tectonic plates (auto-detected file clusters), each with "
                 "an anchor file, cohesion score, inter-plate coupling, and drifters (files whose "
                 "directory doesn't match their logical module). Detects nexus plates (god-module risk: "
-                "coupled to ≥4 other plates). No k parameter — plate count emerges from the topology. "
+                "coupled to ≥4 other plates). No k parameter; plate count emerges from the topology. "
                 "Use to find hidden module boundaries, misplaced files, and architectural drift."
             
-                " The temporal signal needs local git history; without it plates are built from structure and behaviour only."
+                " Reports evidence_filtering with size caps, largest groups, and upper-cap exclusion counts "
+                "for successfully evaluated channels. Unavailable temporal evidence omits its numeric facts. "
+                "The temporal signal needs local git history; without it plates use structure and behavior only."
             ),
             inputSchema={
                 "type": "object",

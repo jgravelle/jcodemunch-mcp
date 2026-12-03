@@ -45,6 +45,7 @@ import pytest
 from jcodemunch_mcp.tools import _git_history as gh
 from jcodemunch_mcp.tools import get_tectonic_map as gtm
 from jcodemunch_mcp.tools.index_folder import index_folder
+from jcodemunch_mcp.storage import IndexStore
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -127,13 +128,54 @@ def test_get_tectonic_map_reports_the_temporal_signal(tmp_path):
     assert "signals_withheld" not in out
 
 
+@pytest.mark.parametrize("eligible_files", [20, 21])
+def test_temporal_filtering_counts_only_indexed_commit_paths(tmp_path, eligible_files):
+    root = tmp_path / "repo"
+    root.mkdir()
+    result = _git(["init", "-q", "-b", "main"], root)
+    assert result.returncode == 0, result.stderr
+    for i in range(eligible_files):
+        body = "from part_01 import companion\n" if i == 0 else f"def item_{i}():\n    return {i}\n"
+        if i == 1:
+            body = "def companion():\n    return 1\n"
+        (root / f"part_{i:02}.py").write_text(body, encoding="utf-8")
+    # A normal committed asset is excluded by the indexer's extension filter.
+    (root / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    result = _git(["add", "-A"], root)
+    assert result.returncode == 0, result.stderr
+    result = _git(["commit", "-q", "-m", "source files and asset"], root)
+    assert result.returncode == 0, result.stderr
+    store = tmp_path / "store"
+    store.mkdir()
+    indexed = index_folder(str(root), use_ai_summaries=False, storage_path=str(store))
+    assert indexed["success"] is True
+    owner, name = indexed["repo"].split("/", 1)
+    index = IndexStore(base_path=str(store)).load_index(owner, name)
+    assert index is not None
+    assert len(index.source_files) == eligible_files
+    assert "logo.png" not in index.source_files
+    out = gtm.get_tectonic_map(indexed["repo"], storage_path=str(store))
+    assert "error" not in out, out
+    facts = out["evidence_filtering"]["temporal"]
+    assert facts == {
+        "max_group_files": 20,
+        "largest_group_files": eligible_files,
+        "groups_excluded_by_size": 0 if eligible_files == 20 else 1,
+    }
+    assert all(type(value) is int for value in facts.values())
+
+
 def test_a_git_failure_is_logged_with_its_stderr(tmp_path, monkeypatch, caplog):
     def fake_run(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: invalid --pretty format: X\n")
 
     monkeypatch.setattr(gtm.subprocess, "run", fake_run)
+    group_filtering = {}
     with caplog.at_level(logging.WARNING, logger=gtm.logger.name):
-        assert gtm._temporal_edges(str(tmp_path), frozenset({"a.py"}), days=90) == {}
+        assert gtm._temporal_edges(
+            str(tmp_path), frozenset({"a.py"}), days=90, group_filtering=group_filtering,
+        ) == {}
+    assert group_filtering == {}
     assert any(
         r.levelno >= logging.WARNING and "invalid --pretty format" in r.getMessage() for r in caplog.records
     ), [r.getMessage() for r in caplog.records]
@@ -155,6 +197,8 @@ def test_a_shallow_clone_that_truncates_the_window_withholds_the_signal(tmp_path
     assert "error" not in out, out
     assert "temporal" not in out["signals_used"]
     assert out["signals_withheld"]["temporal"]["reason"] == "shallow_truncates_window", out.get("signals_withheld")
+    assert "behavioral" in out["evidence_filtering"]
+    assert "temporal" not in out["evidence_filtering"]
 
 
 _KNOWN_PRETTY_NAMES = {"oneline", "short", "medium", "full", "fuller", "reference", "email", "raw", "mboxrd"}

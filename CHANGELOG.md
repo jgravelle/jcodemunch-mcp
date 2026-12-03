@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [1.108.527] - 2026-12-03 - a capped answer says what the cap left out
+
+### Similarity results disclose applied limits
+
+`find_similar_symbols` now reports body-level `selection_limits` and `output_limits` on every successful response, including empty results. The facts distinguish encountered group slices, contact with the existing pair ceiling, and clusters omitted by each output stage. They come from the existing selection and packing passes; no additional scan is performed. Pair-cap contact does not imply omitted pairs, and no-contact results do not establish exhaustive coverage. Selected pairs, scores, cluster ordering, and the first-cluster token-budget exception are unchanged. Fixes #1691. Reported by @mmashwani.
+
+### Tectonic results disclose filtered evidence groups
+
+`get_tectonic_map` omitted groups above its pair-expansion caps without saying how much was excluded, and described lexical import keys as shared symbol references. It now returns body-level `evidence_filtering` for successfully evaluated behavioral and temporal channels: `max_group_files`, `largest_group_files` including excluded groups, and upper-cap-only `groups_excluded_by_size`. Temporal sizes use indexed paths; failed, withheld, or unevaluated temporal evidence has no numeric report, while successful empty evaluations report zeros. Behavioral groups remain lowercased imported names and import-specifier stems, including the existing dotted-specifier rule. Caps, edges, scores, and clustering are unchanged. Fixes #1688. Reported by @mmashwani.
+
+The maintained `cl100k_base` capture increases `get_tectonic_map` from 251 to 284 schema tokens (+33). Full and standard schema arms each add 33 tokens; the full non-deferring surface moves from 22,117 to 22,150. Core, counter, and deferred-loading totals are unchanged. Schema and surface records and the schema corpus checksum are refreshed.
+
+## [1.108.526] - 2026-12-03 - an answer shows the evidence it rests on
+
 ### Group contract dates follow returned provenance categories
 
 `get_group_contracts` read obsolete `commits` and `classification` keys, so it omitted `last_breaking_change` even when provenance returned qualifying history. It now reads `lineage`, `category`, and `date`, returning the first dated `refactor`, `rename`, `revert`, or `feature` row in returned newest-first order and omitting the field when none qualifies. The dormant positional fallback is removed. This legacy field remains a best-effort commit-subject heuristic and may inherit file-level context for single-line symbols. Fixes #1685. Reported by @mmashwani.
