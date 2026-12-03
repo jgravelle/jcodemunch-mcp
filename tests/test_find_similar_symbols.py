@@ -15,6 +15,11 @@ Covers:
 
 from pathlib import Path
 
+import pytest
+
+from jcodemunch_mcp.storage import IndexStore
+from jcodemunch_mcp.storage.embedding_store import EmbeddingStore
+from jcodemunch_mcp.tools._utils import resolve_repo
 from jcodemunch_mcp.tools.find_similar_symbols import find_similar_symbols
 from jcodemunch_mcp.tools.index_folder import index_folder
 
@@ -208,3 +213,122 @@ class TestFindSimilarErrors:
         repo, storage = _make_repo(tmp_path, _DUP_REPO)
         result = find_similar_symbols(repo, semantic_weight=-0.1, storage_path=storage)
         assert "error" in result
+
+
+_RENDER_PAIR = {
+    "render_left.py": "def render(value):\n    return emit(value)\n",
+    "render_right.py": "def render(value):\n    return emit(value)\n",
+}
+_RENDER_IDS = frozenset({
+    "render_left.py::render#function",
+    "render_right.py::render#function",
+})
+
+
+@pytest.fixture(scope="module")
+def _orthogonal_render_cluster(tmp_path_factory):
+    files = {
+        **_RENDER_PAIR,
+        "render_upper.py": "def render(value):\n    return emit(value)\n",
+        "render_lower.py": "def render(value):\n    return emit(value)\n",
+    }
+    repo, storage = _make_repo(tmp_path_factory.mktemp("orthogonal-render"), files)
+    owner, name = resolve_repo(repo, storage)
+    store = IndexStore(base_path=storage)
+    embeddings = EmbeddingStore(store._sqlite._db_path(owner, name))
+    vectors = {
+        "render_left.py::render#function": [1.0, 0.0, 0.0, 0.0],
+        "render_right.py::render#function": [0.0, 1.0, 0.0, 0.0],
+        "render_upper.py::render#function": [0.0, 0.0, 1.0, 0.0],
+        "render_lower.py::render#function": [0.0, 0.0, 0.0, 1.0],
+    }
+    embeddings.set_many(vectors)
+    assert embeddings.get_many(list(vectors)) == vectors
+    return repo, storage, frozenset(vectors)
+
+
+class TestClusterEvidence:
+    def test_counts_only_local_qualifying_edges(self, tmp_path):
+        files = {
+            **_RENDER_PAIR,
+            "chain_a.py": "def process(value):\n    return alpha(beta(value))\n",
+            "chain_b.py": "def process(value):\n    return beta(gamma(value))\n",
+            "chain_c.py": "def process(value):\n    return gamma(delta( value ))\n",
+        }
+        repo, storage = _make_repo(tmp_path, files)
+        owner, name = resolve_repo(repo, storage)
+        store = IndexStore(base_path=storage)
+        index = store.load_index(owner, name)
+        symbols = {symbol["id"]: symbol for symbol in index.symbols}
+        chain_ids = frozenset({
+            "chain_a.py::process#function",
+            "chain_b.py::process#function",
+            "chain_c.py::process#function",
+        })
+        assert set(symbols) == chain_ids | _RENDER_IDS
+        assert not any(index.imports.values())
+        for symbol_id, callees in {
+            "chain_a.py::process#function": {"alpha", "beta"},
+            "chain_b.py::process#function": {"beta", "gamma"},
+            "chain_c.py::process#function": {"gamma", "delta"},
+        }.items():
+            assert set(symbols[symbol_id]["call_references"]) == callees
+        assert symbols["chain_c.py::process#function"]["byte_length"] > max(
+            symbols[symbol_id]["byte_length"]
+            for symbol_id in chain_ids - {"chain_c.py::process#function"}
+        )
+        embeddings = EmbeddingStore(store._sqlite._db_path(owner, name))
+        embeddings.set_many({
+            "chain_a.py::process#function": [1.0, 0.0],
+            "chain_b.py::process#function": [1.0, 0.0],
+        })
+
+        result = find_similar_symbols(
+            repo, semantic_weight=0.6, threshold=0.6, token_budget=10000, storage_path=storage,
+        )
+        clusters = {
+            frozenset({cluster["canonical"]["symbol_id"]} | {
+                member["symbol_id"] for member in cluster["members"]
+            }): cluster
+            for cluster in result["clusters"]
+        }
+        assert set(clusters) == {chain_ids, _RENDER_IDS}
+        chain = clusters[chain_ids]
+        render = clusters[_RENDER_IDS]
+        assert chain["canonical"]["symbol_id"] == "chain_c.py::process#function"
+        assert render["avg_similarity"] == 1.0
+        assert result["mode"] == chain["mode"] == render["mode"] == "hybrid"
+        assert chain["verdict"] == "similar_logic"
+        assert render["verdict"] == "near_duplicate"
+        assert (render["semantic_edges"], render["structural_only_edges"]) == (0, 1)
+        assert (chain["semantic_edges"], chain["structural_only_edges"]) == (1, 1)
+
+    def test_zero_cosine_still_uses_semantic_evidence(self, _orthogonal_render_cluster):
+        repo, storage, symbol_ids = _orthogonal_render_cluster
+        result = find_similar_symbols(
+            repo, semantic_weight=0.2, threshold=0.6, token_budget=10000, storage_path=storage,
+        )
+        cluster, = result["clusters"]
+        assert {cluster["canonical"]["symbol_id"]} | {
+            member["symbol_id"] for member in cluster["members"]
+        } == symbol_ids
+        assert cluster["avg_similarity"] == 0.8
+        assert cluster["mode"] == "hybrid"
+        assert type(cluster["semantic_edges"]) is int
+        assert type(cluster["structural_only_edges"]) is int
+        assert (cluster["semantic_edges"], cluster["structural_only_edges"]) == (6, 0)
+
+    def test_zero_weight_uses_only_structural_evidence(self, _orthogonal_render_cluster):
+        repo, storage, symbol_ids = _orthogonal_render_cluster
+        result = find_similar_symbols(
+            repo, semantic_weight=0, threshold=0.6, token_budget=10000, storage_path=storage,
+        )
+        cluster, = result["clusters"]
+        assert {cluster["canonical"]["symbol_id"]} | {
+            member["symbol_id"] for member in cluster["members"]
+        } == symbol_ids
+        assert cluster["avg_similarity"] == 1.0
+        assert cluster["mode"] == "hybrid"
+        assert type(cluster["semantic_edges"]) is int
+        assert type(cluster["structural_only_edges"]) is int
+        assert (cluster["semantic_edges"], cluster["structural_only_edges"]) == (0, 6)
