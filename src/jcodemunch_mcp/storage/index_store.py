@@ -747,7 +747,10 @@ INDEX_VERSION = 17
 # 40: parameter counts include later parameters after nested parentheses in
 #   tuple defaults and callback types. Stored metrics change on unchanged
 #   content, so indexes and parse caches must use the new generation.
-PARSER_GENERATION = 40
+# 41: Python parameter counts use declared identifier-backed bindings rather
+#   than text punctuation. Stored metrics change on unchanged source, so both
+#   indexes and parse caches must refresh through the established generation.
+PARSER_GENERATION = 41
 
 
 @dataclass(frozen=True)
