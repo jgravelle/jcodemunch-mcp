@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Count-limited symbol provenance keeps introduction unverified
+
+The commit cap was applied before the origin was chosen, with no look past the cap, so `get_symbol_provenance` could call its oldest returned edit the introduction. It now uses one lookahead commit and reports `history_coverage: {max_commits, truncated}` in the response body, including with metadata suppressed. With the default `max_commits` of 25, a symbol with more than 25 commits now returns `origin: null`, where it used to name an origin. A count-truncated query describes bounded observations. The lookahead is discarded before file filtering and summary calculations; author counts, commit totals, and time spans describe only returned lineage. Coverage describes the selected query's count cap, not complete Git history. Fixes #1667. Thanks to @mmashwani.
+
+The maintained provenance description adds 20 schema tokens to the full and standard profiles and the full-surface record. The canonical schema and surface measurements and schema corpus checksum are refreshed; thresholds are unchanged.
+
 ## [1.108.523] - 2026-12-02 - a count reads what it names
 
 ### Parameter counts include parameters after nested parentheses
