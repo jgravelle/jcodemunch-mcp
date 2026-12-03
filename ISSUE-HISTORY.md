@@ -3740,3 +3740,9 @@ The 1.108.518 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.519 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.519):** **a Scala import resolves to the file it names** (L-382): a Scala import becomes an edge to the `.scala` file it names, relative to the enclosing package first. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-02, release 1.108.523)
+
+The 1.108.520 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.520):** **a Scala import inside a block is recorded** (L-386): an indented Scala import is recorded, read after a scanner removes comments and strings (`PARSER_GENERATION` 38). Full text: `CHANGELOG.md`.
