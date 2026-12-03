@@ -82,11 +82,15 @@ def test_the_default_still_measures_coverage(monkeypatch):
     assert not any("NOT MEASURED" in ln for ln in tee.lines)
 
 
-def test_no_coverage_is_refused_outside_the_full_tier():
+def test_no_coverage_is_refused_outside_the_full_tier(capsys):
     from harness import __main__ as harness_main
 
-    with pytest.raises(SystemExit):
+    # The refusal names the rule, so an unknown-argument exit (the pre-change
+    # tree's) cannot pass for it, and no tier runs before it.
+    with pytest.raises(SystemExit) as exc:
         harness_main.main(["fast", "--no-coverage"])
+    assert exc.value.code == 2
+    assert "--no-coverage applies to `full` only" in capsys.readouterr().err
 
 
 def _full_tier_jobs():
