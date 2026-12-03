@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Tectonic results disclose filtered evidence groups
+
+`get_tectonic_map` omitted groups above its pair-expansion caps without saying how much was excluded, and described lexical import keys as shared symbol references. It now returns body-level `evidence_filtering` for successfully evaluated behavioral and temporal channels: `max_group_files`, `largest_group_files` including excluded groups, and upper-cap-only `groups_excluded_by_size`. Temporal sizes use indexed paths; failed, withheld, or unevaluated temporal evidence has no numeric report, while successful empty evaluations report zeros. Behavioral groups remain lowercased imported names and import-specifier stems, including the existing dotted-specifier rule. Caps, edges, scores, and clustering are unchanged. Fixes #1688. Reported by @mmashwani.
+
+The maintained `cl100k_base` capture increases `get_tectonic_map` from 251 to 284 schema tokens (+33). Full and standard schema arms each add 33 tokens; the full non-deferring surface moves from 22,076 to 22,109. Core, counter, and deferred-loading totals are unchanged. Schema and surface records and the schema corpus checksum are refreshed.
+
 ### Fixed - shallow merge coverage and visible churn qualification
 
 The history gate now checks actual parent-hiding shallow cuts reached by the existing `HEAD`/`--since` query. An old merge branch no longer certifies another branch truncated inside the window, and a genuine recent root listed in shallow metadata does not cause a false alarm. Git resolves the shallow marker path for linked worktrees. The small memo was removed so a same-process `HEAD` change cannot reuse another history's verdict; each tool request computes coverage once and shares it with its consumers. Incomplete or unknown coverage is carried in body-level `git_history` as well as optional metadata, so the default metadata projection cannot hide the qualifier. Counts and scores retain their existing calculations, temporal withholding remains explicit, and nullable boundary dates remain informational.
