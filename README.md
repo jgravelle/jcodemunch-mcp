@@ -5,7 +5,7 @@
 <sub>Benchmark: 5 queries on each of express, fastapi and gin at pinned commits, tokens counted with tiktoken `cl100k_base`, jcodemunch-mcp 1.108.473 with the served-response count of #1361 (the benchmark counts the text the server sends on a default install). A lookup is one `search_symbols` plus `get_symbol_source` on its top 3 hits, against grep-and-read (rank files by match count, read the top 3 whole). Per lookup, not per session. Reproduce with [`benchmarks/REPRODUCING.md`](benchmarks/REPRODUCING.md).</sub>
 
 > **Real results from production, as of 2026-12-03**
-> **1.56 trillion+ tokens saved** · **578,000+ reporting installs** · **$7.84M+ in AI spend avoided** · **188,000+ kg CO₂ prevented**
+> **1.56 trillion+ tokens saved** · **579,000+ reporting installs** · **$7.84M+ in AI spend avoided** · **188,000+ kg CO₂ prevented**
 > Estimated counter figures as of 2026-12-03, not live, valued at the $5/MTok Claude Opus **input** rate. All four only grow, so read them as floors. Live at **[jcodemunch.com](https://jcodemunch.com/?utm_medium=readme&utm_campaign=jcm_readme_counter)**.
 
 Works with **Claude Code**, **Cursor**, **VS Code**, **Codex CLI**, **Windsurf**, **Continue**, and [any MCP-compatible client](CLIENTS.md).
