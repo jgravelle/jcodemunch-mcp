@@ -197,6 +197,37 @@ def _differs_by(canonical: dict, member: dict) -> list[str]:
     return out
 
 
+def _limit_facts(
+    max_clusters: int,
+    *,
+    groups_truncated: int = 0,
+    selected_pairs: int = 0,
+    clusters_built: int = 0,
+    clusters_selected: int = 0,
+    clusters_returned: int = 0,
+) -> dict:
+    """Describe observed limits from the populations the caller already counted.
+
+    Groups are eligible BM25 term postings when loaded, otherwise disjoint
+    (kind, param_count) buckets. Only encountered, actually sliced groups count;
+    overlapping terms do not imply distinct omitted candidates. Pair-cap contact
+    says nothing about omitted pairs or exhaustive coverage.
+    """
+    return {
+        "selection_limits": {
+            "group_size_cap": _MAX_PAIRS_PER_BUCKET,
+            "groups_truncated": groups_truncated,
+            "pair_cap": _HARD_PAIR_CAP,
+            "pair_cap_reached": selected_pairs >= _HARD_PAIR_CAP,
+        },
+        "output_limits": {
+            "max_clusters": max_clusters,
+            "clusters_omitted_by_max_clusters": clusters_built - clusters_selected,
+            "clusters_omitted_by_token_budget": clusters_selected - clusters_returned,
+        },
+    }
+
+
 def find_similar_symbols(
     repo: str,
     threshold: float = _DEFAULT_THRESHOLD,
@@ -298,6 +329,7 @@ def find_similar_symbols(
             # "not embedded".
             "semantic_state": "not_applicable",
             "note": "Not enough candidates for similarity analysis.",
+            **_limit_facts(max_clusters),
             "_meta": {"timing_ms": round(elapsed, 1), "tokens_saved": 0, "total_tokens_saved": 0},
         }
 
@@ -352,6 +384,7 @@ def find_similar_symbols(
     inverted: dict[str, list[int]] = cache.get("inverted") or {}
 
     pair_set: set[tuple[int, int]] = set()
+    groups_truncated = 0
     if inverted:
         cand_idx_set = set(idx_by_id.values())
         for _term, postings in inverted.items():
@@ -361,6 +394,7 @@ def find_similar_symbols(
                 continue
             if len(cand_postings) > _MAX_PAIRS_PER_BUCKET:
                 # Dense term — sample to bound pair count
+                groups_truncated += 1
                 cand_postings = cand_postings[:_MAX_PAIRS_PER_BUCKET]
             # Map to our local indices
             local = [idx_by_id[index.symbols[i]["id"]] for i in cand_postings]
@@ -385,6 +419,7 @@ def find_similar_symbols(
             if len(bucket_indices) < 2:
                 continue
             if len(bucket_indices) > _MAX_PAIRS_PER_BUCKET:
+                groups_truncated += 1
                 bucket_indices = bucket_indices[:_MAX_PAIRS_PER_BUCKET]
             for a_idx in range(len(bucket_indices)):
                 for b_idx in range(a_idx + 1, len(bucket_indices)):
@@ -396,6 +431,7 @@ def find_similar_symbols(
             if len(pair_set) >= _HARD_PAIR_CAP:
                 break
 
+    selected_pairs = len(pair_set)
     pairs_compared = 0
 
     # ── Score pairs and collect edges ──────────────────────────────────
@@ -455,6 +491,10 @@ def find_similar_symbols(
             # main return, because a caller cannot tell which exit produced its
             # response.
             **_structural_disclosure(mode, semantic_state),
+            **_limit_facts(
+                max_clusters, groups_truncated=groups_truncated,
+                selected_pairs=selected_pairs,
+            ),
             "_meta": {"timing_ms": round(elapsed, 1), "tokens_saved": 0, "total_tokens_saved": 0},
         }
 
@@ -588,7 +628,9 @@ def find_similar_symbols(
 
     # Sort by impact, take top max_clusters, then token-pack.
     cluster_records.sort(key=lambda r: r["impact"], reverse=True)
+    clusters_built = len(cluster_records)
     cluster_records = cluster_records[:max_clusters]
+    clusters_selected = len(cluster_records)
 
     out_clusters: list[dict] = []
     total_tokens = 0
@@ -621,6 +663,12 @@ def find_similar_symbols(
         "mode": mode,
         "total_tokens": total_tokens,
         "budget_tokens": token_budget,
+        **_limit_facts(
+            max_clusters, groups_truncated=groups_truncated,
+            selected_pairs=selected_pairs,
+            clusters_built=clusters_built, clusters_selected=clusters_selected,
+            clusters_returned=len(out_clusters),
+        ),
         "_meta": {
             "timing_ms": round(elapsed, 1),
             "tokens_saved": tokens_saved,

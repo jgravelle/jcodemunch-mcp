@@ -332,3 +332,135 @@ class TestClusterEvidence:
         assert type(cluster["semantic_edges"]) is int
         assert type(cluster["structural_only_edges"]) is int
         assert (cluster["semantic_edges"], cluster["structural_only_edges"]) == (0, 6)
+
+
+def _arity_files(sizes):
+    files = {}
+    for arity, count in enumerate(sizes):
+        params = ", ".join(f"p{i}" for i in range(arity))
+        files[f"bucket_{arity}.py"] = "\n".join(
+            f"def sliceprobe_{arity}_{i:03d}({params}):\n    return 1\n"
+            for i in range(count)
+        )
+    return files
+
+
+def test_cold_groups_report_only_actual_slices(tmp_path):
+    repo, storage = _make_repo(tmp_path, _arity_files((200, 201, 202)))
+    result = find_similar_symbols(
+        repo, threshold=0, min_size=0, include_kinds=["function"], storage_path=storage,
+    )
+    assert "error" not in result
+    assert result["candidates_considered"] == 603
+    assert result["clusters"]
+    assert type(result["pairs_compared"]) is int
+    assert result["pairs_compared"] == 59700
+    limits = result["selection_limits"]
+    assert type(limits["group_size_cap"]) is int
+    assert limits["group_size_cap"] == 200
+    assert type(limits["groups_truncated"]) is int
+    assert limits["groups_truncated"] == 2
+    assert limits["pair_cap_reached"] is False
+
+
+@pytest.mark.parametrize("sizes", [(100, 100), (101, 100)])
+def test_warm_groups_count_eligible_postings(tmp_path, sizes):
+    from jcodemunch_mcp.tools.search_symbols import search_symbols
+
+    files = _arity_files(sizes)
+    files["decoy.py"] = "class SliceprobeDecoy:\n    pass\n"
+    repo, storage = _make_repo(tmp_path, files)
+    warm = search_symbols(
+        repo, query="sliceprobe", max_results=1, semantic=False, storage_path=storage,
+    )
+    assert warm["results"]
+    result = find_similar_symbols(
+        repo, threshold=0.8, min_size=0, include_kinds=["function"], storage_path=storage,
+    )
+    assert "error" not in result
+    assert result["candidates_considered"] == sum(sizes)
+    assert result["clusters"] == []
+    limits = result["selection_limits"]
+    assert type(limits["groups_truncated"]) is int
+    assert limits["pair_cap_reached"] is False
+    if sum(sizes) == 200:
+        assert limits["groups_truncated"] == 0
+        assert type(result["pairs_compared"]) is int
+        assert result["pairs_compared"] == 19900
+    else:
+        assert limits["groups_truncated"] > 0
+
+
+def test_real_pair_cap_is_reported_without_qualifying_edges(tmp_path):
+    repo, storage = _make_repo(tmp_path, _arity_files((200, 200, 200, 200, 200, 33)))
+    result = find_similar_symbols(
+        repo, threshold=0.8, min_size=0, include_kinds=["function"], storage_path=storage,
+    )
+    assert "error" not in result
+    assert type(result["candidates_considered"]) is int
+    assert result["candidates_considered"] == 1033
+    assert result["clusters"] == []
+    assert type(result["pairs_compared"]) is int
+    assert result["pairs_compared"] == 100000
+    limits = result["selection_limits"]
+    assert type(limits["pair_cap"]) is int
+    assert limits["pair_cap"] == 100000
+    assert type(limits["groups_truncated"]) is int
+    assert limits["groups_truncated"] == 0
+    assert limits["pair_cap_reached"] is True
+
+
+@pytest.fixture(scope="module")
+def _three_output_families(tmp_path_factory):
+    files = {
+        f"{family}_{side}.py": f"def handle(value):\n    return route_{family}(value)\n"
+        for family in ("amber", "birch", "cedar")
+        for side in ("left", "right")
+    }
+    expected = {
+        frozenset({f"{family}_{side}.py::handle#function" for side in ("left", "right")})
+        for family in ("amber", "birch", "cedar")
+    }
+    repo, storage = _make_repo(tmp_path_factory.mktemp("output-families"), files)
+    baseline = find_similar_symbols(
+        repo, threshold=0.8, min_size=0, include_kinds=["function"],
+        token_budget=10000, storage_path=storage,
+    )
+    members = [
+        frozenset({cluster["canonical"]["symbol_id"]} | {
+            member["symbol_id"] for member in cluster["members"]
+        })
+        for cluster in baseline["clusters"]
+    ]
+    assert len(members) == 3
+    assert set(members) == expected
+    return repo, storage, members[0]
+
+
+@pytest.mark.parametrize(
+    "max_clusters,token_budget,omitted_by_max,omitted_by_tokens",
+    [(1, 10000, 2, 0), (25, 1, 0, 2), (1, 1, 2, 0)],
+    ids=["max_clusters", "token_budget", "first_cluster"],
+)
+def test_output_omissions_follow_the_actual_stages(
+    _three_output_families, max_clusters, token_budget, omitted_by_max, omitted_by_tokens,
+):
+    repo, storage, first_members = _three_output_families
+    result = find_similar_symbols(
+        repo, threshold=0.8, min_size=0, include_kinds=["function"],
+        max_clusters=max_clusters, token_budget=token_budget, storage_path=storage,
+    )
+    cluster, = result["clusters"]
+    assert {cluster["canonical"]["symbol_id"]} | {
+        member["symbol_id"] for member in cluster["members"]
+    } == first_members
+    limits = result["output_limits"]
+    for value, expected in (
+        (limits["max_clusters"], max_clusters),
+        (limits["clusters_omitted_by_max_clusters"], omitted_by_max),
+        (limits["clusters_omitted_by_token_budget"], omitted_by_tokens),
+    ):
+        assert type(value) is int
+        assert value == expected
+    if token_budget == 1:
+        assert result["total_tokens"] > result["budget_tokens"]
