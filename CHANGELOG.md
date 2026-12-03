@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Tectonic results disclose filtered evidence groups
+
+`get_tectonic_map` omitted groups above its pair-expansion caps without saying how much was excluded, and described lexical import keys as shared symbol references. It now returns body-level `evidence_filtering` for successfully evaluated behavioral and temporal channels: `max_group_files`, `largest_group_files` including excluded groups, and upper-cap-only `groups_excluded_by_size`. Temporal sizes use indexed paths; failed, withheld, or unevaluated temporal evidence has no numeric report, while successful empty evaluations report zeros. Behavioral groups remain lowercased imported names and import-specifier stems, including the existing dotted-specifier rule. Caps, edges, scores, and clustering are unchanged. Fixes #1688. Reported by @mmashwani.
+
+The maintained `cl100k_base` capture increases `get_tectonic_map` from 251 to 284 schema tokens (+33). Full and standard schema arms each add 33 tokens; the full non-deferring surface moves from 22,117 to 22,150. Core, counter, and deferred-loading totals are unchanged. Schema and surface records and the schema corpus checksum are refreshed.
+
 ## [1.108.526] - 2026-12-03 - an answer shows the evidence it rests on
 
 ### Group contract dates follow returned provenance categories

@@ -487,8 +487,8 @@
       "route_path": "rule",
       "menu_top3": [
         "register_edit",
-        "get_delivery_metrics",
-        "plan_turn"
+        "get_call_hierarchy",
+        "get_delivery_metrics"
       ],
       "route_proposed": [
         "get_file_risk"
