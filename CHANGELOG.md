@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.525] - 2026-12-03 - a shallow history is checked where it was cut
+
 ### Fixed - shallow merge coverage and visible churn qualification
 
 The history gate now checks actual parent-hiding shallow cuts reached by the existing `HEAD`/`--since` query. An old merge branch no longer certifies another branch truncated inside the window, and a genuine recent root listed in shallow metadata does not cause a false alarm. Git resolves the shallow marker path for linked worktrees. The small memo was removed so a same-process `HEAD` change cannot reuse another history's verdict; each tool request computes coverage once and shares it with its consumers. Incomplete or unknown coverage is carried in body-level `git_history` as well as optional metadata, so the default metadata projection cannot hide the qualifier. Counts and scores retain their existing calculations, temporal withholding remains explicit, and nullable boundary dates remain informational.
