@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Similarity clusters disclose their local evidence
+
+`find_similar_symbols` now reports `semantic_edges` and `structural_only_edges` for the unique qualifying edges used in each cluster's average. Request-wide mode and verdict tiers alone did not disclose whether an individual cluster used semantic evidence. Positive semantic weight counts participation even at zero cosine; zero weight remains structural-only. Scores, membership, ordering, vector loading, and token packing are unchanged. Fixes #1679. Reported by @mmashwani.
+
 ## [1.108.524] - 2026-12-03 - a partial history is not reported as the whole
 
 ### Failed Git history queries do not become zero-churn assessments
