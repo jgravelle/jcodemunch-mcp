@@ -1,6 +1,12 @@
 {
-  "current": "1.108.523",
+  "current": "1.108.524",
   "entries": [
+    {
+      "version": "1.108.524",
+      "date": "2026-12-03",
+      "title": "a partial history is not reported as the whole",
+      "summary": "Two answers no longer read a partial Git history as the whole. A failed git log now returns a git_history_unavailable error from get_churn_rate, get_hotspots, winnow_symbols and get_pr_risk_profile, where it used to report zero churn. get_symbol_provenance looks one commit past its cap, reports history_coverage in the response body, and returns origin: null when the cap cuts the history short, where it used to call the oldest returned edit the introduction. No re-index is needed."
+    },
     {
       "version": "1.108.523",
       "date": "2026-12-02",

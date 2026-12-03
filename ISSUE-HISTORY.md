@@ -3746,3 +3746,9 @@ The 1.108.519 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.520 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.520):** **a Scala import inside a block is recorded** (L-386): an indented Scala import is recorded, read after a scanner removes comments and strings (`PARSER_GENERATION` 38). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-03, release 1.108.524)
+
+The 1.108.521 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.521):** **a plain Scala import names its member** (L-383): `import a.b.C` records `C`, every comma clause is an edge, and a `plan_refactoring` move writes only the imports the file wrote (`PARSER_GENERATION` 39); each release also carries a Claude Desktop bundle. Full text: `CHANGELOG.md`.
