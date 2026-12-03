@@ -230,7 +230,11 @@ def find_similar_symbols(
         storage_path: Custom storage path.
 
     Returns:
-        Dict with ``clusters`` list and summary fields.
+        Dict with ``clusters`` list and summary fields. Each cluster's
+        ``semantic_edges`` and ``structural_only_edges`` partition the unique
+        qualifying edges used by ``avg_similarity``. Semantic participation needs
+        both vectors and positive semantic weight, including when cosine is zero.
+        Cluster mode and verdict tiers follow request-wide mode; counts are local.
     """
     start = time.perf_counter()
 
@@ -401,6 +405,7 @@ def find_similar_symbols(
     byte_lens: list[int] = [int(s.get("byte_length", 0) or 0) for s in candidates]
 
     edges: list[tuple[float, int, int]] = []  # (score, a_idx, b_idx)
+    semantic_pairs: set[tuple[int, int]] = set()
     for a_idx, b_idx in pair_set:
         pairs_compared += 1
         a = candidates[a_idx]
@@ -418,16 +423,21 @@ def find_similar_symbols(
         behavioral = _jaccard(callee_sets[a_idx], callee_sets[b_idx])
 
         # Semantic (optional)
+        used_semantic = False
         if mode == "hybrid" and a["id"] in embeddings and b["id"] in embeddings:
             sem = _cosine(embeddings[a["id"]], embeddings[b["id"]])
             sem = max(0.0, sem)  # treat negative cosine as 0 for blending
             non_sem = 0.5 * structural + 0.5 * behavioral
             score = semantic_weight * sem + (1.0 - semantic_weight) * non_sem
+            used_semantic = semantic_weight > 0
         else:
             score = 0.5 * structural + 0.5 * behavioral
 
         if score >= threshold:
             edges.append((score, a_idx, b_idx))
+            if used_semantic:
+                key = (a_idx, b_idx) if a_idx < b_idx else (b_idx, a_idx)
+                semantic_pairs.add(key)
 
     if not edges:
         elapsed = (time.perf_counter() - start) * 1000
@@ -503,6 +513,7 @@ def find_similar_symbols(
 
         # Average similarity across all known intra-cluster pair edges
         sims: list[float] = []
+        semantic_count = 0
         for i_idx in range(len(member_indices)):
             for j_idx in range(i_idx + 1, len(member_indices)):
                 a = member_indices[i_idx]
@@ -510,6 +521,8 @@ def find_similar_symbols(
                 key = (a, b) if a < b else (b, a)
                 if key in pair_score:
                     sims.append(pair_score[key])
+                    if key in semantic_pairs:
+                        semantic_count += 1
         if not sims:
             continue
         avg_sim = sum(sims) / len(sims)
@@ -557,6 +570,8 @@ def find_similar_symbols(
             "size": len(member_indices),
             "avg_similarity": round(avg_sim, 4),
             "mode": mode,
+            "semantic_edges": semantic_count,
+            "structural_only_edges": len(sims) - semantic_count,
             "impact": impact,
             "canonical": {
                 "symbol_id": canonical["id"],
