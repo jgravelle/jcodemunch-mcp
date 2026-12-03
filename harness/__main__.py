@@ -53,7 +53,7 @@ _VERDICT_RE = re.compile(
 #: The row comes from the call, never from printed text: `_Tee` also sees the
 #: raw pytest tail, and a failing test that drove a tier prints these same
 #: lines in its captured stdout. Parsing them would let that echo add a row.
-_CHECK_VERDICTS = ("PASS", "FAIL", "SKIP")
+_CHECK_VERDICTS = ("PASS", "FAIL", "SKIP", "NOT MEASURED")
 
 
 def _check_line(cid: str, verdict: str, detail: str = "") -> str:
@@ -69,6 +69,20 @@ def _check(cid: str, passed: "bool | None", detail: str = "") -> None:
     record = getattr(sys.stdout, "record_check", None)
     if record is not None:
         record(cid, verdict, line[len(f"{cid:<40} {verdict}") :].strip())
+    print(line)
+
+
+def _not_measured(cid: str, reason: str) -> None:
+    """Print and record a gate this run did not measure: never PASS, never a zero.
+
+    The row sits in the check table with the verdict NOT MEASURED, so a reader
+    of PASS rows cannot count it as met and a reader of FAIL rows does not
+    count it as failed (`coverage.min` under `--no-coverage`, i1802).
+    """
+    line = f"{cid:<40} NOT MEASURED  {' '.join(str(reason).split())}"
+    record = getattr(sys.stdout, "record_check", None)
+    if record is not None:
+        record(cid, "NOT MEASURED", " ".join(str(reason).split()).replace("|", "/"))
     print(line)
 
 
@@ -1037,11 +1051,21 @@ def tier_fast(result: dict) -> bool:
     return ok
 
 
-def tier_full(result: dict) -> bool:
+def tier_full(result: dict, coverage: bool = True) -> bool:
+    """All of tests/. `coverage=False` (`--no-coverage`) runs it uninstrumented.
+
+    ⚠ Only for legs where another leg gates the same Floor: each full leg checks
+    `coverage.min` for itself and nothing combines them, so the windows 3.10 and
+    3.11 legs (C tracer, F-38) drop it while six legs keep it
+    (`tests/test_full_tier_no_coverage.py`).
+    """
     t0 = time.perf_counter()
     cov = T.floor("coverage.min")
     warm_ok = warm_assets()
-    print(f"== full tier: tests/ with --cov-fail-under={cov}")
+    if coverage:
+        print(f"== full tier: tests/ with --cov-fail-under={cov}")
+    else:
+        print("== full tier: tests/ without coverage (--no-coverage)")
     # ⚠⚠ **Coverage's C tracer was ~40% of this tier's wall clock (#740).** The
     # measurement is `docs/harness/FINDINGS.md` F-32, written from
     # `.claude/state/evidence/740_measurement.json` and not restated here -- an
@@ -1081,9 +1105,11 @@ def tier_full(result: dict) -> bool:
             "--tb=short",
             "-o",
             f"faulthandler_timeout={FAULTHANDLER_TIMEOUT_SECONDS}",
-            "--cov=src",
-            "--cov-report=term",
-            f"--cov-fail-under={cov}",
+            *(
+                ["--cov=src", "--cov-report=term", f"--cov-fail-under={cov}"]
+                if coverage
+                else []
+            ),
         ],
         env=cov_env,
         echo=_ProgressEcho(),
@@ -1102,9 +1128,14 @@ def tier_full(result: dict) -> bool:
             print(ln)
         _annotate_failure("full tier: pytest", out)
         _record_failure_report(out)
-    m = re.search(r"^TOTAL\s+\d+\s+\d+\s+(\d+)%", out, re.M)
+    m = re.search(r"^TOTAL\s+\d+\s+\d+\s+(\d+)%", out, re.M) if coverage else None
     cov_obs = int(m.group(1)) if m else None
-    if cov_obs is not None:
+    if not coverage:
+        _not_measured(
+            "coverage.min",
+            "--no-coverage: this leg ran uninstrumented; the Floor is gated on the legs that measure it",
+        )
+    elif cov_obs is not None:
         print(T.verdict_line("coverage.min", cov_obs))
     sid = _skips_floor_id()
     print(T.verdict_line(sid, summ["skipped"]))
@@ -1317,11 +1348,18 @@ def main(argv: list[str] | None = None) -> int:
         "removes FILE on a run with none",
     )
     ap.add_argument(
+        "--no-coverage",
+        action="store_true",
+        help="full: run tests/ without coverage; coverage.min reports NOT MEASURED",
+    )
+    ap.add_argument(
         "--annotate",
         action="store_true",
         help="print a ::error annotation for every FAIL verdict",
     )
     a = ap.parse_args(argv)
+    if a.no_coverage and a.command != "full":
+        ap.error("--no-coverage applies to `full` only")
     if a.results_out and a.command not in ("fast", "full", "bench", "all"):
         ap.error(f"--results-out applies to a tier run, not to `{a.command}`")
     if a.results_out and (
@@ -1403,7 +1441,7 @@ def _dispatch(a) -> int:
     if a.command in ("fast", "all"):
         ok = tier_fast(result) and ok
     if a.command in ("full", "all"):
-        ok = tier_full(result) and ok
+        ok = tier_full(result, coverage=not a.no_coverage) and ok
     if a.command in ("bench", "all"):
         ok = tier_bench(result, offline=a.offline, write_results=a.write_results) and ok
     if a.write_results:
