@@ -92,7 +92,15 @@ jobs:
       - run: uv sync --locked --group dev --extra watch --python ${{ matrix.python-version }}
       - name: Full tier
         shell: bash
-        run: uv run --python ${{ matrix.python-version }} python -m harness full --summary "${RUNNER_TEMP}/summary.md" --annotate ${{ matrix.harness_flags }}
+        run: uv run --python ${{ matrix.python-version }} python -m harness full --summary "${RUNNER_TEMP}/summary.md" --annotate ${{ matrix.harness_flags }} ${{ matrix.os == 'windows-latest' && '--wall-out ${RUNNER_TEMP}/wall/wall.json' || '' }}
+      - name: Hand this windows leg's wall to the median job (i1809)
+        if: always() && matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: wall-windows-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/wall/wall.json
+          if-no-files-found: ignore
+          retention-days: 3
       - if: always()
         shell: bash
         run: cat "${RUNNER_TEMP}/summary.md" >> "$GITHUB_STEP_SUMMARY"
@@ -102,6 +110,44 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --python ${{ matrix.python-version }} python scripts/open_regression_issue.py --summary "${RUNNER_TEMP}/summary.md" --label drift --title-prefix "drift (${{ matrix.os }}, ${{ matrix.python-version }})" --range "${{ github.sha }}"
+
+
+  # The windows suite wall is judged once per run, on the median of the four
+  # windows full legs (J, 2026-12-03, i1809; docs/harness/FINDINGS.md F-38):
+  # a slow runner moves one leg, a slow suite moves all four. Each leg still
+  # fails on its tests, coverage and skips. A leg that wrote no wall (cancelled,
+  # or stopped before the tier ended) fails this job: --expect is the matrix's
+  # windows leg count, asserted by tests/test_windows_wall_median.py.
+  windows-wall:
+    name: "nightly: windows wall (median of 4)"
+    needs: [full]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v5
+        with:
+          pattern: wall-windows-*
+          path: ${{ runner.temp }}/walls
+      - name: Windows suite wall, median of the four legs
+        shell: bash
+        run: python -m harness wall-median --legs "${RUNNER_TEMP}/walls" --expect 4 --summary "${RUNNER_TEMP}/summary.md" --annotate
+      - if: always()
+        shell: bash
+        run: cat "${RUNNER_TEMP}/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Open a drift issue for the windows wall
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/open_regression_issue.py --summary "${RUNNER_TEMP}/summary.md" --label drift --title-prefix "drift (windows wall)" --range "${{ github.sha }}"
 
   bench:
     name: "nightly: bench tier online, fresh corpora"

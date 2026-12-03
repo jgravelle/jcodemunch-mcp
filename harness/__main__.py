@@ -53,7 +53,7 @@ _VERDICT_RE = re.compile(
 #: The row comes from the call, never from printed text: `_Tee` also sees the
 #: raw pytest tail, and a failing test that drove a tier prints these same
 #: lines in its captured stdout. Parsing them would let that echo add a row.
-_CHECK_VERDICTS = ("PASS", "FAIL", "SKIP", "NOT MEASURED")
+_CHECK_VERDICTS = ("PASS", "FAIL", "SKIP", "NOT MEASURED", "REPORTED")
 
 
 def _check_line(cid: str, verdict: str, detail: str = "") -> str:
@@ -84,6 +84,26 @@ def _not_measured(cid: str, reason: str) -> None:
     if record is not None:
         record(cid, "NOT MEASURED", " ".join(str(reason).split()).replace("|", "/"))
     print(line)
+
+
+def _reported(cid: str, detail: str) -> None:
+    """Print and record a measured value that this run does not gate on.
+
+    `suite.full_seconds_ci_windows` on a windows full leg run with
+    `--wall-out` (i1809): the leg reports its wall and `wall-median` judges the
+    run's legs together. Never PASS and never FAIL, so neither a reader of PASS
+    rows nor a reader of FAIL rows counts it as decided here.
+    """
+    detail = " ".join(str(detail).split())
+    record = getattr(sys.stdout, "record_check", None)
+    if record is not None:
+        record(cid, "REPORTED", detail.replace("|", "/"))
+    print(f"{cid:<40} REPORTED  {detail}")
+
+
+#: The one Floor judged across legs. A leg may hand its wall to the aggregate
+#: only for this id; any other leg keeps gating its own wall (i1809).
+WALL_MEDIAN_FLOOR = "suite.full_seconds_ci_windows"
 
 
 class _Tee:
@@ -1051,7 +1071,9 @@ def tier_fast(result: dict) -> bool:
     return ok
 
 
-def tier_full(result: dict, coverage: bool = True) -> bool:
+def tier_full(
+    result: dict, coverage: bool = True, wall_out: "str | None" = None
+) -> bool:
     """All of tests/. `coverage=False` (`--no-coverage`) runs it uninstrumented.
 
     ⚠ Only for legs where another leg gates the same Floor: each full leg checks
@@ -1143,15 +1165,92 @@ def tier_full(result: dict, coverage: bool = True) -> bool:
         ok = False
     wall = time.perf_counter() - t0
     wid = _full_wall_floor_id()
-    print(T.verdict_line(wid, round(wall, 2)))
-    if wall > T.floor(wid):
+    if wall_out is None:
+        print(T.verdict_line(wid, round(wall, 2)))
+        if wall > T.floor(wid):
+            ok = False
+    elif wid != WALL_MEDIAN_FLOOR:
+        # No aggregate judges this Floor, so dropping the leg's gate would leave
+        # its wall judged by nothing. Refuse, and keep the leg's own verdict.
+        _check(
+            "check.wall_out",
+            False,
+            f"--wall-out is for {WALL_MEDIAN_FLOOR} legs only; this leg is judged by {wid}",
+        )
+        print(T.verdict_line(wid, round(wall, 2)))
         ok = False
+    else:
+        # i1809: the windows legs are judged together, on their median, by
+        # `harness wall-median`. This leg reports and does not gate its wall;
+        # tests, coverage and skips above still gate it.
+        Path(wall_out).parent.mkdir(parents=True, exist_ok=True)
+        Path(wall_out).write_text(
+            json.dumps(
+                {
+                    "floor_id": wid,
+                    "wall": round(wall, 2),
+                    "python": platform.python_version(),
+                    "platform": sys.platform,
+                }
+            ),
+            encoding="utf-8",
+        )
+        _reported(
+            wid,
+            f"{round(wall, 2)} s; judged on the median of the run's windows legs by "
+            f"`harness wall-median` (floor {T.get(wid)['comparator']} {T.floor(wid)})",
+        )
     result["tiers"]["full"] = {
         "seconds": round(wall, 2),
         **{k: summ[k] for k in ("passed", "skipped", "failed")},
         "coverage_pct": cov_obs,
     }
     return ok
+
+
+def wall_median(legs_dir: Path, expect: int) -> int:
+    """Judge `WALL_MEDIAN_FLOOR` on the median of the legs' `--wall-out` reports (i1809).
+
+    ⚠ Fails unless exactly `expect` legs reported: a cancelled leg writes
+    nothing, and a median over the survivors would let the slowest leg vanish
+    from the population it was slowest in. No median is printed then, so a
+    reader cannot mistake a partial one for the run's.
+    """
+    import statistics
+
+    reports = []
+    bad = []
+    for f in sorted(legs_dir.rglob("*.json")) if legs_dir.is_dir() else []:
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+            wall = float(rec["wall"])
+            fid = rec["floor_id"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            bad.append(f"{f.name}: {type(exc).__name__}")
+            continue
+        if fid != WALL_MEDIAN_FLOOR:
+            bad.append(f"{f.name}: floor_id {fid}")
+            continue
+        reports.append((f.parent.name or f.name, rec.get("python", "?"), wall))
+    for name, py, wall in reports:
+        _reported(WALL_MEDIAN_FLOOR, f"{name} (python {py}): {wall} s")
+    if bad:
+        _check("check.wall_reports", False, "unreadable or foreign: " + "; ".join(bad))
+        return 1
+    if len(reports) != expect:
+        _check(
+            "check.wall_legs",
+            False,
+            f"{len(reports)} of {expect} legs reported; a leg that did not report "
+            "(cancelled or failed before the tier ended) leaves no median to judge",
+        )
+        return 1
+    _check("check.wall_legs", True, f"{len(reports)} of {expect} legs reported")
+    med = round(statistics.median(w for _, _, w in reports), 2)
+    print(T.verdict_line(WALL_MEDIAN_FLOOR, med))
+    ok = T.passes(WALL_MEDIAN_FLOOR, med)
+    print("HARNESS", "PASS" if ok else "FAIL")
+    return 0 if ok else 1
 
 
 def tier_bench(result: dict, *, offline: bool, write_results: bool = False) -> bool:
@@ -1312,6 +1411,7 @@ def main(argv: list[str] | None = None) -> int:
             "thresholds",
             "corpora",
             "warm",
+            "wall-median",
         ],
     )
     ap.add_argument("id", nargs="?")
@@ -1353,11 +1453,32 @@ def main(argv: list[str] | None = None) -> int:
         help="full: run tests/ without coverage; coverage.min reports NOT MEASURED",
     )
     ap.add_argument(
+        "--wall-out",
+        metavar="PATH",
+        help="full, windows legs: write this leg's wall to PATH and report it without gating "
+        "(judged across legs by `wall-median`)",
+    )
+    ap.add_argument(
+        "--legs",
+        metavar="DIR",
+        help="wall-median: directory holding each leg's --wall-out file",
+    )
+    ap.add_argument(
+        "--expect",
+        type=int,
+        metavar="N",
+        help="wall-median: the number of legs that must have reported",
+    )
+    ap.add_argument(
         "--annotate",
         action="store_true",
         help="print a ::error annotation for every FAIL verdict",
     )
     a = ap.parse_args(argv)
+    if a.wall_out and a.command != "full":
+        ap.error("--wall-out applies to `full` only")
+    if a.command == "wall-median" and (not a.legs or a.expect is None):
+        ap.error("wall-median needs --legs and --expect")
     if a.no_coverage and a.command != "full":
         ap.error("--no-coverage applies to `full` only")
     if a.results_out and a.command not in ("fast", "full", "bench", "all"):
@@ -1420,6 +1541,8 @@ def _dispatch(a) -> int:
         bad = C.verify()
         print("mismatches:", bad or "none")
         return 1 if bad else 0
+    if a.command == "wall-median":
+        return wall_median(Path(a.legs), a.expect)
     if a.command == "check":
         if a.id:
             ok, _ = check(a.id, stamp=a.stamp, explicit=True)
@@ -1441,7 +1564,7 @@ def _dispatch(a) -> int:
     if a.command in ("fast", "all"):
         ok = tier_fast(result) and ok
     if a.command in ("full", "all"):
-        ok = tier_full(result, coverage=not a.no_coverage) and ok
+        ok = tier_full(result, coverage=not a.no_coverage, wall_out=a.wall_out) and ok
     if a.command in ("bench", "all"):
         ok = tier_bench(result, offline=a.offline, write_results=a.write_results) and ok
     if a.write_results:

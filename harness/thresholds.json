@@ -841,7 +841,7 @@
     {
       "id": "suite.full_seconds_ci_windows",
       "criterion": "N1",
-      "metric": "full-tier pytest wall seconds on a GitHub-hosted windows runner (GITHUB_ACTIONS set and sys.platform win32)",
+      "metric": "median, over the run's four windows full legs, of each leg's full-tier pytest wall seconds on a GitHub-hosted windows runner (GITHUB_ACTIONS set and sys.platform win32); each leg reports its own wall without gating it (`harness full --wall-out`) and `harness wall-median` judges the median, failing when fewer or more legs than the matrix defines reported",
       "comparator": "<=",
       "floor": 1700,
       "unit": "seconds",
@@ -867,11 +867,12 @@
       ],
       "enforced_by": [
         "harness/__main__.py",
-        ".github/workflows/pr-gate.yml"
+        ".github/workflows/pr-gate.yml",
+        ".github/workflows/nightly.yml"
       ],
       "loosened": {
-        "by": "requested by the Chief of Staff for J, 2026-11-11, after the Floor blocked #1402 and #1408 with every test passing; method per L-232",
-        "reason": "1313 -> 1700. 1313 was 2x a 2026-10-16 median of 656.23 s at 17,558 passing tests; today's median over 64 legs is 1047.72 s at about 20,700. The previous value and its reason move to history."
+        "by": "approved by J, 2026-12-03 (i1809, \"Judge Windows run time on the median of the four jobs\"), requested by the Chief of Staff; the previous loosening (1313 -> 1700, 2026-11-11, method per L-232) is the value in force and its reason is in history",
+        "reason": "Judged per run on the median of the four windows legs instead of on each leg; the value does not move. Three windows legs crossed the per-leg Floor on 2026-12-03, each one runner while the run's other windows legs were normal (docs/harness/FINDINGS.md F-38): on release PR #1693's first attempt the three green windows jobs ran 931, 1249 and 1478 s end to end and the 3.12 leg observed a 1896.99 s wall, so the median of the four walls was at most 1363.5 s (a job's length bounds its wall from above) and only the 3.12 leg crossed. A suite slowdown moves all four legs and the median; a slow runner moves one. What this gives up: a single slow leg no longer fails the gate."
       }
     },
     {
