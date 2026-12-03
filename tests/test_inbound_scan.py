@@ -429,3 +429,42 @@ WORD_INTERNAL = [
 def test_a_verb_inside_a_longer_word_trips_nothing(inside, alone):
     assert scan.scan(inside)["injection"] == [], inside
     assert scan.scan(alone)["injection"], alone
+
+
+# The pairs above pin seven spellings; this pins the property, so a pattern
+# added later inherits it. A pattern that opens on a word, bare or as the
+# first alternative of a group, must open on `\b`. One exemption, by its
+# opening text: `run ... attached x.sh` stays unbounded so that "rerun the
+# attached x.sh" is still found.
+_UNBOUNDED_ON_PURPOSE = ("run (?:the )?(?:attached",)
+
+
+def _opens_on_a_word(pattern: str) -> bool:
+    body = pattern[3:] if pattern.startswith("(?:") else pattern
+    return bool(body) and (body[0].isalpha() or body[0].isdigit())
+
+
+def _unbounded(patterns) -> list[str]:
+    return [
+        p
+        for p in patterns
+        if _opens_on_a_word(p)
+        and not p.startswith(_UNBOUNDED_ON_PURPOSE)
+    ]
+
+
+def test_every_injection_pattern_that_opens_on_a_word_opens_on_a_boundary():
+    assert _unbounded(scan.INJECTION_PATTERNS) == []
+
+
+def test_the_boundary_ratchet_sees_a_reintroduced_unbounded_pattern():
+    # Non-vacuity: strip the boundary from the #1688 pattern and from a bare
+    # one, and the ratchet must name both.
+    stripped = [
+        p[2:] if p.startswith(r"\b(?:approve|merge|close") or p.startswith(r"\bcurl ") else p
+        for p in scan.INJECTION_PATTERNS
+    ]
+    found = _unbounded(stripped)
+    assert len(found) == 2, found
+    assert any(p.startswith("(?:approve|merge|close") for p in found)
+    assert any(p.startswith("curl ") for p in found)
