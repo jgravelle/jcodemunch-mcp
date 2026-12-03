@@ -31,7 +31,7 @@ from typing import Optional
 
 from ..parser.imports import specifier_stem
 from ..storage import IndexStore
-from ._git_history import churn_is_measurable, history_coverage
+from ._git_history import history_coverage, history_coverage_is_complete
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from ._utils import resolve_repo
 from .get_dependency_graph import _build_adjacency
@@ -484,12 +484,13 @@ def get_tectonic_map(
                 # would RESCALE it: one co-change in three commits scores 1.0
                 # like four hundred in full history. Withheld and NAMED in the
                 # answer (never `_meta`, which a default install strips).
-                if churn_is_measurable(index.source_root, days):
+                coverage = history_coverage(index.source_root, days)
+                if history_coverage_is_complete(coverage):
                     temporal = _temporal_edges(index.source_root, source_files, days)
                     if temporal:
                         signals_used.append("temporal")
                 else:
-                    signals_withheld["temporal"] = history_coverage(index.source_root, days)
+                    signals_withheld["temporal"] = coverage
         except Exception:
             logger.debug("git availability check failed for tectonic", exc_info=True)
 

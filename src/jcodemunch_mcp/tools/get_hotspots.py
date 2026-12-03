@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 
 
 from ._git_history import (
-    GitHistoryQueryError, attach_history_coverage, churn_is_measurable,
+    GitHistoryQueryError, attach_history_coverage, history_coverage,
+    history_coverage_is_complete,
     history_query_succeeded,
 )
 
@@ -99,7 +100,8 @@ def get_hotspots(
         storage_path:    Optional index storage path override.
 
     Returns:
-        ``{repo, top_n, days, hotspots, git_available, _meta}``
+        ``{repo, top_n, days, hotspots, git_available, churn_measurable, _meta}``
+        Incomplete or unknown windows also include body-level ``git_history``.
         Each entry: ``{symbol_id, name, kind, file, line, cyclomatic,
                        max_nesting, param_count, churn, hotspot_score,
                        assessment}``
@@ -184,10 +186,12 @@ def get_hotspots(
     # small number and exit status 0, so `hotspot_score` collapses toward
     # complexity alone and the ranking looks plausible while measuring nothing.
     # Measured on this repo at ONE commit: shallow 82.2 (B) vs full 75.5 (C).
-    # `churn_measurable` is the honest gate; `_meta.git_history` names why.
+    # `churn_measurable` is the gate; body-level `git_history` names why.
     churn_measurable = True
+    coverage = None
     if git_available and index.source_root:
-        churn_measurable = churn_is_measurable(index.source_root, days)
+        coverage = history_coverage(index.source_root, days)
+        churn_measurable = history_coverage_is_complete(coverage)
 
     result: dict = {
         "repo": f"{owner}/{name}",
@@ -202,8 +206,8 @@ def get_hotspots(
             "confidence_level": "medium" if churn_measurable else "low",
         },
     }
-    if git_available and index.source_root:
-        attach_history_coverage(result, index.source_root, days)
+    if coverage is not None:
+        attach_history_coverage(result, coverage)
     if note:
         result["note"] = note
     return result
