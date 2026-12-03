@@ -2,11 +2,27 @@
 
 ## [Unreleased]
 
+### Group contract dates follow returned provenance categories
+
+`get_group_contracts` read obsolete `commits` and `classification` keys, so it omitted `last_breaking_change` even when provenance returned qualifying history. It now reads `lineage`, `category`, and `date`, returning the first dated `refactor`, `rename`, `revert`, or `feature` row in returned newest-first order and omitting the field when none qualifies. The dormant positional fallback is removed. This legacy field remains a best-effort commit-subject heuristic and may inherit file-level context for single-line symbols. Fixes #1685. Reported by @mmashwani.
+
+The maintained `cl100k_base` schema baseline adds 41 tokens in each full and standard profile arm; core and counter arms are unchanged. The surface-token record and schema-baseline corpus checksum are refreshed.
+
+### Python parameter counts follow declared bindings
+
+`get_symbol_complexity` estimated Python parameters from signature punctuation, so a quoted default could hide later parameters while separators, comments, and trailing commas could add nonexistent ones. Python functions and methods now count recognized identifier-backed declarations from their existing clean parameter subtree, including `self`, `cls`, and each variadic binding. Annotations and default-expression contents add no parameters; unknown, unsupported, or recovered parameter shapes preserve the whole-symbol text estimate. This corrects Python's remaining quoted-parenthesis limitation documented in 1.108.523. Other languages retain the text estimator and its quoted-parenthesis limitation, for example `function f(a=")", b=1) {}`. Corrected Python counts can change similarity grouping and scores, implementation explanations, and mixed-language parity comparisons, including for equivalent declarations whose other language still has an approximate count. Stored counts change for unchanged source, so `PARSER_GENERATION` advances from 40 to 41 and indexes and parse caches refresh through the existing update path. Follow-up to #1663. Fixes #1683. Reported by @mmashwani.
+
+### Similarity clusters disclose their local evidence
+
+`find_similar_symbols` now reports `semantic_edges` and `structural_only_edges` for the unique qualifying edges used in each cluster's average. Request-wide mode and verdict tiers alone did not disclose whether an individual cluster used semantic evidence. Positive semantic weight counts participation even at zero cosine; zero weight remains structural-only. Scores, membership, ordering, vector loading, and token packing are unchanged. Fixes #1679. Reported by @mmashwani.
+
 ### Tectonic results disclose filtered evidence groups
 
 `get_tectonic_map` omitted groups above its pair-expansion caps without saying how much was excluded, and described lexical import keys as shared symbol references. It now returns body-level `evidence_filtering` for successfully evaluated behavioral and temporal channels: `max_group_files`, `largest_group_files` including excluded groups, and upper-cap-only `groups_excluded_by_size`. Temporal sizes use indexed paths; failed, withheld, or unevaluated temporal evidence has no numeric report, while successful empty evaluations report zeros. Behavioral groups remain lowercased imported names and import-specifier stems, including the existing dotted-specifier rule. Caps, edges, scores, and clustering are unchanged. Fixes #1688. Reported by @mmashwani.
 
-The maintained `cl100k_base` capture increases `get_tectonic_map` from 251 to 284 schema tokens (+33). Full and standard schema arms each add 33 tokens; the full non-deferring surface moves from 22,076 to 22,109. Core, counter, and deferred-loading totals are unchanged. Schema and surface records and the schema corpus checksum are refreshed.
+The maintained `cl100k_base` capture increases `get_tectonic_map` from 251 to 284 schema tokens (+33). Full and standard schema arms each add 33 tokens; the full non-deferring surface moves from 22,117 to 22,150. Core, counter, and deferred-loading totals are unchanged. Schema and surface records and the schema corpus checksum are refreshed.
+
+## [1.108.525] - 2026-12-03 - a shallow history is checked where it was cut
 
 ### Fixed - shallow merge coverage and visible churn qualification
 

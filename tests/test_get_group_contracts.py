@@ -1,6 +1,12 @@
 """Tests for get_group_contracts — cross-repo shared-symbol API surface."""
 
+import asyncio
+import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -61,6 +67,125 @@ def _build_group(tmp_path: Path):
     consumer_b_id = _index(consumer_b_src, store)
     invalidate_registry_cache()
     return provider_id, consumer_a_id, consumer_b_id, str(store)
+
+
+def _public_group_history(tmp_path):
+    """Observe the real dispatcher with owned config, index, home, and caches."""
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "config.jsonc").write_text(
+        json.dumps({"context_providers": False, "share_savings": False, "server_output": "raw"}),
+        encoding="utf-8",
+    )
+    cache = tmp_path / "token-cache"
+    existing_cache = os.environ.get("TIKTOKEN_CACHE_DIR")
+    if existing_cache and Path(existing_cache).is_dir():
+        shutil.copytree(existing_cache, cache)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    owned_home = tmp_path / "home"
+    owned_home.mkdir()
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SYSTEMROOT", "WINDIR")
+        if key in os.environ
+    }
+    env.update({
+        "CODE_INDEX_PATH": str(store),
+        "HOME": str(owned_home),
+        "USERPROFILE": str(owned_home),
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "TIKTOKEN_CACHE_DIR": str(cache),
+        "TMPDIR": str(temporary),
+        "TEMP": str(temporary),
+        "TMP": str(temporary),
+    })
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--observe-history", str(tmp_path)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=True, timeout=30,
+    )
+    observation = json.loads(completed.stdout)
+    print(json.dumps(observation, sort_keys=True))
+    return observation
+
+
+def test_group_history_uses_latest_qualifying_date(tmp_path):
+    observation = _public_group_history(tmp_path)
+    contracts = {
+        record["name"]: record
+        for record in observation["result"]["contracts"]
+        if record["exporting_repo"] == observation["provider"]
+    }
+    assert contracts["preferred"]["last_breaking_change"] == "2026-01-03"
+    assert "last_breaking_change" not in contracts["ordinary"]
+
+
+async def _observe_group_history(root):
+    from jcodemunch_mcp.server import call_tool
+
+    provider = root / "provider"
+    provider.mkdir()
+    _write(provider / "pyproject.toml", '[project]\nname = "mylib"\n')
+
+    def write_symbol(name, value):
+        _write(provider / f"{name}.py", f"def {name}(value):\n    option = {value}\n    return value + option\n")
+
+    def git(*args, day=None):
+        env = dict(os.environ)
+        env.update({"GIT_AUTHOR_NAME": "Fixture Author", "GIT_COMMITTER_NAME": "Fixture Author",
+                    "GIT_AUTHOR_EMAIL": "fixture@example.invalid", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"})
+        if day:
+            date = f"2026-01-{day:02}T12:00:00Z"
+            env.update({"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date})
+        return subprocess.run(
+            ["git", *args], cwd=provider, env=env, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    write_symbol("preferred", 1)
+    write_symbol("ordinary", 1)
+    git("add", "--", "pyproject.toml", "preferred.py", "ordinary.py")
+    git("commit", "-q", "-m", "seed provider", day=1)
+    for day, subject in (
+        (2, "rename temporary value"),
+        (3, "add fixture option"),
+        (4, "test fixture note"),
+        (5, "docs fixture note"),
+    ):
+        write_symbol("preferred", day)
+        git("add", "--", "preferred.py")
+        git("commit", "-q", "-m", subject, day=day)
+    for day, subject in ((6, "correct fixture"), (7, "test fixture note"), (8, "docs fixture note")):
+        write_symbol("ordinary", day)
+        git("add", "--", "ordinary.py")
+        git("commit", "-q", "-m", subject, day=day)
+
+    consumers = [root / "consumer_a", root / "consumer_b"]
+    for consumer in consumers:
+        _write(consumer / "pyproject.toml", f'[project]\nname = "{consumer.name}"\n')
+        _write(
+            consumer / "app.py",
+            "from mylib.preferred import preferred\nfrom mylib.ordinary import ordinary\n\n"
+            "def use(value):\n    return preferred(value) + ordinary(value)\n",
+        )
+
+    async def call(name, arguments):
+        response = await call_tool(name, arguments)
+        assert not getattr(response, "isError", False), response
+        content = response.content if hasattr(response, "content") else response
+        payload = json.loads(content[0].text)
+        assert "error" not in payload, payload
+        return payload
+
+    repos = []
+    for repo in [provider, *consumers]:
+        indexed = await call("index_folder", {"path": str(repo), "use_ai_summaries": False})
+        repos.append(indexed["repo"])
+    result = await call("get_group_contracts", {"repos": repos})
+    return {"provider": repos[0], "result": result}
 
 
 class TestGroupContractsHappyPath:
@@ -217,3 +342,8 @@ class TestGroupContractsErrors:
             repos=["foo", "bar"], storage_path=str(tmp_path / "empty"),
         )
         assert "error" in result
+
+
+if __name__ == "__main__":
+    assert sys.argv[1] == "--observe-history"
+    print(json.dumps(asyncio.run(_observe_group_history(Path(sys.argv[2])))))

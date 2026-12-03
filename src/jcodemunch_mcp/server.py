@@ -4814,8 +4814,10 @@ def _build_tools_list(
                 "prefixed or in _internal/ but imported externally — architecture violation), "
                 "'dead_contract' (declared public but unused externally; opt-in), 'version_skew' "
                 "(same name imported via multiple specifier roots — coordination risk). Attaches "
-                "stability score (churn-weighted), last breaking change (from get_symbol_provenance), "
-                "and runtime hits (when traces have been ingested). Pairs with get_cross_repo_map: "
+                "stability score (churn-weighted), runtime hits (when traces have been ingested), and optional "
+                "last_breaking_change: a best-effort commit-subject heuristic selecting the first dated "
+                "refactor/rename/revert/feature row in returned newest-first get_symbol_provenance lineage. "
+                "Omitted when none qualifies; single-line symbols may include file-level context. Pairs with get_cross_repo_map: "
                 "that gives the repo-level edge graph; this zooms in to the symbol-level surface."
             ),
             inputSchema={

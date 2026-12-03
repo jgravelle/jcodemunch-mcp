@@ -1,6 +1,12 @@
 {
-  "current": "1.108.524",
+  "current": "1.108.525",
   "entries": [
+    {
+      "version": "1.108.525",
+      "date": "2026-12-03",
+      "title": "a shallow history is checked where it was cut",
+      "summary": "Churn tools check a shallow clone where it was actually cut. The history-coverage gate behind get_churn_rate, get_hotspots, winnow_symbols and get_tectonic_map now reads the shallow cuts the query reaches, so a deep old merge branch no longer certifies a branch truncated inside the window, and a genuine recent root no longer raises a false alarm. No re-index is needed."
+    },
     {
       "version": "1.108.524",
       "date": "2026-12-03",

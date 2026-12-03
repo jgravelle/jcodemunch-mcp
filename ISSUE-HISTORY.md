@@ -3752,3 +3752,9 @@ The 1.108.520 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.521 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.521):** **a plain Scala import names its member** (L-383): `import a.b.C` records `C`, every comma clause is an edge, and a `plan_refactoring` move writes only the imports the file wrote (`PARSER_GENERATION` 39); each release also carries a Claude Desktop bundle. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-03, release 1.108.525)
+
+The 1.108.522 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.522):** **an sdist ships only what it names** (L-395): an sdist built under a parent folder the `.gitignore` names (`var`, `build`, `lib`, `.worktrees`) shipped every gitignored file; an `only-include` allowlist and restated excludes stop it, and a test builds from a `var/` parent. Full text: `CHANGELOG.md`.
