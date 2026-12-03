@@ -3764,3 +3764,9 @@ The 1.108.522 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.523 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.523):** **a count reads what it names** (#1665, #1661, #1663): Git history readers keep literal filenames; `winnow_symbols` gives each churn criterion its own window; parameter counts see past nested parentheses (`PARSER_GENERATION` 40). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-03, release 1.108.527)
+
+The 1.108.524 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.524):** **a partial history is not reported as the whole** (#1673, #1667): a failed `git log` is an error, not zero churn; `get_symbol_provenance` names no origin past its commit cap. Full text: `CHANGELOG.md`.

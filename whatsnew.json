@@ -1,6 +1,12 @@
 {
-  "current": "1.108.526",
+  "current": "1.108.527",
   "entries": [
+    {
+      "version": "1.108.527",
+      "date": "2026-12-03",
+      "title": "a capped answer says what the cap left out",
+      "summary": "A capped answer says what the cap left out. get_tectonic_map reports how many behavioral and temporal groups its size caps excluded, and the size of the largest group it saw. find_similar_symbols reports which selection and output limits applied to its result, so a small or empty answer says whether a cap shaped it."
+    },
     {
       "version": "1.108.526",
       "date": "2026-12-03",

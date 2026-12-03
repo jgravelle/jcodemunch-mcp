@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.527] - 2026-12-03 - a capped answer says what the cap left out
+
 ### Similarity results disclose applied limits
 
 `find_similar_symbols` now reports body-level `selection_limits` and `output_limits` on every successful response, including empty results. The facts distinguish encountered group slices, contact with the existing pair ceiling, and clusters omitted by each output stage. They come from the existing selection and packing passes; no additional scan is performed. Pair-cap contact does not imply omitted pairs, and no-contact results do not establish exhaustive coverage. Selected pairs, scores, cluster ordering, and the first-cluster token-budget exception are unchanged. Fixes #1691. Reported by @mmashwani.
