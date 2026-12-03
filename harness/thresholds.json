@@ -454,12 +454,12 @@
       "criterion": "N1",
       "metric": "timeout-minutes on the test.yml test job",
       "comparator": "<=",
-      "floor": 32,
+      "floor": 35,
       "unit": "minutes",
       "set_at": {
-        "commit": "738fa13f",
-        "date": "2026-11-11",
-        "reason": "The full job's timeout must exceed `suite.full_seconds_ci_windows` (1700 s, 28.3 min) plus setup, or a slow leg is killed before the wall Floor can give a verdict (F-38). 32 min = the Floor plus about three minutes of checkout, uv install and sync, rounded up."
+        "commit": "0a11ee06",
+        "date": "2026-12-03",
+        "reason": "Two windows-latest 3.11 legs of the PR gate were cancelled at the 32-minute limit on 2026-12-03 (jobs 144010300805 and 144295917047, release PRs #1678 and #1687), each job 1931 to 1937 s long with its last progress line at 99%, so they wrote no summary and no verdict. Across 79 green windows legs of the 20 most recent pr-gate runs the job ran at most 40.4 s longer than the pytest wall the harness observed, and the slowest green wall was 1611.81 s (F-38). 35 min leaves a leg up to about 2060 s of pytest a summary with its verdict; it does not move `suite.full_seconds_ci_windows`, so such a leg still fails that Floor, by name."
       },
       "measured": null,
       "history": [
@@ -474,6 +474,12 @@
           "commit": "f748af83",
           "date": "2026-10-16",
           "reason": "The full job's timeout must exceed `suite.full_seconds_ci_windows` (1313 s, 21.9 min) plus setup, or a slow leg is killed before the wall Floor can give a verdict: two of F-38's four occurrences were timeouts with no verdict. 25 min = the Floor plus about three minutes of checkout, uv install and sync."
+        },
+        {
+          "floor": 32,
+          "commit": "738fa13f",
+          "date": "2026-11-11",
+          "reason": "The full job's timeout must exceed `suite.full_seconds_ci_windows` (1700 s, 28.3 min) plus setup, or a slow leg is killed before the wall Floor can give a verdict (F-38). 32 min = the Floor plus about three minutes of checkout, uv install and sync, rounded up."
         }
       ],
       "enforced_by": [
@@ -481,8 +487,8 @@
         "tests/test_standard_invariants.py::test_ci_timeout_matches_threshold"
       ],
       "loosened": {
-        "by": "follows the windows wall Floor, 2026-11-11",
-        "reason": "25 -> 32: raised with `suite.full_seconds_ci_windows` (1313 -> 1700 s) so the job timeout stays above the wall Floor plus setup."
+        "by": "requested by the Chief of Staff, 2026-12-03, after two cancelled windows 3.11 legs on release PRs",
+        "reason": "32 -> 35: a stopgap so a slow windows leg ends with a verdict instead of a cancellation. The previous value and its reason move to history."
       }
     },
     {
