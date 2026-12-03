@@ -868,6 +868,7 @@ def _parse_file_within_budget(content: str, filename: str, language: str, source
 
     # Track the tree for call reference extraction (custom parsers may return it)
     root_node: Any = None
+    python_parameter_counts: Optional[dict[int, int]] = {} if language == "python" else None
 
     if language == "cpp":
         symbols, root_node = _parse_cpp_symbols(source_bytes, filename)
@@ -983,7 +984,9 @@ def _parse_file_within_budget(content: str, filename: str, language: str, source
         symbols = _parse_json_symbols(source_bytes, filename)
     else:
         spec = LANGUAGE_REGISTRY[language]
-        symbols = _parse_with_spec(source_bytes, filename, language, spec)
+        symbols = _parse_with_spec(
+            source_bytes, filename, language, spec, python_parameter_counts
+        )
         # _parse_with_spec calls _extract_call_references internally
         root_node = None  # already handled inside _parse_with_spec
 
@@ -1002,7 +1005,9 @@ def _parse_file_within_budget(content: str, filename: str, language: str, source
         symbols = _settle_assigned_members(symbols)
 
     # Disambiguate overloaded symbols + compute complexity in a single pass
-    symbols = _disambiguate_and_compute_complexity(symbols, source_bytes)
+    symbols = _disambiguate_and_compute_complexity(
+        symbols, source_bytes, python_parameter_counts
+    )
 
     return symbols
 
@@ -1012,6 +1017,7 @@ def _parse_with_spec(
     filename: str,
     language: str,
     spec: LanguageSpec,
+    python_parameter_counts: Optional[dict[int, int]] = None,
 ) -> list[Symbol]:
     """Parse source bytes using one language spec."""
     try:
@@ -1030,7 +1036,8 @@ def _parse_with_spec(
     ct = _CALL_NODE_TYPES.get(language)
     calls: list[tuple[int, str]] = [] if ct else []
     _walk_tree(tree.root_node, spec, source_bytes, filename, language, symbols, None,
-               call_types=ct, calls=calls if ct else None)
+               call_types=ct, calls=calls if ct else None,
+               python_parameter_counts=python_parameter_counts)
 
     # Attribute collected call sites to enclosing symbols (cheap — no AST walk)
     if calls:
@@ -1311,6 +1318,56 @@ def _parse_cpp_symbols(source_bytes: bytes, filename: str) -> tuple[list[Symbol]
     return cpp_symbols, cpp_tree
 
 
+def _python_parameter_count(node) -> Optional[int]:
+    """Count supported declared bindings, or leave the whole symbol to the estimator."""
+    parameters = node.child_by_field_name("parameters")
+    if (
+        parameters is None or parameters.type != "parameters"
+        or parameters.is_missing or parameters.has_error
+    ):
+        return None
+
+    count = 0
+    for parameter in parameters.named_children:
+        parse_budget.checkpoint()
+        if parameter.is_missing or parameter.has_error:
+            return None
+        if parameter.type in ("positional_separator", "keyword_separator", "comment"):
+            continue
+        if parameter.type in ("identifier", "list_splat_pattern", "dictionary_splat_pattern"):
+            binding = parameter
+        elif parameter.type in ("default_parameter", "typed_default_parameter"):
+            binding = parameter.child_by_field_name("name")
+            if parameter.child_by_field_name("value") is None:
+                return None
+            if (
+                parameter.type == "typed_default_parameter"
+                and parameter.child_by_field_name("type") is None
+            ):
+                return None
+            if binding is None or binding.type != "identifier":
+                return None
+        elif parameter.type == "typed_parameter":
+            annotation = parameter.child_by_field_name("type")
+            children = [child for child in parameter.named_children if child.type != "comment"]
+            # The grammar puts one binding before the separately fielded type.
+            if annotation is None or len(children) != 2 or children[1] != annotation:
+                return None
+            binding = children[0]
+        else:
+            return None
+
+        if binding.type in ("list_splat_pattern", "dictionary_splat_pattern"):
+            children = [child for child in binding.named_children if child.type != "comment"]
+            if len(children) != 1:
+                return None
+            binding = children[0]
+        if binding.type != "identifier" or binding.is_missing:
+            return None
+        count += 1
+    return count
+
+
 def _walk_tree(
     node,
     spec: LanguageSpec,
@@ -1326,6 +1383,7 @@ def _walk_tree(
     parent_is_container: bool = False,
     adopted: tuple = (),
     qualified_records: Optional[dict] = None,
+    python_parameter_counts: Optional[dict[int, int]] = None,
 ):
     """Recursively walk the AST and extract symbols.
 
@@ -1429,6 +1487,14 @@ def _walk_tree(
                 symbol = qualified
             if symbol:
                 symbols.append(symbol)
+                if (
+                    python_parameter_counts is not None
+                    and language == "python" and node.type == "function_definition"
+                ):
+                    parameter_count = _python_parameter_count(node)
+                    if parameter_count is not None:
+                        # The list retains this exact instance through ID disambiguation.
+                        python_parameter_counts[id(symbol)] = parameter_count
                 # #823: `typedef int A, B;` binds N names and the node yields
                 # one symbol. The others are that symbol under each remaining
                 # declarator's name -- the DECLARATION's bytes for every name,
@@ -1730,6 +1796,7 @@ def _walk_tree(
                 next_parent, local_scope_parts, next_class_scope_depth,
                 call_types, calls, next_is_container, accessors,
                 qualified_records,
+                python_parameter_counts=python_parameter_counts,
             )
             if accessors:
                 _kotlin_cover_adopted(symbols, before, child, accessors[-1], source_bytes)
@@ -1750,6 +1817,7 @@ def _walk_tree(
                 calls,
                 next_is_container,
                 qualified_records=qualified_records,
+                python_parameter_counts=python_parameter_counts,
             )
 
     # #835: at the ROOT, once the whole tree is walked, so every caller of
@@ -6823,7 +6891,8 @@ _CALLABLE_KINDS = frozenset({"function", "method"})
 
 
 def _disambiguate_and_compute_complexity(
-    symbols: list[Symbol], source_bytes: bytes
+    symbols: list[Symbol], source_bytes: bytes,
+    python_parameter_counts: Optional[dict[int, int]] = None,
 ) -> list[Symbol]:
     """Disambiguate overloads + compute complexity in a single pass.
 
@@ -6859,6 +6928,12 @@ def _disambiguate_and_compute_complexity(
         if sym.kind in _CALLABLE_KINDS and sym.byte_length > 0:
             body = source_bytes[sym.byte_offset:sym.byte_offset + sym.byte_length].decode("utf-8", errors="replace")
             sym.cyclomatic, sym.max_nesting, sym.param_count = compute_complexity(body, sym.signature)
+            parameter_count = (
+                python_parameter_counts.get(id(sym))
+                if python_parameter_counts is not None else None
+            )
+            if parameter_count is not None:
+                sym.param_count = parameter_count
         result.append(sym)
 
     if renumbered:
