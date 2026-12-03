@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Extraction caller counts require callable use
+
+`get_extraction_candidates` counted an importing file whenever its text contained the function's name, so an unused import or mention could satisfy the caller threshold and inflate the score. It now matches syntactic uses, including module-level calls and recorded aliases from imports of the target provider. Python also counts bare decorators and callable references passed directly as positional or keyword call arguments; the other supported languages count recorded call nodes. Passing a reference does not prove that the receiving function invokes it. Whole-file collection uses the existing parser and parse budget without changing stored call references. Unavailable importers are excluded from caller counts. Body-level `call_analysis.unavailable_files` lists at most 20 files in path order, with `unavailable_files_total` and `unavailable_files_truncated` preserving the full count and reporting whether records were omitted. This prevents widely imported unsupported files from producing an unbounded diagnostic list. `complete` reports collector availability for every relevant file, not exhaustive language recognition or proven runtime dispatch. Supported callers remain eligible when other importers are unavailable. Call collection supports Python, JavaScript, TypeScript/TSX, Go, Rust, Java, Ruby, and C#; other languages and embedded hosts remain unavailable. Fixes #1681. Reported by @mmashwani.
+
 ## [1.108.527] - 2026-12-03 - a capped answer says what the cap left out
 
 ### Similarity results disclose applied limits
