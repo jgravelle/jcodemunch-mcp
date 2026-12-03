@@ -75,18 +75,46 @@ class TestGetSymbolComplexity:
         assert result["param_count"] == 3
 
     @pytest.mark.parametrize(
-        ("filename", "source"),
+        ("filename", "source", "expected_params"),
         [
-            ("nested.py", "def sample(first=(1, 2), second=2):\n    return second\n"),
+            ("nested.py", "def sample(first=(1, 2), second=2):\n    return second\n", 2),
             (
                 "callback.ts",
                 "function sample(first: (value: number) => number, second: number): number { return second; }",
+                2,
             ),
-            ("literal.py", 'def sample(first, second="("):\n    return second\n'),
+            ("literal.py", 'def sample(first, second="("):\n    return second\n', 2),
+            ("closing.py", 'def sample(first=")", second=2):\n    return second\n', 2),
+            (
+                "separators.py",
+                "def sample(\n"
+                "    first,  # positional, only\n"
+                "    /,\n"
+                "    second,\n"
+                "    *,\n"
+                "    third,\n"
+                "):\n"
+                "    return third\n",
+                3,
+            ),
+            (
+                "typed.py",
+                'def sample(first: str = ")", *rest: int, **extra: int):\n    return first\n',
+                3,
+            ),
+            (
+                "literal.ts",
+                'function sample(first: string, second: string = "("): string { return second; }',
+                2,
+            ),
         ],
-        ids=["python-tuple-default", "typescript-callback", "python-literal-open-parenthesis"],
+        ids=[
+            "python-tuple-default", "typescript-callback", "python-literal-open-parenthesis",
+            "python-literal-close-parenthesis", "python-separators-comments-trailing-comma",
+            "python-typed-default-and-variadics", "typescript-literal-open-parenthesis",
+        ],
     )
-    def test_counts_parameters_after_nested_parentheses(self, tmp_path, filename, source):
+    def test_counts_parameters_after_nested_parentheses(self, tmp_path, filename, source, expected_params):
         src = tmp_path / "src"
         src.mkdir()
         (src / filename).write_text(source, encoding="utf-8")
@@ -98,7 +126,7 @@ class TestGetSymbolComplexity:
         result = get_symbol_complexity(
             repo=indexed["repo"], symbol_id=symbol["id"], storage_path=store,
         )
-        assert result["param_count"] == 2
+        assert result["param_count"] == expected_params
 
     def test_missing_repo_returns_error(self, tmp_path):
         result = get_symbol_complexity(
