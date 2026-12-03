@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from jcodemunch_mcp.tools.winnow_symbols import winnow_symbols
@@ -47,6 +51,102 @@ def _build_repo(tmp_path):
     r = index_folder(str(src), use_ai_summaries=False, storage_path=str(store))
     assert r["success"] is True
     return r["repo"], str(store)
+
+
+@pytest.fixture
+def churn_history(tmp_path, monkeypatch):
+    """Seven-day counts: old_only=0, recent=1; 90-day counts: 1 and 3."""
+    src = tmp_path / "src"
+    src.mkdir()
+    store = tmp_path / "store"
+    hooks = tmp_path / "empty-hooks"
+    hooks.mkdir()
+    for key in tuple(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    now = datetime.now(timezone.utc)
+
+    def git(*args, days_ago=None):
+        env = os.environ.copy()
+        if days_ago is not None:
+            timestamp = (now - timedelta(days=days_ago)).isoformat()
+            env["GIT_AUTHOR_DATE"] = timestamp
+            env["GIT_COMMITTER_DATE"] = timestamp
+        subprocess.run(
+            [
+                "git", "-c", "user.name=Winnow Test",
+                "-c", "user.email=winnow@example.invalid",
+                "-c", f"core.hooksPath={hooks}", "-c", "commit.gpgsign=false",
+                *args,
+            ],
+            cwd=src, env=env, check=True, capture_output=True, text=True,
+        )
+
+    git("init")
+    (src / "old_only.py").write_text("def old_only():\n    return 1\n")
+    (src / "recent.py").write_text("def recent():\n    return 1\n")
+    git("add", ".")
+    git("commit", "-m", "Add both files", days_ago=40)
+    (src / "recent.py").write_text("def recent():\n    return 2\n")
+    git("add", ".")
+    git("commit", "-m", "Update recent file", days_ago=20)
+    (src / "recent.py").write_text("def recent():\n    return 3\n")
+    git("add", ".")
+    git("commit", "-m", "Update recent file again", days_ago=1)
+    indexed = index_folder(str(src), use_ai_summaries=False, storage_path=str(store))
+    assert indexed["success"] is True
+    return indexed["repo"], str(store)
+
+
+class TestWinnowChurnWindows:
+    def test_default_query_leaves_churn_unmeasured(self, churn_history):
+        repo, store = churn_history
+        out = winnow_symbols(repo=repo, criteria=[], storage_path=store)
+        assert {r["file"]: r["churn"] for r in out["results"]} == {
+            "old_only.py": 0, "recent.py": 0,
+        }
+
+    def test_explicit_window_filters_and_displays_recent_churn(self, churn_history):
+        repo, store = churn_history
+        out = winnow_symbols(
+            repo=repo,
+            criteria=[{"axis": "churn", "op": ">", "value": 0, "window_days": 7}],
+            rank_by="churn",
+            storage_path=store,
+        )
+        assert [(r["file"], r["churn"]) for r in out["results"]] == [("recent.py", 1)]
+
+    def test_mixed_windows_filter_independently_and_display_widest_churn(self, churn_history):
+        repo, store = churn_history
+        out = winnow_symbols(
+            repo=repo,
+            criteria=[
+                {"axis": "churn", "op": ">", "value": 0, "window_days": 90},
+                {"axis": "churn", "op": "==", "value": 0, "window_days": 7},
+            ],
+            rank_by="churn",
+            storage_path=store,
+        )
+        assert [(r["file"], r["churn"]) for r in out["results"]] == [("old_only.py", 1)]
+
+    @pytest.mark.parametrize(
+        "criteria",
+        [[], [{"axis": "churn", "op": ">", "value": 0}]],
+        ids=["no-churn-criteria", "omitted-churn-window"],
+    )
+    def test_churn_ranking_defaults_to_90_days(self, churn_history, criteria):
+        repo, store = churn_history
+        out = winnow_symbols(
+            repo=repo,
+            criteria=criteria,
+            rank_by="churn",
+            storage_path=store,
+        )
+        assert [(r["file"], r["churn"]) for r in out["results"]] == [
+            ("recent.py", 3), ("old_only.py", 1),
+        ]
 
 
 class TestWinnowValidation:

@@ -32,6 +32,7 @@ from typing import Optional
 from ..parser.imports import specifier_stem
 from ..storage import IndexStore
 from ._git_history import churn_is_measurable, history_coverage
+from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from ._utils import resolve_repo
 from .get_dependency_graph import _build_adjacency
 
@@ -108,10 +109,8 @@ def _temporal_edges(source_root: str, source_files: frozenset, days: int = 90) -
     Uses a single `git log --name-only` pass, then counts co-occurrence
     per commit for all file pairs.
 
-    ⚠⚠ (#667) `--format=format:COMMIT_SEP`, never `--format=COMMIT_SEP`: git
-    reads a bare `--format=` value as a pretty-format NAME unless it holds a
-    `%` placeholder, answered `fatal: invalid --pretty format`, and this
-    signal returned `{}` on every repository from the tool's first commit.
+    The shared NUL framing keeps commit boundaries separate from literal
+    pathname data, including names Git would quote for display.
     ⚠ `--relative`: `--name-only` prints paths from the git TOP LEVEL, the
     index holds them from `source_root`, and an index rooted in a
     subdirectory would miss every name and return `{}` by a second route.
@@ -119,31 +118,27 @@ def _temporal_edges(source_root: str, source_files: frozenset, days: int = 90) -
     exactly like a repository with no co-changes.
     """
     try:
+        # Signature diagnostics are unrelated stdout, not pathname records.
         r = subprocess.run(
-            ["git", "log", f"--since={days} days ago", "--relative", "--name-only", "--format=format:COMMIT_SEP"],
-            cwd=source_root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            ["git", "log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT],
+            cwd=source_root, capture_output=True,
             timeout=60, stdin=subprocess.DEVNULL,
         )
         if r.returncode != 0:
             logger.warning(
                 "tectonic temporal signal unavailable: git log exited %s in %s: %s",
-                r.returncode, source_root, (r.stderr or "").strip()[:500],
+                r.returncode, source_root, r.stderr.decode("utf-8", errors="replace").strip()[:500],
             )
             return {}
-        if not r.stdout.strip():
+        if not r.stdout:
             return {}
     except Exception:
         logger.warning("tectonic temporal signal unavailable: git co-churn extraction failed", exc_info=True)
         return {}
 
-    # Parse commits: split on COMMIT_SEP, extract file sets per commit
     pair_counts: dict[tuple[str, str], int] = defaultdict(int)
-    for chunk in r.stdout.split("COMMIT_SEP"):
-        files_in_commit = []
-        for line in chunk.strip().splitlines():
-            line = line.strip().replace("\\", "/")
-            if line and line in source_files:
-                files_in_commit.append(line)
+    for paths in parse_changed_path_commits(r.stdout):
+        files_in_commit = [path for path in paths if path in source_files]
         # Cap: skip huge commits (merges, bulk renames)
         if len(files_in_commit) > 20 or len(files_in_commit) < 2:
             continue

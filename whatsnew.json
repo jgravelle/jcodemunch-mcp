@@ -1,6 +1,12 @@
 {
-  "current": "1.108.522",
+  "current": "1.108.523",
   "entries": [
+    {
+      "version": "1.108.523",
+      "date": "2026-12-02",
+      "title": "a count reads what it names",
+      "summary": "Three counts now read what they name. The Git history readers keep literal filenames, so a file with a non-ASCII name or whitespace no longer reports zero churn in get_hotspots, winnow_symbols and get_tectonic_map. winnow_symbols evaluates each churn criterion over its own window instead of one count floored at 90 days. Parameter counts include parameters after nested parentheses. Every index re-parses once on its next update (PARSER_GENERATION 40)."
+    },
     {
       "version": "1.108.522",
       "date": "2026-12-02",

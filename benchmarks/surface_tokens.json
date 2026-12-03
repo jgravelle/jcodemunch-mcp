@@ -43,7 +43,7 @@
     "deferred_name_tokens": 1084,
     "instructions_tokens": 255,
     "deferring_total": 1339,
-    "non_deferring_total": 22029,
+    "non_deferring_total": 22060,
     "schema_tokens_per_tool": {
       "index_repo": 142,
       "index_folder": 248,
@@ -131,7 +131,7 @@
       "render_diagram": 327,
       "get_project_intel": 271,
       "list_workspaces": 192,
-      "winnow_symbols": 415,
+      "winnow_symbols": 446,
       "set_tool_tier": 118,
       "jcodemunch_guide": 147
     }
