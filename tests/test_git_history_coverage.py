@@ -17,6 +17,7 @@ different states and only the first may be dropped silently.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from datetime import datetime, timedelta, timezone
 
@@ -24,6 +25,7 @@ import pytest
 
 from jcodemunch_mcp.tools import _git_history as gh
 from jcodemunch_mcp.tools.health_radar import compute_radar, diff_radar
+from jcodemunch_mcp.tools.index_folder import index_folder
 
 
 def _git(args, cwd):
@@ -61,11 +63,145 @@ def _env():
     return dict(os.environ)
 
 
-@pytest.fixture(autouse=True)
-def _clear_memo():
-    gh._CACHE.clear()
-    yield
-    gh._CACHE.clear()
+@pytest.fixture
+def merge_histories(tmp_path, monkeypatch):
+    """Two heads share an old cut; only one hides a recent ancestor."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CODE_INDEX_PATH", str(tmp_path / "store"))
+    full = tmp_path / "full"
+    full.mkdir()
+
+    def git(*args, cwd=full, when=None):
+        env = _env()
+        if when is not None:
+            env.update(GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            cwd=cwd, env=env, check=True, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    now = datetime.now(timezone.utc)
+
+    def commit(value, days, parents):
+        (full / "plain.py").write_text(
+            f"def work():\n    value = {value}\n    return value\n", encoding="utf-8",
+        )
+        git("add", "plain.py")
+        args = ["commit-tree", git("write-tree")]
+        for parent in parents:
+            args.extend(["-p", parent])
+        return git(
+            *args, "-m", f"change {value}",
+            when=(now - timedelta(days=days)).isoformat(),
+        )
+
+    root = commit(0, 200, [])
+    old = commit(1, 120, [root])
+    hidden = commit(2, 40, [root])
+    recent = commit(3, 10, [hidden])
+    mixed = commit(4, 1, [old, recent])
+    genuine_root = commit(5, 10, [])
+    sufficient = commit(6, 1, [old, genuine_root])
+    git("update-ref", "refs/heads/mixed", mixed)
+    git("update-ref", "refs/heads/sufficient", sufficient)
+    git("checkout", "-qf", "mixed")
+    shallow = tmp_path / "shallow"
+    git(
+        "clone", "-q", "--depth=2", "--no-single-branch", "--branch=sufficient",
+        full.as_uri(), str(shallow), cwd=tmp_path,
+    )
+    return full, shallow, git, {"hidden": hidden, "genuine_root": genuine_root}
+
+
+def _index_for_churn(path, storage):
+    result = index_folder(
+        str(path), identity_mode="local", use_ai_summaries=False,
+        context_providers=False, storage_path=str(storage),
+    )
+    assert result["success"] is True, result
+    return result["repo"]
+
+
+async def _churn_response(repo):
+    from jcodemunch_mcp.server import call_tool
+
+    response = await call_tool(
+        "get_churn_rate",
+        {"repo": repo, "target": "plain.py", "days": 90},
+    )
+    assert not getattr(response, "isError", False), response
+    return json.loads(response[0].text)
+
+
+@pytest.mark.asyncio
+async def test_mixed_shallow_merge_discloses_incomplete_churn_in_default_output(
+    merge_histories, tmp_path,
+):
+    from jcodemunch_mcp.server import call_tool
+
+    full, shallow, git, commits = merge_histories
+    git("checkout", "-q", "mixed", cwd=shallow)
+    full_window = set(git("log", "--since=90 days ago", "--format=%H").splitlines())
+    visible_window = set(git("log", "--since=90 days ago", "--format=%H", cwd=shallow).splitlines())
+    assert full_window - visible_window == {commits["hidden"]}
+    storage = tmp_path / "store"
+    full_repo = _index_for_churn(full, storage)
+    full_result = await _churn_response(full_repo)
+    shallow_repo = _index_for_churn(shallow, storage)
+    result = await _churn_response(shallow_repo)
+    assert full_result["commits"] == 2, full_result
+    assert "git_history" not in full_result, full_result
+    assert result["commits"] == 1, result
+    assert result.get("git_history", {}).get("complete") is False, result
+
+    full_response = await call_tool("get_hotspots", {"repo": full_repo, "days": 90})
+    assert not getattr(full_response, "isError", False), full_response
+    full_hotspots = json.loads(full_response[0].text)
+    assert full_hotspots["churn_measurable"] is True, full_hotspots
+    assert "git_history" not in full_hotspots, full_hotspots
+
+    shallow_response = await call_tool("get_hotspots", {"repo": shallow_repo, "days": 90})
+    assert not getattr(shallow_response, "isError", False), shallow_response
+    shallow_hotspots = json.loads(shallow_response[0].text)
+    assert shallow_hotspots["churn_measurable"] is False, shallow_hotspots
+    assert shallow_hotspots["git_history"]["complete"] is False, shallow_hotspots
+
+
+@pytest.mark.asyncio
+async def test_recent_genuine_root_does_not_withhold_complete_churn(
+    merge_histories, tmp_path,
+):
+    _, shallow, git, commits = merge_histories
+    marker = shallow / git("rev-parse", "--git-path", "shallow", cwd=shallow)
+    assert commits["genuine_root"] in marker.read_text().splitlines()
+    headers = git("cat-file", "-p", commits["genuine_root"], cwd=shallow).split("\n\n", 1)[0]
+    assert not any(line.startswith("parent ") for line in headers.splitlines())
+    storage = tmp_path / "store"
+    result = await _churn_response(_index_for_churn(shallow, storage))
+    assert result["commits"] > 0, result
+    assert "git_history" not in result, result
+
+
+@pytest.mark.asyncio
+async def test_head_change_recomputes_coverage_without_a_shallow_metadata_change(
+    merge_histories, tmp_path,
+):
+    _, shallow, git, _ = merge_histories
+    marker = shallow / git("rev-parse", "--git-path", "shallow", cwd=shallow)
+    before = (marker.read_bytes(), marker.stat().st_size, marker.stat().st_mtime_ns)
+    repo = _index_for_churn(shallow, tmp_path / "store")
+    sufficient = await _churn_response(repo)
+    assert "git_history" not in sufficient, sufficient
+    git("checkout", "-q", "mixed", cwd=shallow)
+    assert (marker.read_bytes(), marker.stat().st_size, marker.stat().st_mtime_ns) == before
+    mixed = await _churn_response(repo)
+    assert mixed.get("git_history", {}).get("complete") is False, mixed
 
 
 def test_a_full_clone_covers_its_window(tmp_path):
@@ -88,7 +224,6 @@ def test_a_shallow_clone_that_truncates_the_window_is_incomplete(tmp_path):
     assert cov["shallow"] is True
     assert cov["reason"] == "shallow_truncates_window"
     assert cov["remedy"], "an actionable failure must say how to fix it"
-    assert gh.churn_is_measurable(str(dst), 90) is False
 
 
 def test_shallow_but_covering_is_not_flagged(tmp_path):
@@ -124,20 +259,20 @@ def test_unknown_is_never_false(tmp_path):
     cov = gh.history_coverage(str(empty), 90)
     assert cov["complete"] is None, "a repo we cannot read is not a healthy repo"
     assert cov["reason"] == "shallow_state_unknown"
-    # The publish gate collapses unknown to "do not publish".
-    assert gh.churn_is_measurable(str(empty), 90) is False
+    assert "remedy" not in cov
 
 
 def test_disclosure_is_silent_only_when_the_window_is_covered(tmp_path):
     r = _repo(tmp_path / "full", commits=4, span_days=200)
     ok: dict = {}
-    gh.attach_history_coverage(ok, str(r), 90)
+    gh.attach_history_coverage(ok, gh.history_coverage(str(r), 90))
     assert "_meta" not in ok, "a block on every response is one nobody reads"
 
     unknown: dict = {}
     empty = tmp_path / "nope"
     empty.mkdir()
-    gh.attach_history_coverage(unknown, str(empty), 90)
+    gh.attach_history_coverage(unknown, gh.history_coverage(str(empty), 90))
+    assert unknown["git_history"]["complete"] is None
     assert unknown["_meta"]["git_history"]["complete"] is None, (
         "an UNKNOWN must be disclosed too; it is not a clean bill of health"
     )
@@ -256,20 +391,15 @@ def test_parse_iso_returns_none_rather_than_guessing():
         assert gh._parse_iso(junk) is None
 
 
-def test_an_undated_boundary_degrades_it_does_not_lie(monkeypatch, tmp_path):
-    """⚠ With every boundary date unreadable, coverage must be None, not False.
-
-    False would send a user chasing a shallow clone they may not have; None says
-    we could not establish it, which is the truth.
-    """
+def test_an_undated_cut_keeps_its_graph_coverage_and_nullable_date(monkeypatch, tmp_path):
+    """An unreadable informational date does not certify or erase a real cut."""
     src = _repo(tmp_path / "src", commits=4, span_days=300)
     dst = tmp_path / "shallow"
     _git(["clone", "-q", "--depth=1", f"file://{src.as_posix()}", str(dst)], tmp_path)
     if _git(["rev-parse", "--is-shallow-repository"], dst).stdout.strip() != "true":
         pytest.skip("git did not produce a shallow clone here")
     monkeypatch.setattr(gh, "_parse_iso", lambda _s: None)
-    gh._CACHE.clear()
     cov = gh.history_coverage(str(dst), 90)
-    assert cov["complete"] is None
-    assert cov["reason"] == "shallow_boundary_undated"
-    assert "remedy" not in cov, "an unknown must not prescribe a fix for a guess"
+    assert cov["complete"] is False
+    assert cov["oldest_commit"] is None
+    assert cov["reason"] == "shallow_truncates_window"

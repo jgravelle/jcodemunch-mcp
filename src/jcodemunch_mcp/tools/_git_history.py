@@ -24,27 +24,20 @@ may still cover 90 days completely -- flagging it would be a false alarm that
 teaches people to ignore the flag. A repository whose first commit is three
 weeks old is NOT truncated; it is young, and its churn is real.
 
-⚠ Tri-state, and UNKNOWN IS NEVER False. Absent git, a timeout, an unparseable
-date: all return ``complete=None``, which consumers must treat as "cannot
-establish", never as "history is fine". Same rule as ``has_any()`` and
-``FreshnessProbe.classify``.
+Coverage is tri-state. Unreadable required Git, shallow metadata or commit
+headers return ``complete=None``, which consumers must treat as "cannot
+establish". Author dates are nullable information, independent of that decision.
 """
 
 from __future__ import annotations
 
 import logging
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
-
-#: Bounded memo. Keyed by the shallow marker's own state, so an ``--unshallow``
-#: invalidates it without a TTL: the file appears, disappears or changes size
-#: and the key moves with it.
-_CACHE: dict[tuple, dict] = {}
-_CACHE_MAX = 64
 
 REMEDY = (
     "deepen the clone past the window "
@@ -68,6 +61,7 @@ def _git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str]:
     except Exception:
         logger.debug("git probe failed in %s", cwd, exc_info=True)
         return -3, ""
+
 
 
 class GitHistoryQueryError(RuntimeError):
@@ -106,26 +100,40 @@ def history_query_succeeded(cwd: str, returncode: int, stderr: str = "") -> bool
     raise GitHistoryQueryError(returncode, stderr)
 
 
-def _shallow_marker_key(cwd: str) -> tuple:
-    """Identity of the shallow marker file, so the memo cannot outlive a fetch.
-
-    ⚠ ``.git`` is a FILE in a worktree or submodule, so resolve it via git
-    rather than assuming a directory. A failure here yields a key that simply
-    never matches a cached entry, which costs a re-probe and never a stale
-    answer.
-    """
-    rc, git_dir = _git(["rev-parse", "--git-dir"], cwd)
-    if rc != 0 or not git_dir:
-        return (cwd, None, None)
-    marker = Path(git_dir)
-    if not marker.is_absolute():
-        marker = Path(cwd) / git_dir
-    marker = marker / "shallow"
+def _parent_hiding_cuts(cwd: str, commits: list[str]) -> Optional[set[str]]:
+    """Read relevant shallow entries once; Git can mark a genuine root shallow."""
+    if not commits:
+        return set()
     try:
-        st = marker.stat()
-        return (cwd, st.st_size, st.st_mtime_ns)
-    except OSError:
-        return (cwd, None, None)
+        result = subprocess.run(
+            ["git", "cat-file", "--batch"], cwd=cwd,
+            input=("\n".join(commits) + "\n").encode("ascii"),
+            capture_output=True, timeout=20,
+        )
+        if result.returncode != 0:
+            return None
+        offset = 0
+        cuts = set()
+        for commit in commits:
+            end = result.stdout.find(b"\n", offset)
+            if end < 0:
+                return None
+            header = result.stdout[offset:end].split()
+            if len(header) != 3 or header[:2] != [commit.encode("ascii"), b"commit"]:
+                return None
+            size = int(header[2])
+            start = end + 1
+            end = start + size
+            if size < 0 or result.stdout[end:end + 1] != b"\n":
+                return None
+            headers = result.stdout[start:end].split(b"\n\n", 1)[0].splitlines()
+            if any(line.startswith(b"parent ") for line in headers):
+                cuts.add(commit)
+            offset = end + 1
+        return cuts if offset == len(result.stdout) else None
+    except Exception:
+        logger.debug("shallow commit headers unreadable in %s", cwd, exc_info=True)
+        return None
 
 
 def history_coverage(cwd: str, window_days: int) -> dict:
@@ -136,67 +144,62 @@ def history_coverage(cwd: str, window_days: int) -> dict:
     ``remedy`` only when it is False.
 
     ``reason`` always names the finding, never the consequence.
+    ``oldest_commit`` is the oldest parseable author date among relevant
+    parent-hiding cuts, or None; it does not certify coverage.
     """
     if window_days <= 0:
         return _result(True, False, None, window_days, "window_is_not_positive")
 
-    key = (_shallow_marker_key(cwd), window_days)
-    hit = _CACHE.get(key)
-    if hit is not None:
-        return dict(hit)
-
     rc, out = _git(["rev-parse", "--is-shallow-repository"], cwd)
     if rc != 0:
         # Not a repo, no git, or a git predating the flag (added in 2.15).
-        return _memo(key, _result(None, None, None, window_days, "shallow_state_unknown"))
+        return _result(None, None, None, window_days, "shallow_state_unknown")
 
     shallow = out.strip().lower() == "true"
     if not shallow:
-        return _memo(key, _result(True, False, None, window_days, "full_history"))
+        return _result(True, False, None, window_days, "full_history")
 
-    # Shallow, so the graft boundary decides it. Parentless commits reachable
-    # from HEAD are the boundary in a shallow clone (and the true root in a
-    # complete one, which cannot reach this branch).
-    rc2, dates = _git(["log", "--max-parents=0", "--format=%aI", "HEAD"], cwd, timeout=20)
-    if rc2 != 0 or not dates:
-        return _memo(key, _result(None, True, None, window_days, "shallow_boundary_unreadable"))
-
-    oldest = None
-    for line in dates.splitlines():
-        parsed = _parse_iso(line.strip())
-        if parsed is None:
-            continue
-        if oldest is None or parsed < oldest:
-            oldest = parsed
-    if oldest is None:
-        return _memo(key, _result(None, True, None, window_days, "shallow_boundary_undated"))
-
-    cutoff = datetime.now(timezone.utc) - timedelta(days=window_days)
-    covers = oldest <= cutoff
-    return _memo(key, _result(
-        covers, True, oldest.isoformat(), window_days,
+    # Only cuts encountered by the existing HEAD/--since walk can hide its
+    # history. Shallow metadata may also list genuine roots, which hide no edge.
+    rc2, marker = _git(["rev-parse", "--git-path", "shallow"], cwd)
+    if rc2 != 0 or not marker:
+        return _result(None, True, None, window_days, "shallow_boundary_unreadable")
+    path = Path(marker)
+    if not path.is_absolute():
+        path = Path(cwd) / path
+    try:
+        shallow_commits = set(path.read_text(encoding="ascii").splitlines())
+    except (OSError, UnicodeError):
+        return _result(None, True, None, window_days, "shallow_boundary_unreadable")
+    rc3, entries = _git(
+        ["log", "--no-show-signature", f"--since={window_days} days ago", "--format=%H|%aI", "HEAD"],
+        cwd, timeout=20,
+    )
+    if rc3 != 0 or not shallow_commits:
+        return _result(None, True, None, window_days, "shallow_boundary_unreadable")
+    dates = {}
+    for line in entries.splitlines():
+        commit, sep, date = line.partition("|")
+        if not sep or not commit:
+            return _result(None, True, None, window_days, "shallow_boundary_unreadable")
+        if commit in shallow_commits:
+            dates[commit] = date
+    cuts = _parent_hiding_cuts(cwd, sorted(dates))
+    if cuts is None:
+        return _result(None, True, None, window_days, "shallow_boundary_unreadable")
+    parsed_dates = [date for commit in cuts if (date := _parse_iso(dates[commit])) is not None]
+    oldest = min(parsed_dates).isoformat() if parsed_dates else None
+    covers = not cuts
+    return _result(
+        covers, True, oldest, window_days,
         "shallow_but_covers_window" if covers else "shallow_truncates_window",
-    ))
+    )
 
 
 def _parse_iso(s: str) -> Optional[datetime]:
-    """Parse git's ``%aI`` on every supported Python.
+    """Parse informational ``%aI`` dates, including UTC's Z on Python 3.10.
 
-    ⚠⚠ **git renders a UTC offset as ``Z``, and ``datetime.fromisoformat``
-    could not parse ``Z`` until 3.11.** So the boundary date came back
-    unparseable on 3.10 -- but ONLY on a machine whose git chose the ``Z``
-    spelling, which means UTC. Every CI runner is UTC; a developer box on a
-    non-zero offset gets ``-05:00`` and cannot reproduce it at all. The
-    integration tests here were green locally and red on 3.10 in CI for exactly
-    that reason: **the machine's timezone selected the input format.**
-
-    ⚠ Which is why ``test_parse_iso_accepts_both_offset_spellings`` pins BOTH
-    spellings as a unit, with no repository and no clock involved. An
-    integration test cannot guard this -- it can only observe whichever
-    spelling the host happens to produce.
-
-    ⚠ The tri-state held under the defect: an unparseable boundary reported
-    ``complete: None``, not a confident answer. It degraded rather than lied.
+    Unreadable dates remain None without deciding whether parent edges are cut.
     """
     if not s:
         return None
@@ -208,6 +211,11 @@ def _parse_iso(s: str) -> Optional[datetime]:
     except ValueError:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def history_coverage_is_complete(coverage: dict) -> bool:
+    """Accept only an explicitly complete per-request coverage result."""
+    return coverage.get("complete") is True
 
 
 def _result(
@@ -228,38 +236,17 @@ def _result(
     return out
 
 
-def _memo(key: tuple, value: dict) -> dict:
-    if len(_CACHE) >= _CACHE_MAX:
-        _CACHE.clear()
-    _CACHE[key] = dict(value)
-    return dict(value)
+def attach_history_coverage(result: dict, coverage: dict) -> dict:
+    """Expose a request's incomplete/unknown fact in the body and optional metadata.
 
-
-def attach_history_coverage(result: dict, cwd: str, window_days: int) -> dict:
-    """Stamp ``result['_meta']['git_history']`` unless the window is fully covered.
-
-    ⚠⚠ Silent on a complete history BY DESIGN. A block that appears on every
-    response is one nobody reads, and this exists to be noticed exactly when a
-    churn number cannot be trusted. An UNKNOWN is disclosed too -- it is not a
-    clean bill of health.
+    Complete history stays silent. The body survives default meta_fields: [].
     """
     if not isinstance(result, dict):
         return result
-    cov = history_coverage(cwd, window_days)
-    if cov.get("complete") is True:
+    if history_coverage_is_complete(coverage):
         return result
+    result["git_history"] = coverage
     meta = result.setdefault("_meta", {})
     if isinstance(meta, dict):
-        meta["git_history"] = cov
+        meta["git_history"] = coverage
     return result
-
-
-def churn_is_measurable(cwd: str, window_days: int) -> bool:
-    """True only when the window is provably covered.
-
-    ⚠ Deliberately collapses None to False at the point a caller must decide
-    whether to PUBLISH A GRADE. The tri-state survives in the disclosure; this
-    is the gate, and a gate that cannot establish its precondition must not
-    open. Same rule as ``_stop_rule``'s "every uncertainty resolves to False".
-    """
-    return history_coverage(cwd, window_days).get("complete") is True
