@@ -182,6 +182,41 @@ class TestGetTectonicMap:
             assert result["plate_count"] == 0
             assert len(result["isolated_files"]) > 0
 
+    def test_behavioral_filtering_reports_retained_and_excluded_groups(self, tmp_path):
+        src = tmp_path / "project"
+        store = tmp_path / "store"
+        src.mkdir()
+        store.mkdir()
+        (src / "pair_a.py").write_text("from pair_b import companion\n", encoding="utf-8")
+        (src / "pair_b.py").write_text("def companion():\n    return 1\n", encoding="utf-8")
+        for i in range(30):
+            (src / f"member_{i:02}.py").write_text(
+                "from formatter import format\n", encoding="utf-8",
+            )
+
+        def check_facts(largest, excluded, *, insufficient=False):
+            indexed = index_folder(str(src), use_ai_summaries=False, storage_path=str(store))
+            assert indexed["success"] is True
+            out = get_tectonic_map(indexed["repo"], storage_path=str(store))
+            if insufficient:
+                assert "Insufficient coupling data" in out["error"]
+            else:
+                assert "error" not in out, out
+            facts = out["evidence_filtering"]["behavioral"]
+            assert facts == {
+                "max_group_files": 30,
+                "largest_group_files": largest,
+                "groups_excluded_by_size": excluded,
+            }
+            assert all(type(value) is int for value in facts.values())
+
+        check_facts(30, 0)
+        (src / "member_30.py").write_text("from formatter import format\n", encoding="utf-8")
+        check_facts(31, 2)
+        (src / "pair_a.py").unlink()
+        (src / "pair_b.py").unlink()
+        check_facts(31, 2, insufficient=True)
+
     def test_structural_signal_present(self, tmp_path):
         repo, store = _build_flat_repo(tmp_path)
         result = get_tectonic_map(repo, storage_path=store)

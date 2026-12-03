@@ -1,7 +1,7 @@
 """get_tectonic_map — discover the logical module topology of a codebase.
 
 Tectonic Analysis fuses three independent coupling signals — structural
-(import edges), behavioral (shared symbol references), and temporal
+(import edges), behavioral (shared lowercased imported names and import-specifier stems), and temporal
 (git co-churn) — into a single weighted file graph, then partitions it
 via Louvain modularity clustering (#668) to reveal the *actual* module boundaries hiding
 inside the codebase.
@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 # Signal weights (normalised to sum to 1.0)
 # ---------------------------------------------------------------------------
 W_STRUCTURAL = 0.40  # import edges
-W_BEHAVIORAL = 0.30  # shared symbol references
+W_BEHAVIORAL = 0.30  # shared lowercased imported names and import-specifier stems
 W_TEMPORAL = 0.30    # git co-churn
 
 
@@ -63,18 +63,21 @@ def _structural_edges(fwd: dict[str, list[str]]) -> dict[tuple[str, str], float]
     return {k: v / max_val for k, v in counts.items()} if max_val else {}
 
 
-def _behavioral_edges(index) -> dict[tuple[str, str], float]:
-    """Files that reference the same symbols are behaviorally coupled.
+def _behavioral_edges(
+    index, *, group_filtering: Optional[dict[str, int]] = None,
+) -> dict[tuple[str, str], float]:
+    """Couple files sharing lowercased imported names or import-specifier stems.
 
-    For each symbol, find all files that import it (via the import name index).
-    Every pair of those files gets a +1 for that shared reference.
+    These are lexical groups. A Rust stem is the last ``::`` segment, so
+    ``crate::pricing::compute_fee`` becomes ``compute_fee``. Otherwise it is
+    the last path component with its final extension removed: ``os.path``
+    becomes ``os``, ``auth.a2`` becomes ``auth``, and ``com.foo.Bar`` becomes
+    ``com.foo``. Each retained group adds one to every member pair, even when
+    different keys have the same members.
     """
-    # Build: symbol_name → set of files that import it
+    # Build: lexical key -> set of files that import it
     symbol_importers: dict[str, set[str]] = defaultdict(set)
-    if not index.imports:
-        return {}
-
-    for src_file, file_imports in index.imports.items():
+    for src_file, file_imports in (index.imports or {}).items():
         for imp in file_imports:
             for name in imp.get("names", []):
                 symbol_importers[name.lower()].add(src_file)
@@ -85,25 +88,38 @@ def _behavioral_edges(index) -> dict[tuple[str, str], float]:
                 if stem:
                     symbol_importers[stem].add(src_file)
 
-    # For each shared reference, weight the pair
+    max_group_files = 30
+    largest_group_files = 0
+    groups_excluded_by_size = 0
+    # For each lexical group, weight the pair
     pair_counts: dict[tuple[str, str], int] = defaultdict(int)
     for _sym, files in symbol_importers.items():
         file_list = sorted(files)
-        # Cap pairwise expansion: skip symbols imported by >30 files (ubiquitous utils)
-        if len(file_list) > 30:
+        # Cap pairwise expansion: skip groups imported by >30 files
+        largest_group_files = max(largest_group_files, len(file_list))
+        if len(file_list) > max_group_files:
+            groups_excluded_by_size += 1
             continue
         for i in range(len(file_list)):
             for j in range(i + 1, len(file_list)):
                 key = (file_list[i], file_list[j])
                 pair_counts[key] += 1
 
-    if not pair_counts:
-        return {}
-    max_val = max(pair_counts.values())
-    return {k: v / max_val for k, v in pair_counts.items()} if max_val else {}
+    max_val = max(pair_counts.values(), default=0)
+    edges = {k: v / max_val for k, v in pair_counts.items()} if max_val else {}
+    if group_filtering is not None:
+        group_filtering.update({
+            "max_group_files": max_group_files,
+            "largest_group_files": largest_group_files,
+            "groups_excluded_by_size": groups_excluded_by_size,
+        })
+    return edges
 
 
-def _temporal_edges(source_root: str, source_files: frozenset, days: int = 90) -> dict[tuple[str, str], float]:
+def _temporal_edges(
+    source_root: str, source_files: frozenset, days: int = 90,
+    *, group_filtering: Optional[dict[str, int]] = None,
+) -> dict[tuple[str, str], float]:
     """Files that change in the same commit are temporally coupled (co-churn).
 
     Uses a single `git log --name-only` pass, then counts co-occurrence
@@ -117,6 +133,7 @@ def _temporal_edges(source_root: str, source_files: frozenset, days: int = 90) -
     ⚠ A non-zero git is a WARNING with git's stderr: a silent `{}` reads
     exactly like a repository with no co-changes.
     """
+    max_group_files = 20
     try:
         # Signature diagnostics are unrelated stdout, not pathname records.
         r = subprocess.run(
@@ -131,16 +148,28 @@ def _temporal_edges(source_root: str, source_files: frozenset, days: int = 90) -
             )
             return {}
         if not r.stdout:
+            if group_filtering is not None:
+                group_filtering.update({
+                    "max_group_files": max_group_files,
+                    "largest_group_files": 0,
+                    "groups_excluded_by_size": 0,
+                })
             return {}
     except Exception:
         logger.warning("tectonic temporal signal unavailable: git co-churn extraction failed", exc_info=True)
         return {}
 
+    largest_group_files = 0
+    groups_excluded_by_size = 0
     pair_counts: dict[tuple[str, str], int] = defaultdict(int)
     for paths in parse_changed_path_commits(r.stdout):
         files_in_commit = [path for path in paths if path in source_files]
+        largest_group_files = max(largest_group_files, len(files_in_commit))
         # Cap: skip huge commits (merges, bulk renames)
-        if len(files_in_commit) > 20 or len(files_in_commit) < 2:
+        if len(files_in_commit) > max_group_files:
+            groups_excluded_by_size += 1
+            continue
+        if len(files_in_commit) < 2:
             continue
         files_in_commit.sort()
         for i in range(len(files_in_commit)):
@@ -148,10 +177,15 @@ def _temporal_edges(source_root: str, source_files: frozenset, days: int = 90) -
                 key = (files_in_commit[i], files_in_commit[j])
                 pair_counts[key] += 1
 
-    if not pair_counts:
-        return {}
-    max_val = max(pair_counts.values())
-    return {k: v / max_val for k, v in pair_counts.items()} if max_val else {}
+    max_val = max(pair_counts.values(), default=0)
+    edges = {k: v / max_val for k, v in pair_counts.items()} if max_val else {}
+    if group_filtering is not None:
+        group_filtering.update({
+            "max_group_files": max_group_files,
+            "largest_group_files": largest_group_files,
+            "groups_excluded_by_size": groups_excluded_by_size,
+        })
+    return edges
 
 
 # ---------------------------------------------------------------------------
@@ -393,7 +427,7 @@ def get_tectonic_map(
     """Discover the logical module topology of a codebase.
 
     Fuses three coupling signals — structural (imports), behavioral
-    (shared symbol references), and temporal (git co-churn) — then
+    (shared lowercased imported names and import-specifier stems), and temporal (git co-churn), then
     partitions the weighted file graph by Louvain modularity clustering.
 
     Args:
@@ -422,6 +456,11 @@ def get_tectonic_map(
           }],
           "isolated_files": [str],     # files below min_plate_size
           "signals_used": [str],       # which signals contributed
+          "evidence_filtering": {channel: {  # successfully evaluated channels only
+            "max_group_files": int,
+            "largest_group_files": int,  # includes groups above the cap
+            "groups_excluded_by_size": int,  # upper-cap exclusions only
+          }},                         # failed/withheld temporal facts are omitted
           "signals_withheld": {name: {reason, ...}},  # only when a signal could not be trusted (#667)
           "drifter_summary": [{        # top misplaced files across all plates
             "file": str,
@@ -456,6 +495,7 @@ def get_tectonic_map(
     # --- Build the three signals ---
     signals_used = []
     signals_withheld: dict[str, dict] = {}
+    evidence_filtering: dict[str, dict[str, int]] = {}
 
     # 1. Structural (always available if imports exist)
     fwd = _build_adjacency(index.imports, source_files, alias_map, psr4_map)
@@ -464,7 +504,10 @@ def get_tectonic_map(
         signals_used.append("structural")
 
     # 2. Behavioral
-    behavioral = _behavioral_edges(index)
+    behavioral_filtering: dict[str, int] = {}
+    behavioral = _behavioral_edges(index, group_filtering=behavioral_filtering)
+    if behavioral_filtering:
+        evidence_filtering["behavioral"] = behavioral_filtering
     if behavioral:
         signals_used.append("behavioral")
 
@@ -486,7 +529,12 @@ def get_tectonic_map(
                 # answer (never `_meta`, which a default install strips).
                 coverage = history_coverage(index.source_root, days)
                 if history_coverage_is_complete(coverage):
-                    temporal = _temporal_edges(index.source_root, source_files, days)
+                    temporal_filtering: dict[str, int] = {}
+                    temporal = _temporal_edges(
+                        index.source_root, source_files, days, group_filtering=temporal_filtering,
+                    )
+                    if temporal_filtering:
+                        evidence_filtering["temporal"] = temporal_filtering
                     if temporal:
                         signals_used.append("temporal")
                 else:
@@ -497,7 +545,8 @@ def get_tectonic_map(
     if not structural and not behavioral:
         return {
             "error": "Insufficient coupling data for tectonic analysis. "
-                     "Ensure the repo has import relationships between files."
+                     "Ensure the repo has import relationships between files.",
+            "evidence_filtering": evidence_filtering,
         }
 
     # --- Fuse signals ---
@@ -518,6 +567,7 @@ def get_tectonic_map(
             "plates": [],
             "isolated_files": sorted(source_files),
             "signals_used": signals_used,
+            "evidence_filtering": evidence_filtering,
             **({"signals_withheld": signals_withheld} if signals_withheld else {}),
             "drifter_summary": [],
             "_meta": {
@@ -591,6 +641,7 @@ def get_tectonic_map(
         "plates": plates,
         "isolated_files": isolated,
         "signals_used": signals_used,
+        "evidence_filtering": evidence_filtering,
         **({"signals_withheld": signals_withheld} if signals_withheld else {}),
         "drifter_summary": drifter_summary[:30],  # cap for readability
         "_meta": {
