@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Python parameter counts follow declared bindings
+
+`get_symbol_complexity` estimated Python parameters from signature punctuation, so a quoted default could hide later parameters while separators, comments, and trailing commas could add nonexistent ones. Python functions and methods now count recognized identifier-backed declarations from their existing clean parameter subtree, including `self`, `cls`, and each variadic binding. Annotations and default-expression contents add no parameters; unknown, unsupported, or recovered parameter shapes preserve the whole-symbol text estimate. This corrects Python's remaining quoted-parenthesis limitation documented in 1.108.523. Other languages retain the text estimator and its quoted-parenthesis limitation, for example `function f(a=")", b=1) {}`. Corrected Python counts can change similarity grouping and scores, implementation explanations, and mixed-language parity comparisons, including for equivalent declarations whose other language still has an approximate count. Stored counts change for unchanged source, so `PARSER_GENERATION` advances from 40 to 41 and indexes and parse caches refresh through the existing update path. Follow-up to #1663. Fixes #1683. Reported by @mmashwani.
+
 ## [1.108.524] - 2026-12-03 - a partial history is not reported as the whole
 
 ### Failed Git history queries do not become zero-churn assessments
