@@ -91,13 +91,6 @@ def _co_churn_repo(root: Path, sub: str = "", commits: int = 3, span_days: int =
     return pkg
 
 
-@pytest.fixture(autouse=True)
-def _clear_history_memo():
-    gh._CACHE.clear()
-    yield
-    gh._CACHE.clear()
-
-
 def test_files_committed_together_are_temporally_coupled(tmp_path):
     pkg = _co_churn_repo(tmp_path / "r")
     edges = gtm._temporal_edges(str(pkg), frozenset({"a.py", "b.py", "c.py"}), days=90)

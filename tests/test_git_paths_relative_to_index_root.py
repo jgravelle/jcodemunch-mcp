@@ -35,7 +35,6 @@ import pytest
 from jcodemunch_mcp.parser.context.git_blame import GitBlameProvider
 from jcodemunch_mcp.tools import get_hotspots as hot
 from jcodemunch_mcp.tools import winnow_symbols as win
-from jcodemunch_mcp.tools._git_history import _CACHE as _HISTORY_CACHE
 from jcodemunch_mcp.tools._git_history import GitHistoryQueryError
 from jcodemunch_mcp.tools.get_changed_symbols import get_changed_symbols
 from jcodemunch_mcp.tools.get_delivery_metrics import get_delivery_metrics
@@ -73,13 +72,6 @@ def _mono(root: Path, edits: int = 4) -> Path:
         _git(["add", "-A"], root)
         _git(["commit", "-q", "-m", f"edit {i}"], root, when=now - timedelta(days=10 - i))
     return pkg
-
-
-@pytest.fixture(autouse=True)
-def _clear_history_memo():
-    _HISTORY_CACHE.clear()
-    yield
-    _HISTORY_CACHE.clear()
 
 
 @pytest.mark.parametrize("reader", [hot._get_file_churn, win._get_file_churn], ids=["get_hotspots", "winnow_symbols"])

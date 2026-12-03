@@ -23,7 +23,11 @@ from ._utils import resolve_repo
 logger = logging.getLogger(__name__)
 
 
-from ._git_history import GitHistoryQueryError, attach_history_coverage, history_query_succeeded
+from ._git_history import (
+    GitHistoryQueryError, attach_history_coverage, history_coverage,
+    history_coverage_is_complete,
+    history_query_succeeded,
+)
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 15) -> tuple[int, str, str]:
@@ -67,6 +71,8 @@ def get_churn_rate(
 
         ``assessment`` is ``"stable"`` (≤1 commit/week), ``"active"`` (≤3/week),
         or ``"volatile"`` (>3/week).
+        Incomplete or unknown windows include body-level ``git_history``;
+        their counts are lower bounds, with low confidence in optional metadata.
     """
     t0 = time.perf_counter()
     days = max(1, days)
@@ -212,7 +218,8 @@ def get_churn_rate(
     # ⚠ Silent when the window is covered; a block on every response is one
     # nobody reads. Downgrades confidence too -- `assessment` reads "stable"
     # off a truncated log with no hint that "stable" was never measured.
-    attach_history_coverage(result, cwd, days)
-    if isinstance(result.get("_meta"), dict) and "git_history" in result["_meta"]:
+    coverage = history_coverage(cwd, days)
+    attach_history_coverage(result, coverage)
+    if not history_coverage_is_complete(coverage):
         result["_meta"]["confidence_level"] = "low"
     return result

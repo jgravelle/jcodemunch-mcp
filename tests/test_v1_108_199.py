@@ -51,7 +51,7 @@ _INTENTIONAL_PIPE = {
 
 
 def _spawn_sites() -> list[tuple[str, int, bool]]:
-    """(relative_path, lineno, passes_stdin) for every subprocess spawn in src."""
+    """(relative_path, lineno, binds_stdin) for every subprocess spawn in src."""
     sites: list[tuple[str, int, bool]] = []
     for path in sorted(SRC_ROOT.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -66,9 +66,38 @@ def _spawn_sites() -> list[tuple[str, int, bool]]:
                 and func.value.id == "subprocess"
                 and func.attr in _SPAWNERS
             ):
-                kwargs = {kw.arg for kw in node.keywords}
-                sites.append((rel, node.lineno, "stdin" in kwargs))
+                kwargs = {kw.arg: kw.value for kw in node.keywords}
+                data = kwargs.get("input")
+                # run supplies PIPE for finite input data. None and unknown
+                # values stay conservative; no module-wide exemption is needed.
+                finite_run_input = func.attr == "run" and (
+                    isinstance(data, ast.Constant)
+                    and isinstance(data.value, (str, bytes))
+                    or isinstance(data, ast.Call)
+                    and isinstance(data.func, ast.Attribute)
+                    and data.func.attr == "encode"
+                )
+                sites.append((rel, node.lineno, "stdin" in kwargs or finite_run_input))
     return sites
+
+
+def test_stdin_guard_recognizes_finite_run_input(tmp_path, monkeypatch):
+    """Explicit encoded batch input closes stdin; absent/unknown input does not."""
+    (tmp_path / "batch.py").write_text(
+        "import subprocess\n"
+        "subprocess.run(['git'], input='batch'.encode('ascii'))\n"
+        "subprocess.run(['git'], input=None)\n"
+        "subprocess.run(['git'], input=maybe_input)\n"
+        "subprocess.run(['git'])\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "SRC_ROOT", tmp_path)
+    assert _spawn_sites() == [
+        ("batch.py", 2, True),
+        ("batch.py", 3, False),
+        ("batch.py", 4, False),
+        ("batch.py", 5, False),
+    ]
 
 
 def test_working_tree_probe_does_not_inherit_stdin():
@@ -116,7 +145,7 @@ def test_no_server_path_subprocess_inherits_stdin():
         if not has_stdin and rel not in _NOT_SERVER_PATH and rel not in _INTENTIONAL_PIPE
     ]
     assert not offenders, (
-        "these run inside the MCP server process and must pass stdin=subprocess.DEVNULL "
+        "server subprocesses must bind stdin via DEVNULL or finite run(input=...) "
         f"(#392): {offenders}"
     )
 
