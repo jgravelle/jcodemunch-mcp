@@ -74,6 +74,32 @@ class TestGetSymbolComplexity:
         result = get_symbol_complexity(repo=repo, symbol_id=sid, storage_path=store)
         assert result["param_count"] == 3
 
+    @pytest.mark.parametrize(
+        ("filename", "source"),
+        [
+            ("nested.py", "def sample(first=(1, 2), second=2):\n    return second\n"),
+            (
+                "callback.ts",
+                "function sample(first: (value: number) => number, second: number): number { return second; }",
+            ),
+            ("literal.py", 'def sample(first, second="("):\n    return second\n'),
+        ],
+        ids=["python-tuple-default", "typescript-callback", "python-literal-open-parenthesis"],
+    )
+    def test_counts_parameters_after_nested_parentheses(self, tmp_path, filename, source):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / filename).write_text(source, encoding="utf-8")
+        store = str(tmp_path / "store")
+        indexed = index_folder(str(src), use_ai_summaries=False, storage_path=store)
+        assert indexed["success"] is True
+        outline = get_file_outline(repo=indexed["repo"], file_path=filename, storage_path=store)
+        symbol = next(sym for sym in outline["symbols"] if sym["name"] == "sample")
+        result = get_symbol_complexity(
+            repo=indexed["repo"], symbol_id=symbol["id"], storage_path=store,
+        )
+        assert result["param_count"] == 2
+
     def test_missing_repo_returns_error(self, tmp_path):
         result = get_symbol_complexity(
             repo="no_such_repo", symbol_id="x", storage_path=str(tmp_path)
