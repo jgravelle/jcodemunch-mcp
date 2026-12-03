@@ -414,6 +414,13 @@
       "replacement": "tests/test_watch_task_no_console.py::test_the_linux_and_macos_command_runs_the_bounded_log_entry",
       "commit": "0b1bf9bb",
       "date": "2026-11-30"
+    },
+    {
+      "path": "tests/test_git_history_coverage.py::test_an_undated_boundary_degrades_it_does_not_lie",
+      "lesson": "The former test made unparseable author dates turn coverage unknown. Coverage is decided by parent-hiding cuts in the queried history; oldest_commit is informational and may be null. The graph and nullable-date contract is carried by the replacement below. The independent assertion that unknown coverage has no remedy is retained in tests/test_git_history_coverage.py::test_unknown_is_never_false.",
+      "replacement": "tests/test_git_history_coverage.py::test_an_undated_cut_keeps_its_graph_coverage_and_nullable_date",
+      "commit": "e165083dc79860f665197565ab71522474c87a88",
+      "date": "2026-12-02"
     }
   ]
 }

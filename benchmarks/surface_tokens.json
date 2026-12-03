@@ -43,7 +43,7 @@
     "deferred_name_tokens": 1084,
     "instructions_tokens": 255,
     "deferring_total": 1339,
-    "non_deferring_total": 22101,
+    "non_deferring_total": 22117,
     "schema_tokens_per_tool": {
       "index_repo": 142,
       "index_folder": 248,
@@ -106,7 +106,7 @@
       "get_dead_code_v2": 528,
       "get_extraction_candidates": 202,
       "get_symbol_complexity": 158,
-      "get_churn_rate": 175,
+      "get_churn_rate": 191,
       "get_delivery_metrics": 328,
       "get_parity_map": 480,
       "get_decorator_census": 376,

@@ -4077,6 +4077,7 @@ def _build_tools_list(
                 "Return git churn metrics for a file or symbol: commit count, unique authors, "
                 "first_seen date, last_modified date, and churn_per_week over a configurable window. "
                 "assessment: 'stable' (<=1/week), 'active' (<=3/week), 'volatile' (>3/week). "
+                "Incomplete or unknown windows include body-level git_history; counts are lower bounds. "
                 "Requires a locally indexed repo (index_folder); GitHub-indexed repos are not supported."
             ),
             inputSchema={
