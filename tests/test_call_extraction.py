@@ -2,7 +2,49 @@
 
 import pytest
 
-from jcodemunch_mcp.parser.extractor import parse_file
+from jcodemunch_mcp.parser.extractor import (
+    _CALL_NAME_LANGUAGES,
+    _CALL_NODE_TYPES,
+    _collect_calls,
+    CallCollectionUnavailable,
+    collect_file_call_names,
+    get_parser,
+    parse_file,
+)
+
+
+_FILE_CALL_FIXTURES = {
+    "python": "def caller():\n    expensive()\n",
+    "javascript": "function caller() { expensive(); }\n",
+    "typescript": "function caller(): void { expensive(); }\n",
+    "tsx": "function Caller() { expensive(); return <div />; }\n",
+    "go": "package p\nfunc caller() { expensive() }\n",
+    "rust": "fn caller() { expensive(); }\n",
+    "java": "class C { void caller() { expensive(); } }\n",
+    "ruby": "def caller\n  expensive()\nend\n",
+    "csharp": "class C { void Caller() { expensive(); } }\n",
+    "php": "<?php function caller() { expensive(); }\n",
+    "kotlin": "fun caller() { expensive() }\n",
+    "dart": "void caller() { expensive(); }\n",
+    "swift": "func caller() { expensive() }\n",
+}
+
+
+@pytest.mark.parametrize("language", sorted(_CALL_NAME_LANGUAGES))
+def test_file_call_languages_record_a_real_call(language):
+    assert collect_file_call_names(_FILE_CALL_FIXTURES[language], language) == {"expensive"}
+
+
+@pytest.mark.parametrize("language", sorted(_CALL_NODE_TYPES.keys() - _CALL_NAME_LANGUAGES))
+def test_excluded_file_call_languages_still_lack_recorded_names(language):
+    source = _FILE_CALL_FIXTURES[language].encode("utf-8")
+    tree = get_parser(language).parse(source)
+    assert not tree.root_node.has_error
+    calls = []
+    _collect_calls(tree.root_node, _CALL_NODE_TYPES[language], source, calls)
+    assert calls == []
+    with pytest.raises(CallCollectionUnavailable, match="unavailable"):
+        collect_file_call_names(_FILE_CALL_FIXTURES[language], language)
 
 
 class TestPythonCallExtraction:

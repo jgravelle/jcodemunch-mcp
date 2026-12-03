@@ -146,6 +146,14 @@ _CALL_NODE_TYPES: dict[str, set[str]] = {
 }
 
 
+# Effective call-name support, not just declared call nodes. The recorder
+# does not yet recognize PHP, Kotlin, Swift or Dart callees (L-158).
+# Embedded hosts need their own dispatch and are unavailable to this entry.
+_CALL_NAME_LANGUAGES = frozenset({
+    "python", "javascript", "typescript", "tsx", "go", "rust", "java", "ruby", "csharp",
+})
+
+
 #: Where a call node keeps what it calls, tried in this order. `function` is
 #: most grammars'; `method` is Ruby's; `name` is Java's `method_invocation`;
 #: `constructor` and `type` are the two `new` forms.
@@ -672,6 +680,75 @@ def _collect_calls(
             _record_call(current, source_bytes, results)
         # Extend with all children at once (push in reverse for pre-order)
         stack.extend(reversed(current.children))
+
+
+class CallCollectionUnavailable(Exception):
+    """Whole-file call names could not be collected; this is not an empty set."""
+
+
+def collect_file_call_names(content: str, language: str, repo: Optional[str] = None) -> set[str]:
+    """Collect syntactic calls and Python callable-use names across a file.
+
+    Reuse the existing recorder and per-file parse budget. Unsupported or
+    disabled languages, unavailable grammars and budget failures raise
+    ``CallCollectionUnavailable``; a file with no recorded uses returns set().
+    ``repo`` selects the same project language configuration as ``parse_file``.
+    Python also includes decorators and references passed directly as call
+    arguments. These indicate callable use, not proven runtime invocation.
+    """
+    if language not in _CALL_NAME_LANGUAGES:
+        raise CallCollectionUnavailable(f"Call collection is unavailable for {language or 'unknown language'}")
+    try:
+        source_bytes = content.encode("utf-8")
+    except UnicodeError as exc:
+        raise CallCollectionUnavailable(f"Source cannot be encoded: {exc}") from exc
+
+    try:
+        with parse_budget.armed(language, len(source_bytes)) as scope:
+            from ..config import is_language_enabled
+
+            if not is_language_enabled(language, repo=repo):
+                raise CallCollectionUnavailable(f"Language {language} is disabled")
+            try:
+                parser = get_parser(language)
+                tree = parser.parse(source_bytes)
+            except parse_budget.ParseBudgetExceeded:
+                raise
+            except Exception as exc:
+                logger.debug("Call collection grammar failed for %s", language, exc_info=True)
+                raise CallCollectionUnavailable(f"Grammar failed for {language}: {exc}") from exc
+            if tree is None:
+                raise CallCollectionUnavailable(f"Grammar produced no tree for {language}")
+            calls: list[tuple[int, str]] = []
+            _collect_calls(tree.root_node, _CALL_NODE_TYPES[language], source_bytes, calls)
+            if language == "python":
+                # Query-time references only; do not widen stored call_references.
+                stack = [tree.root_node]
+                while stack:
+                    parse_budget.checkpoint()
+                    current = stack.pop()
+                    if current.type in {"decorator", "argument_list"}:
+                        for reference in current.named_children:
+                            parse_budget.checkpoint()
+                            if reference.type == "keyword_argument":
+                                reference = reference.child_by_field_name("value")
+                            if reference is not None:
+                                name = _extract_call_name(reference, source_bytes)
+                                if name:
+                                    calls.append((reference.start_byte, name))
+                    stack.extend(reversed(current.children))
+            names = {name for _, name in calls}
+            if scope is not None and not scope.cancelled and scope.remaining() <= 0:
+                scope.stop()
+        if scope is not None and scope.cancelled:
+            raise scope.error()
+    except parse_budget.ParseBudgetExceeded as exc:
+        limit = f" of {scope.budget:g}s" if scope is not None else ""
+        raise CallCollectionUnavailable(
+            f"Call collection exceeded its parse budget{limit}. "
+            "Raise JCODEMUNCH_PARSE_BUDGET_SECONDS to allow more time."
+        ) from exc
+    return names
 
 
 def _line_numbers(text: str) -> Callable[[int], int]:
