@@ -2148,6 +2148,8 @@ class SQLiteIndexStore:
         source_roots: Optional[list[str]] = None,
         file_cap_status: Optional[dict] = None,
         parser_generation: Optional[int] = None,
+        prune_embeddings: bool = False,
+        publication_stats: Optional[dict[str, int]] = None,
     ) -> "CodeIndex":
         """Save a full index to SQLite. Replaces all existing data.
 
@@ -2155,12 +2157,17 @@ class SQLiteIndexStore:
         files from the old index that this run did not re-parse. Left out, the
         current generation is recorded.
 
+        ``prune_embeddings`` is granted only by a caller that established
+        complete full-root coverage. Other callers retain embedding rows.
+
         v1.106.0: serialises against concurrent save_index calls from other
         MCP processes via the ``indexwrite`` lock. SQLite WAL alone makes
         single-process writes safe, but two processes both rebuilding the
         same .db can interleave DELETE/INSERT batches and corrupt the index.
         Waits up to 60s for a parallel writer to finish; raises if longer.
         """
+        if publication_stats is not None:
+            publication_stats["embeddings_reclaimed"] = 0
         _ensure_index_store_deps()
         from .index_store import CodeIndex
         from . import process_locks
@@ -2239,6 +2246,7 @@ class SQLiteIndexStore:
                 normalized_source_files, raw_files,
                 file_hashes, file_languages, file_mtimes,
                 file_blob_shas, file_summaries, file_sizes, imports,
+                prune_embeddings, publication_stats,
             )
         _evict_result_cache(owner, name)
         return saved
@@ -2259,6 +2267,8 @@ class SQLiteIndexStore:
         file_summaries,
         file_sizes,
         imports,
+        prune_embeddings=False,
+        publication_stats=None,
     ):
         """Inner body of save_index; runs under the indexwrite lock."""
         conn = self._connect(db_path)
@@ -2275,8 +2285,9 @@ class SQLiteIndexStore:
                 raise IndexIdentityConflict(f"{owner}/{name}", row[0])
             conn.execute("DELETE FROM symbols")
             conn.execute("DELETE FROM files")
-            # The embedding store keeps its own rows in `meta`, and this save
-            # keeps `symbol_embeddings`, so its rows stay with its vectors (#522).
+            # Keep embedding metadata beside retained live vectors (#522).
+            # An eligible publication may prune unreferenced vector rows below;
+            # its metadata and live values still survive that same transaction.
             conn.execute(
                 "DELETE FROM meta WHERE substr(key, 1, ?) != ?",
                 (len(_EMBED_META_PREFIX), _EMBED_META_PREFIX),
@@ -2330,12 +2341,20 @@ class SQLiteIndexStore:
 
             token_counts.prune(conn)
 
+            from .embedding_store import EmbeddingStore
+
+            embeddings = EmbeddingStore(db_path)
+            pruned_embeddings = embeddings.prune_unreferenced(conn) if prune_embeddings else 0
+
             # The meta this save wrote, read in its own transaction, so the
             # pre-warmed entry records the content generation it holds (L-343).
             saved_meta = self._read_meta(conn)
             conn.commit()
         finally:
             conn.close()
+
+        if pruned_embeddings:
+            embeddings._invalidate_matrix()
 
         # Write raw content files
         content_dir = self._content_dir(owner, name)
@@ -2360,6 +2379,8 @@ class SQLiteIndexStore:
         except OSError:
             pass  # best-effort cross-process hint
         _cache_put(owner, safe_name, _db_mtime_ns(db_path), index, meta=_meta_the_index_holds(index, saved_meta))
+        if publication_stats is not None:
+            publication_stats["embeddings_reclaimed"] = pruned_embeddings
         return index
 
     def load_index(self, owner: str, name: str, branch: str = "") -> Optional["CodeIndex"]:
@@ -2866,6 +2887,8 @@ class SQLiteIndexStore:
         file_mtimes: Optional[dict[str, int]] = None,
         package_names: Optional[list[str]] = None,
         file_cap_status: Optional[dict] = None,
+        prune_embeddings: bool = False,
+        publication_stats: Optional[dict[str, int]] = None,
     ) -> Optional["CodeIndex"]:
         """Incrementally update an existing index (delta write).
 
@@ -2873,7 +2896,12 @@ class SQLiteIndexStore:
         lock, mirroring save_index (audit V9). A watcher delta and a manual full
         reindex from another process both touch the same .db; without the lock
         their DELETE/INSERT batches can interleave and corrupt the index.
+
+        ``prune_embeddings`` grants snapshot cleanup only when the caller has
+        established complete full-root coverage before this publication.
         """
+        if publication_stats is not None:
+            publication_stats["embeddings_reclaimed"] = 0
         db_path = self._db_path(owner, name)
         if not db_path.exists():
             return None
@@ -2897,6 +2925,7 @@ class SQLiteIndexStore:
                 new_symbols, raw_files, languages, git_head, file_summaries,
                 file_languages, imports, context_metadata, file_blob_shas,
                 file_hashes, file_mtimes, package_names, file_cap_status,
+                prune_embeddings, publication_stats,
             )
         _evict_result_cache(owner, name)
         return saved
@@ -3101,6 +3130,8 @@ class SQLiteIndexStore:
         file_mtimes: Optional[dict[str, int]] = None,
         package_names: Optional[list[str]] = None,
         file_cap_status: Optional[dict] = None,
+        prune_embeddings: bool = False,
+        publication_stats: Optional[dict[str, int]] = None,
     ) -> Optional["CodeIndex"]:
         """Inner body of incremental_save; runs under the indexwrite lock."""
         db_path = self._db_path(owner, name)
@@ -3278,6 +3309,11 @@ class SQLiteIndexStore:
 
             token_counts.prune(conn)
 
+            from .embedding_store import EmbeddingStore
+
+            embeddings = EmbeddingStore(db_path)
+            pruned_embeddings = embeddings.prune_unreferenced(conn) if prune_embeddings else 0
+
             # Always read meta (small). Only read all rows when no cached index to patch.
             meta = self._read_meta(conn)
             if old_index is None:
@@ -3289,6 +3325,9 @@ class SQLiteIndexStore:
             conn.commit()
         finally:
             conn.close()
+
+        if pruned_embeddings:
+            embeddings._invalidate_matrix()
 
         # Update content cache
         content_dir = self._content_dir(owner, name)
@@ -3358,6 +3397,8 @@ class SQLiteIndexStore:
         # `meta` was read in this save's transaction after its last write, so
         # the entry records the content generation it holds (L-343).
         _cache_put(owner, safe_name, _db_mtime_ns(db_path), index, meta=_meta_the_index_holds(index, dict(meta)))
+        if publication_stats is not None:
+            publication_stats["embeddings_reclaimed"] = pruned_embeddings
         return index
 
     def detect_changes_with_mtimes(
