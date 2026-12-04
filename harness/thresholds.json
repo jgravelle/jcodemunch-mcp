@@ -805,7 +805,7 @@
     {
       "id": "types.error_max",
       "criterion": "N3",
-      "metric": "pyright 1.1.405 error count over src/",
+      "metric": "pyright 1.1.405 error count over src/, --pythonplatform Linux",
       "comparator": "<=",
       "floor": 369,
       "unit": "errors",
