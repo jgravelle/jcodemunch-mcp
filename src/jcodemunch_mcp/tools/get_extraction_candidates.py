@@ -2,7 +2,7 @@
 
 A function is a good extraction candidate when it:
   - Has high cyclomatic complexity (doing a lot), AND
-  - Is called from multiple other files (already implicitly shared).
+  - Has syntactic uses in multiple other files (already implicitly shared).
 
 Requires complexity data stored at index time (INDEX_VERSION >= 7).
 For symbols indexed before v1.16, complexity will be 0 and those symbols
@@ -15,9 +15,13 @@ import time
 from typing import Optional
 
 from ..storage import IndexStore
+from ..parser import CallCollectionUnavailable, collect_file_call_names, get_language_for_path
 from ..parser.imports import resolve_specifier
 from ._utils import resolve_repo as _resolve_repo
-from ._call_graph import _word_match
+
+
+# Limit returned diagnostics after analyzing every importer.
+_UNAVAILABLE_FILES_CAP = 20
 
 
 def get_extraction_candidates(
@@ -31,7 +35,7 @@ def get_extraction_candidates(
 
     A candidate must satisfy BOTH criteria:
       - ``cyclomatic >= min_complexity``
-      - Called from at least ``min_callers`` distinct files
+      - Syntactically used from at least ``min_callers`` distinct files
 
     Results are ranked by ``cyclomatic * caller_file_count`` descending.
 
@@ -43,9 +47,18 @@ def get_extraction_candidates(
         storage_path:   Optional index storage path override.
 
     Returns:
-        ``{candidates, file, min_complexity, min_callers, timing_ms}``
+        ``{candidates, file, min_complexity, min_callers, call_analysis, _meta}``
         Each entry: ``{id, name, kind, line, cyclomatic, max_nesting,
                        param_count, caller_count, caller_files, score}``
+        ``call_analysis`` reports whether every relevant importer was analyzed,
+        with up to 20 ``{file, reason}`` records in file order for unavailable
+        files excluded from counts. ``unavailable_files_total`` is the full
+        count; ``unavailable_files_truncated`` says whether records were omitted.
+        Python uses include bare decorators and references passed directly as
+        positional or keyword call arguments; other supported languages use
+        recorded call nodes. These are syntactic estimates, not proven runtime
+        invocations. ``complete`` describes collector availability for every
+        relevant file, not exhaustive recognition of language constructs.
     """
     t0 = time.monotonic()
     try:
@@ -86,6 +99,12 @@ def get_extraction_candidates(
             "candidates": [],
             "min_complexity": min_complexity,
             "min_callers": min_callers,
+            "call_analysis": {
+                "complete": True,
+                "unavailable_files": [],
+                "unavailable_files_total": 0,
+                "unavailable_files_truncated": False,
+            },
             "note": (
                 "No functions with cyclomatic >= {} found. "
                 "If this file was indexed before v1.16, complexity data is not available — "
@@ -99,14 +118,28 @@ def get_extraction_candidates(
     alias_map = getattr(index, "alias_map", {}) or {}
     psr4_map = getattr(index, "psr4_map", None)
     rev: dict[str, list[str]] = {}
+    importer_aliases: dict[str, dict[str, str]] = {}
     if index.imports:
         for src_file, file_imports in index.imports.items():
             for imp in file_imports:
                 target = resolve_specifier(imp["specifier"], src_file, source_files_fs, alias_map, psr4_map)
                 if target and target != src_file:
                     rev.setdefault(target, []).append(src_file)
+                    if target == file_path:
+                        importer_aliases.setdefault(src_file, {}).update(imp.get("aliases") or {})
 
     importer_files = list(dict.fromkeys(rev.get(file_path, [])))
+    calls_by_file: dict[str, set[str]] = {}
+    unavailable_files: list[dict[str, str]] = []
+    for imp_file in importer_files:
+        try:
+            content = store.get_file_content(owner, name, imp_file)
+            if content is None:
+                raise CallCollectionUnavailable("Cached source is unavailable")
+            language = index.file_languages.get(imp_file) or get_language_for_path(imp_file) or ""
+            calls_by_file[imp_file] = collect_file_call_names(content, language, repo=index.source_root or None)
+        except (CallCollectionUnavailable, OSError, UnicodeError) as exc:
+            unavailable_files.append({"file": imp_file, "reason": str(exc)})
 
     # For each candidate symbol, count how many distinct importer files call it
     candidates: list[dict] = []
@@ -114,8 +147,15 @@ def get_extraction_candidates(
         sym_name = sym.get("name", "")
         caller_files: list[str] = []
         for imp_file in importer_files:
-            content = store.get_file_content(owner, name, imp_file)
-            if content and _word_match(content, sym_name):
+            called_names = calls_by_file.get(imp_file)
+            if called_names is None:
+                continue
+            matching_names = {sym_name}
+            matching_names.update(
+                local for local, imported in importer_aliases.get(imp_file, {}).items()
+                if imported == sym_name
+            )
+            if called_names & matching_names:
                 caller_files.append(imp_file)
 
         if len(caller_files) >= min_callers:
@@ -134,6 +174,8 @@ def get_extraction_candidates(
             })
 
     candidates.sort(key=lambda x: -x["score"])
+    unavailable_total = len(unavailable_files)
+    unavailable_files.sort(key=lambda item: item["file"])
 
     timing_ms = round((time.monotonic() - t0) * 1000, 1)
     return {
@@ -142,5 +184,11 @@ def get_extraction_candidates(
         "candidates": candidates,
         "min_complexity": min_complexity,
         "min_callers": min_callers,
+        "call_analysis": {
+            "complete": unavailable_total == 0,
+            "unavailable_files": unavailable_files[:_UNAVAILABLE_FILES_CAP],
+            "unavailable_files_total": unavailable_total,
+            "unavailable_files_truncated": unavailable_total > _UNAVAILABLE_FILES_CAP,
+        },
         "_meta": {"timing_ms": timing_ms},
     }

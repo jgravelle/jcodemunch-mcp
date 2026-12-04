@@ -3770,3 +3770,9 @@ The 1.108.523 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.524 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.524):** **a partial history is not reported as the whole** (#1673, #1667): a failed `git log` is an error, not zero churn; `get_symbol_provenance` names no origin past its commit cap. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-03, release 1.108.528)
+
+The 1.108.525 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.525):** **a shallow history is checked where it was cut** (#1676): the history-coverage gate reads the shallow cuts the churn query actually reaches, so an old merge branch no longer certifies a branch cut inside the window. Full text: `CHANGELOG.md`.

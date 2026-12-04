@@ -1,6 +1,12 @@
 {
-  "current": "1.108.527",
+  "current": "1.108.528",
   "entries": [
+    {
+      "version": "1.108.528",
+      "date": "2026-12-03",
+      "title": "a mention is not a use",
+      "summary": "A mention is not a use. get_extraction_candidates counted an importing file whenever its text contained the function's name; it now counts a file only when the file calls the function or, in Python, uses it as a bare decorator or passes it as a call argument. Files whose language has no call collector are excluded and listed, so a missing count is never read as zero."
+    },
     {
       "version": "1.108.527",
       "date": "2026-12-03",
