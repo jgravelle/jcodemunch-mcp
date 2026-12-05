@@ -24,7 +24,7 @@ Checks
                 itself is guaranteed by branch protection (enforce_admins on)
   pins          every version pin site agrees (pyproject, server.json x2,
                 plugin/jcodemunch/.claude-plugin/plugin.json (version + uvx pin), whatsnew.json current + entries[0],
-                uv.lock name-scoped line) and equals --version when given
+                uv.lock name-scoped line, README.md What's new block's newest entry) and equals --version when given
   changelog     CHANGELOG.md has a heading for that version
   tag           `v<version>` exists neither locally nor on origin
   pypi          the version is not already on PyPI (network; --offline skips)
@@ -60,6 +60,7 @@ PIN_SITES = (
     "plugin/jcodemunch/.claude-plugin/plugin.json",
     "whatsnew.json",
     "uv.lock",
+    "README.md",
 )
 
 

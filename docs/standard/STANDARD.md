@@ -104,7 +104,7 @@ Gap: a post-release CI job (`release.yml` post-publish since 2026-09-04) that in
 
 ### 7. Stability across releases
 Why it matters: 246 releases in 90 days. Four consecutive ones shipped on a
-red build once. Five version pin sites must agree, and a changed description
+red build once. Every version pin site must agree, and a changed description
 rewrites every user's cached prefix.
 Metric: pin-site agreement; replay gate across adjacent releases; counter byte-pin; CI green on the release commit.
 Method: `PYTHONPATH=src python -m pytest tests/test_server_json_sync.py tests/test_plugin_manifest_sync.py tests/test_lockfile_version_sync.py tests/test_counter_surface_stability.py -q`; `replay.yml`; the release skill's "read CI first" step.

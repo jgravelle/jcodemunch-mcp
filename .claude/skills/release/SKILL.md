@@ -42,7 +42,8 @@ shapes *when users get fixes*, we are spending their latency for our
 convenience. See CLAUDE.md policy 2e.
 
 ```bash
-# 1. Bump EVERY pin site, not just pyproject.toml. jcm now has FOUR:
+# 1. Bump EVERY pin site, not just pyproject.toml. The pre-flight's
+#    `read_pins` is the list; never count it here. The sites:
 #      pyproject.toml, server.json (version + packages[].version),
 #      plugin/jcodemunch/.claude-plugin/plugin.json (version AND the uvx
 #      `jcodemunch-mcp==X.Y.Z` pin), uv.lock, whatsnew.json (FIFTH site,

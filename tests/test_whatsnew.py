@@ -183,3 +183,22 @@ class TestReadmeOnly:
         self._tree(tmp_path)
         (tmp_path / "README.md").write_text("no markers\n", encoding="utf-8")
         assert main(["--repo-root", str(tmp_path), "--readme-only"]) == 1
+
+    def test_the_documented_command_forwards_the_flag(self, tmp_path: Path):
+        """`jcodemunch-mcp whatsnew --readme-only` goes through `server.main`.
+
+        The tests above call `cli.whatsnew.main` directly, so a dispatcher that
+        dropped the flag would run the default mode (which rewrites whatsnew.json)
+        and they would stay green.
+        """
+        from jcodemunch_mcp import server
+
+        self._tree(tmp_path)
+        before = (tmp_path / "whatsnew.json").read_bytes()
+        with pytest.raises(SystemExit) as exit_info:
+            server.main(["whatsnew", "--repo-root", str(tmp_path), "--readme-only"])
+        assert exit_info.value.code == 0
+        assert (tmp_path / "whatsnew.json").read_bytes() == before
+        text = (tmp_path / "README.md").read_text(encoding="utf-8")
+        assert "stale" not in text
+        assert "**[v1.0.5]" in text
