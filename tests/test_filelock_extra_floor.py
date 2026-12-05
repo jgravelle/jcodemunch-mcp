@@ -161,7 +161,7 @@ def test_the_extra_admits_no_vulnerable_filelock(extra, python):
 
 
 @pytest.mark.parametrize("python", ["3.11", "3.12", "3.13", "3.14"])
-def test_python_311_and_later_admit_only_fixed_releases(python):
+def test_python_311_and_later_keep_every_fixed_release(python):
     """No exception reaches 3.11 and later: the floor admits every fixed release and nothing below it."""
     assert python not in _DISCLOSED_EXCEPTION
     for extra in ("all", "semantic"):
@@ -250,7 +250,7 @@ def test_the_pinned_extras_install_on_310():
         ) == ["3.20.3"], extra
 
 
-def test_the_lock_holds_only_clean_or_disclosed_filelock_releases():
+def test_the_lock_holds_only_clean_filelock_releases():
     text = (ROOT / "uv.lock").read_text(encoding="utf-8")
     versions = re.findall(r'(?m)^name = "filelock"\r?\nversion = "([^"]+)"', text)
     assert versions
