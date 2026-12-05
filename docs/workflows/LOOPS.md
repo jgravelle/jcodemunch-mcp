@@ -69,7 +69,7 @@ wrong (cited), and which STANDARD.md criteria and DoD items it touches.
 
 ### 2.1 Cut a release
 
-**What:** bump seven pin sites, cut the CHANGELOG block, rotate CLAUDE.md
+**What:** bump nine pin sites, cut the CHANGELOG block, rotate CLAUDE.md
 Current State, merge the release PR, dispatch `release.yml`, verify PyPI,
 GitHub release and MCP registry, restart the local server.
 **Frequency:** 272 in six months; peak 3.4 per day (Jul-Aug).

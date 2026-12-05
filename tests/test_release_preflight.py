@@ -196,7 +196,7 @@ def test_ci_fails_with_no_runs_at_all():
 
 def test_live_pin_sites_all_agree():
     pins = pf.read_pins(REPO)
-    assert len(pins) == 8, sorted(pins)  # the plugin's uvx pin is the 8th
+    assert len(pins) == 9, sorted(pins)  # the README's What's new block is the 9th
     ok, msg = pf.pins_verdict(pins, None)
     assert ok, msg
 
@@ -227,8 +227,27 @@ def test_pins_fail_when_one_site_lags(tmp_path):
     (tmp_path / "uv.lock").write_text(
         '[[package]]\nname = "jcodemunch-mcp"\nversion = "9.9.9"\n', encoding="utf-8"
     )
+    (tmp_path / "README.md").write_text(_readme_block("9.9.9"), encoding="utf-8")
     ok, msg = pf.pins_verdict(pf.read_pins(tmp_path), None)
     assert not ok and "packages[0].version=9.9.8" in msg
+
+
+def _readme_block(version: str) -> str:
+    return (
+        "head\n<!-- WHATSNEW:START -->\n#### What's new\n\n"
+        f"- **[v{version}](https://github.com/j/r/releases/tag/v{version})** (2026-01-01) - t\n"
+        "- **[v0.0.1](https://github.com/j/r/releases/tag/v0.0.1)** (2025-01-01) - older\n"
+        "<!-- WHATSNEW:END -->\ntail\n"
+    )
+
+
+def test_the_readme_block_is_a_pin_site(tmp_path):
+    """Every release from 1.108.401 to 1.108.529 bumped whatsnew.json and left the
+    README block at v1.108.400, because no check read the block (2026-12-05)."""
+    (tmp_path / "README.md").write_text(_readme_block("1.2.3"), encoding="utf-8")
+    assert pf.read_pins(tmp_path)["README.md:whatsnew[0]"] == "1.2.3"
+    (tmp_path / "README.md").write_text("no block here\n", encoding="utf-8")
+    assert pf.read_pins(tmp_path)["README.md:whatsnew[0]"] is None
 
 
 def test_pins_fail_when_a_site_is_unreadable(tmp_path):

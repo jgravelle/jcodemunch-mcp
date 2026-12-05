@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Fixed - the README's "What's new" block moves with every release
+
+The README's "What's new" block still listed v1.108.400 as the newest
+release while main was at 1.108.529. `jcodemunch-mcp whatsnew` writes that
+block, and the same run rewrites `whatsnew.json` with three entries generated
+from the CHANGELOG. `whatsnew.json` is curated per release and keeps every
+entry since 1.108.378, so the release flow edited it by hand and never ran
+the command. Nothing checked the README block, so 129 releases went by
+without it moving.
+
+- `jcodemunch-mcp whatsnew --readme-only` refreshes the README block from
+  the newest entries in `whatsnew.json` and does not write `whatsnew.json`.
+  The default mode is unchanged.
+- The README block's newest version is now a pin site. The release PR gate
+  and the release pre-flight fail when it differs from the version being
+  released, the same way they fail for `whatsnew.json`.
+- The release steps (the `/release` command, RUNBOOK §1 and the release
+  skill) run `--readme-only` after `whatsnew.json` gets its new entry.
+- The README block now lists 1.108.529, 1.108.528 and 1.108.527.
+
 ## [1.108.529] - 2026-12-05 - a deleted symbol takes its vector with it
 
 ### Complete root publications reclaim unreferenced vectors

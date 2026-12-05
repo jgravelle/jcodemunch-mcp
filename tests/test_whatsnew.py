@@ -128,3 +128,58 @@ class TestWriteWhatsnewJson:
         payload = json.loads(out.read_text(encoding="utf-8"))
         assert payload["current"] == "1.84.0"
         assert payload["entries"] == entries
+
+
+class TestReadmeOnly:
+    """`--readme-only` renders the README block from whatsnew.json and leaves the JSON alone.
+
+    whatsnew.json is curated per release and carries every entry since 1.108.378;
+    the default mode rewrites it from CHANGELOG.md with three generated entries.
+    So release step 6 could not run the default mode, and the README block
+    stopped at v1.108.400 while main moved on (2026-12-05).
+    """
+
+    def _tree(self, tmp_path: Path, n: int = 5) -> dict:
+        payload = {
+            "current": "1.0.5",
+            "entries": [
+                {"version": f"1.0.{i}", "date": f"2026-01-0{i}", "title": f"title {i}", "summary": "s"}
+                for i in range(n, 0, -1)
+            ],
+        }
+        (tmp_path / "whatsnew.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        (tmp_path / "README.md").write_text(
+            "head\n<!-- WHATSNEW:START -->\nstale\n<!-- WHATSNEW:END -->\ntail\n", encoding="utf-8"
+        )
+        return payload
+
+    def test_renders_the_newest_json_entries(self, tmp_path: Path):
+        from jcodemunch_mcp.cli.whatsnew import main
+
+        self._tree(tmp_path)
+        assert main(["--repo-root", str(tmp_path), "--readme-only"]) == 0
+        text = (tmp_path / "README.md").read_text(encoding="utf-8")
+        assert "stale" not in text
+        assert [m for m in __import__("re").findall(r"\*\*\[v([\d.]+)\]", text)] == ["1.0.5", "1.0.4", "1.0.3"]
+
+    def test_leaves_whatsnew_json_byte_identical(self, tmp_path: Path):
+        from jcodemunch_mcp.cli.whatsnew import main
+
+        self._tree(tmp_path)
+        before = (tmp_path / "whatsnew.json").read_bytes()
+        main(["--repo-root", str(tmp_path), "--readme-only"])
+        assert (tmp_path / "whatsnew.json").read_bytes() == before
+
+    def test_needs_no_changelog(self, tmp_path: Path):
+        from jcodemunch_mcp.cli.whatsnew import main
+
+        self._tree(tmp_path)
+        assert not (tmp_path / "CHANGELOG.md").exists()
+        assert main(["--repo-root", str(tmp_path), "--readme-only"]) == 0
+
+    def test_refuses_when_the_markers_are_missing(self, tmp_path: Path):
+        from jcodemunch_mcp.cli.whatsnew import main
+
+        self._tree(tmp_path)
+        (tmp_path / "README.md").write_text("no markers\n", encoding="utf-8")
+        assert main(["--repo-root", str(tmp_path), "--readme-only"]) == 1

@@ -184,10 +184,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
-- **[v1.108.400](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.400)** (2026-10-27) — a text search returns the code it found, and a retired tool name says what replaced it
-- **[v1.108.399](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.399)** (2026-10-26) — four core tool descriptions open with the question each tool answers
-- **[v1.108.398](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.398)** (2026-10-25) — the semantic and all extras install a fixed filelock on every Python
-- **[v1.108.397](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.397)** (2026-10-24) — a cut search names the files it left off, and file_pattern takes braces
+- **[v1.108.529](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.529)** (2026-12-05) — a deleted symbol takes its vector with it
+- **[v1.108.528](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.528)** (2026-12-03) — a mention is not a use
+- **[v1.108.527](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.527)** (2026-12-03) — a capped answer says what the cap left out
 <!-- WHATSNEW:END -->
 
 ---

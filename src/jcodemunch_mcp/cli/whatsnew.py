@@ -154,6 +154,12 @@ def main(argv: list[str] | None = None) -> int:
         default=3,
         help="Number of recent releases to include",
     )
+    parser.add_argument(
+        "--readme-only",
+        action="store_true",
+        help="Refresh only the README block, from whatsnew.json's newest entries; "
+        "whatsnew.json is not written (the release flow's mode)",
+    )
     args = parser.parse_args(argv)
 
     root: Path = args.repo_root
@@ -161,6 +167,30 @@ def main(argv: list[str] | None = None) -> int:
     readme = root / "README.md"
     whatsnew = root / "whatsnew.json"
     pyproject = root / "pyproject.toml"
+
+    if args.readme_only:
+        # whatsnew.json is curated per release and keeps every entry since
+        # 1.108.378; the default mode below rewrites it with --max-entries
+        # generated ones. So the release flow refreshes the README from the
+        # JSON, which the PR gate already checks, and never writes the JSON.
+        try:
+            payload = json.loads(whatsnew.read_text(encoding="utf-8"))
+            entries = list(payload.get("entries") or [])[: args.max_entries]
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot read {whatsnew}: {exc}", file=sys.stderr)
+            return 1
+        if not entries:
+            print(f"error: {whatsnew} has no entries", file=sys.stderr)
+            return 1
+        text = readme.read_text(encoding="utf-8") if readme.exists() else ""
+        if _WHATSNEW_BEGIN not in text or _WHATSNEW_END not in text:
+            print(f"error: {readme} has no WHATSNEW markers", file=sys.stderr)
+            return 1
+        if update_readme(readme, render_readme_block(entries, args.repo)):
+            print(f"updated {readme} WHATSNEW block (newest v{entries[0]['version']})")
+        else:
+            print(f"{readme} WHATSNEW block already current")
+        return 0
 
     entries = parse_changelog(changelog, max_entries=args.max_entries)
     if not entries:
