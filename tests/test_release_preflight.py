@@ -605,6 +605,72 @@ def test_head_runs_fails_closed_when_the_workflow_runs_cannot_be_read(monkeypatc
     assert not ok and "could not read CI" in msg
 
 
+def _tag(monkeypatch, runs, wruns):
+    pages, one = _fake_gh_pair(runs, wruns)
+    monkeypatch.setattr(pf, "_gh_json_pages", pages)
+    monkeypatch.setattr(pf, "_gh_json", one)
+    monkeypatch.setattr(pf, "_run", lambda cmd, **k: (0, "f" * 40 + "\n"))
+    return pf._head_runs()
+
+
+UPDATES = {"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates"}
+
+
+def test_a_workflow_run_with_no_actor_excuses_nothing(monkeypatch):
+    flat = _tag(
+        monkeypatch,
+        [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 1}}],
+        [{"check_suite_id": 1, **UPDATES}],
+    )
+    assert not any(r.get("_dependabot_update") for r in flat)
+
+
+def test_a_dependabot_run_from_another_path_excuses_nothing(monkeypatch):
+    """Same actor, same event, the graph job's path: only the updates path is excused."""
+    flat = _tag(
+        monkeypatch,
+        [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 1}}],
+        [{"check_suite_id": 1, "event": "dynamic",
+          "path": "dynamic/dependabot/update-graph", "actor": {"login": "dependabot[bot]"}}],
+    )
+    assert not any(r.get("_dependabot_update") for r in flat)
+
+
+def test_an_absent_suite_id_never_matches_an_absent_suite_id(monkeypatch):
+    flat = _tag(
+        monkeypatch,
+        [{"name": "Dependabot", "conclusion": "failure"}],
+        [{**UPDATES, "actor": {"login": "dependabot[bot]"}}],
+    )
+    assert not any(r.get("_dependabot_update") for r in flat)
+    ok, pending, msg = pf.main_witness_verdict(_runs(**WITNESSES_OK) + flat)
+    assert not ok and "Dependabot: failure" in msg
+
+
+def test_a_malformed_workflow_runs_body_fails_closed(monkeypatch):
+    monkeypatch.setattr(pf, "_gh_json_pages", lambda path, jq: [[_updater(tagged=False)]])
+    monkeypatch.setattr(pf, "_gh_json", lambda path, *extra: {"message": "Not Found"})
+    monkeypatch.setattr(pf, "_run", lambda cmd, **k: (0, "f" * 40 + "\n"))
+    monkeypatch.setattr(pf, "time", _Clock())
+    ok, msg = pf.check_ci(0)
+    assert not ok and "could not read CI" in msg and "not a list of runs" in msg
+
+
+def test_a_successful_dependabot_run_costs_no_lookup(monkeypatch):
+    def never(path, *extra):
+        raise AssertionError("looked up workflow runs with nothing to excuse")
+
+    monkeypatch.setattr(
+        pf, "_gh_json_pages",
+        lambda path, jq: [_runs(**WITNESSES_OK) + [_updater("success", tagged=False)]],
+    )
+    monkeypatch.setattr(pf, "_gh_json", never)
+    monkeypatch.setattr(pf, "_run", lambda cmd, **k: (0, "f" * 40 + "\n"))
+    monkeypatch.setattr(pf, "time", _Clock())
+    ok, msg = pf.check_ci(0)
+    assert ok, msg
+
+
 def test_the_pre_flight_job_may_read_workflow_runs():
     """Without `actions: read` the updater lookup 403s and every release fails closed."""
     import yaml

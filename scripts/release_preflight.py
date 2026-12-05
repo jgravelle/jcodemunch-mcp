@@ -396,6 +396,13 @@ def _tag_updater_runs(head: str, flat: list[dict]) -> None:
         raise ValueError(
             f"a workflow-runs read is not a list of runs: {str(body)[:80]}"
         )
+    total = body.get("total_count")
+    if isinstance(total, int) and total > len(wruns):
+        # Untagged updaters are judged (the safe side); this says why in the log.
+        print(
+            f"ci         {total} dynamic runs on HEAD, {len(wruns)} read; "
+            "an updater past the first page is judged like any run"
+        )
     suites = {
         w.get("check_suite_id")
         for w in wruns
@@ -404,8 +411,12 @@ def _tag_updater_runs(head: str, flat: list[dict]) -> None:
         and w.get("path") == UPDATER_PATH
         and (w.get("actor") or {}).get("login") == UPDATER_ACTOR
     }
+    suites.discard(
+        None
+    )  # an absent id never matches an absent id (UNKNOWN never passes)
     for r in suspects:
-        if (r.get("check_suite") or {}).get("id") in suites:
+        sid = (r.get("check_suite") or {}).get("id")
+        if sid is not None and sid in suites:
             r["_dependabot_update"] = True
 
 
