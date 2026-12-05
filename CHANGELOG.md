@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Security - the semantic and all extras require filelock 4.3.0 on Python 3.11 and later
+
+filelock 4.3.0 fixes every published filelock advisory, including the
+2026-12 set led by GHSA-22wc-j8c9-7gxg (medium). The `semantic` and `all`
+extras required `filelock>=4.2.1` on Python 3.11 and later, which admitted
+4.2.1 to 4.2.12, inside those ranges, and the lock held 4.2.4. Dependabot's
+security update could not raise it: its run resolved no further than 4.1.0.
+
+- On Python 3.11 and later the extras now require `filelock>=4.3.0`, and the
+  lock moves from 4.2.4 to 4.3.3. No other locked package moves.
+- On Python 3.10 nothing changes: the extras keep `filelock==3.20.3`. 4.3.0
+  needs Python 3.11, so no fixed filelock installs on 3.10. 3.20.3 stays
+  inside the low and medium advisories that 4.3.0 fixes, and it is the newest
+  release outside every high-severity range. That residual exposure is now
+  disclosed in SECURITY.md under "Python 3.10 advisory exceptions", and
+  `tests/test_filelock_extra_floor.py` fails if the exception widens or the
+  disclosure goes.
+- Dropping Python 3.10 support, which ends the exception, is on the roadmap.
+- A base install has no filelock and is unchanged.
+
 ## [1.108.529] - 2026-12-05 - a deleted symbol takes its vector with it
 
 ### Complete root publications reclaim unreferenced vectors

@@ -1800,6 +1800,45 @@ multi-model. Durability and verification of the handoff artifact is the lane.
 
 ---
 
+## Drop Python 3.10 support
+
+The project supports Python 3.10 through 3.13 (`requires-python = ">=3.10"`).
+Two optional dependencies have no patched release that installs on 3.10, so
+3.10 carries disclosed advisory exceptions that 3.11 and later do not
+(SECURITY.md, "Python 3.10 advisory exceptions"):
+
+- `filelock`, pulled by `[semantic]` and `[all]`, is pinned at 3.20.3 on 3.10.
+  The fix, 4.3.0, needs Python 3.11, so the low and medium advisories it fixes
+  stay open on 3.10 and in this repository's Dependabot alerts.
+- `Pillow`, in `[groq-explain]` and `[all]`, is not installed on 3.10 at all.
+
+Each new advisory in a dependency whose fix needs 3.11 adds another exception.
+Python 3.10 itself reached end of life in October 2026, so its own security
+fixes have stopped as well.
+
+Dropping 3.10 is a breaking change for anyone installing on it, so it ships in
+a release of its own, with a CHANGELOG entry that says which Python to move to.
+
+### Close conditions
+
+- `requires-python` is `>=3.11`, and the 3.10 classifier is gone.
+- The `python_version` markers that exist only for 3.10 are removed: the
+  filelock pin, the Pillow marker and the `tomli` fallbacks in tests.
+- `tests/test_filelock_extra_floor.py` has no disclosed exception left, and
+  SECURITY.md drops the "Python 3.10 advisory exceptions" section.
+- The `pr-gate.yml` and `nightly.yml` matrices drop 3.10. The `full: test
+  (<os>, 3.10)` jobs are required status checks on `main` by name, so the
+  branch protection list changes in the same step, or every PR waits on a
+  check that never runs.
+- The lock holds no filelock below 4.3.0.
+
+### Provenance
+
+Accepted 2026-12-05, when the filelock 4.3.0 floor was raised for Python 3.11
+and later and the 3.10 pin was kept as a disclosed exception (ledger L-402).
+
+---
+
 ## Conventions
 
 - Entries here are **accepted**, not speculative. A rejected proposal gets a
