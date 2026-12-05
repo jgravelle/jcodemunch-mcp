@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Terminal parameter separators add no binding
+
+Text-based parameter counting treated a terminal top-level comma, including one followed by `//` or `/*...*/` trivia, as another parameter, so a valid one-parameter TypeScript declaration returned two and could change stored parameter comparisons and similarity buckets. A local quote-aware filter recognizes slash-style trivia only after a top-level parameter comma using the existing bracket kinds; other slash text stays intact, including Julia rational defaults. Escaped single-, double- and backtick-quoted spans are preserved. Parenthesis fallback, empty/`void` handling, the Python AST override and other metrics are unchanged. This separator-position heuristic retains existing quoted-parenthesis and language-syntax approximation limits; it is not comment parsing for arbitrary signature positions. Parser generation 43 refreshes stored metrics and parse caches, including those produced by generation 42, for unchanged source. Fixes #1704. Reported by @mmashwani.
+
 ## [1.108.529] - 2026-12-05 - a deleted symbol takes its vector with it
 
 ### Complete root publications reclaim unreferenced vectors

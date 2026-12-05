@@ -107,11 +107,69 @@ class TestGetSymbolComplexity:
                 'function sample(first: string, second: string = "("): string { return second; }',
                 2,
             ),
+            (
+                "trailing.ts",
+                "type Request = { readonly input: string };\n"
+                "type Result = { readonly ok: boolean };\n"
+                "async function sample(\n"
+                "    request: Request & { readonly outputDirectory: string },\n"
+                "): Promise<Result> {\n"
+                "    return { ok: request.outputDirectory.length > 0 };\n"
+                "}\n",
+                1,
+            ),
+            (
+                "no-trailing.ts",
+                "type Request = { readonly input: string };\n"
+                "type Result = { readonly ok: boolean };\n"
+                "async function sample(\n"
+                "    request: Request & { readonly outputDirectory: string }\n"
+                "): Promise<Result> {\n"
+                "    return { ok: request.outputDirectory.length > 0 };\n"
+                "}\n",
+                1,
+            ),
+            (
+                "trailing-line-comment.ts",
+                "function sample(\n"
+                "    value: string, // why\n"
+                "): void {}\n",
+                1,
+            ),
+            (
+                "trailing-block-comment.ts",
+                "function sample(\n"
+                "    value: string, /* note */\n"
+                "): void {}\n",
+                1,
+            ),
+            (
+                "comment-looking-literals.ts",
+                "function sample(\n"
+                "    first = `// /*`,\n"
+                '    second = "// /*",\n'
+                "    third = '// /*',\n"
+                '    fourth = "*/",\n'
+                "): string { return second; }\n",
+                4,
+            ),
+            (
+                "rational-default.jl",
+                "function sample(first=1//2, second=3)\n"
+                "    second\n"
+                "end\n",
+                2,
+            ),
         ],
         ids=[
             "python-tuple-default", "typescript-callback", "python-literal-open-parenthesis",
             "python-literal-close-parenthesis", "python-separators-comments-trailing-comma",
             "python-typed-default-and-variadics", "typescript-literal-open-parenthesis",
+            "typescript-trailing-comma", "typescript-no-trailing-comma",
+            "typescript-trailing-line-comment",
+            "typescript-trailing-block-comment",
+            "typescript-comment-looking-literals",
+            "julia-rational-default",
         ],
     )
     def test_counts_parameters_after_nested_parentheses(self, tmp_path, filename, source, expected_params):
