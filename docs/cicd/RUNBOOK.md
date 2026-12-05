@@ -44,7 +44,9 @@ to whoever owns that login.
    waiting up to `CI_WAIT_SECONDS` in `scripts/release_preflight.py` for one
    still running; a Nightly run still going at
    the end is named as "not waited for" and does not hold the release, C-28;
-   pins,
+   a failed Dependabot security-update run (workflow path
+   `dynamic/dependabot/dependabot-updates`, actor `dependabot[bot]`) is named
+   as "not judged" and does not hold it either, C-29; pins,
    changelog, tag absent, PyPI absent, no MERGEABLE CLEAN contributor PR
    unless our latest review requests changes on its current head, C-25),
    build once, Test PyPI, clean-venv smoke on ubuntu and windows, tag, PyPI,
@@ -55,7 +57,11 @@ to whoever owns that login.
    `.mcpb` beside the wheel and sdist.
 4. Read the run to the end. A P0 issue means §3. If the pre-flight's `ci`
    row names a Nightly run as "not waited for", read that run to its end too:
-   a failure there opens a `drift` issue after the release, not before. A
+   a failure there opens a `drift` issue after the release, not before. If
+   it names Dependabot security-update runs as "not judged", the updater
+   could not reach a patched version: the alert is still open, and the bump
+   is ours to make by hand in its own PR (C-29 names the two pins that caused
+   it the first time). A
    pre-flight that fails with "could not read CI" published nothing: read
    the error before re-running, because it can be the pre-flight's own read
    (a multi-page check-runs listing once failed this way on a green build),
