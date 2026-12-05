@@ -553,6 +553,33 @@ Beyond the token-counting file and the user-invoked calls listed above, the base
 
 ---
 
+## Python 3.10 advisory exceptions
+
+Two optional dependencies have no patched release that installs on Python 3.10.
+On Python 3.11 and later both are at a fixed release. The base package depends on neither.
+
+- **`filelock` in `[semantic]` and `[all]`.** filelock 4.3.0 fixes every
+  published filelock advisory, and it needs Python 3.11. On Python 3.11 and
+  later these extras require `filelock>=4.3.0`. On Python 3.10 they pin
+  `filelock==3.20.3`, the newest release that Python 3.10 can install
+  outside every high-severity range.
+  3.20.3 is still inside the low and medium advisories fixed in 4.3.0 (for
+  example GHSA-22wc-j8c9-7gxg). Every other filelock that installs on 3.10 is
+  inside those ranges too, and 4.1.0, the newest 3.10 can install, also
+  carries the high-severity GHSA-v4x8-3wr5-3wq8. filelock reaches an install
+  only through `sentence-transformers`. To leave these advisories behind,
+  run the `[semantic]` extra on Python 3.11 or later.
+- **`Pillow` in `[groq-explain]` and `[all]`.** It is installed on Python 3.11
+  and later only, at a patched floor; on 3.10 the image path is not installed
+  (see the extras matrix below).
+
+`tests/test_filelock_extra_floor.py` fails if the filelock exception moves to
+another Python or another release, or if this section stops naming it. Dropping
+Python 3.10 support removes both exceptions; it is on the
+[roadmap](ROADMAP.md#drop-python-310-support).
+
+---
+
 ## Optional extras — system surfaces each pulls in
 
 Most extras are pure-Python and self-contained. A few pull libraries that touch
