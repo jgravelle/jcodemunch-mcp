@@ -42,7 +42,11 @@ DENIED = [
         "a tag; release.yml tags (RUNBOOK section 1)",
     ),
     (
-        r"\bgit\s+push\b[^|;&]*\s(?:--tags\b|v\d|refs/tags/)",
+        # A tag is named by `--tags`/`--follow-tags`, a `refs/tags/` path, or a bare
+        # `v<digit>...` ref that ENDS there (no `/`): `v2/row36` is a branch.
+        r"\bgit\s+push\b[^|;&]*(?:\s(?:--tags|--follow-tags)\b"
+        r"|[\s:+]refs/tags/"
+        r"|[\s:+]v\d[\w.-]*(?=$|[\s:;&|'\"]))",
         "pushing a tag; release.yml tags (RUNBOOK section 1)",
     ),
     (
