@@ -15,7 +15,8 @@ security update could not raise it: its run resolved no further than 4.1.0.
 - On Python 3.10 nothing changes: the extras keep `filelock==3.20.3`. 4.3.0
   needs Python 3.11, so no fixed filelock installs on 3.10. 3.20.3 stays
   inside the low and medium advisories that 4.3.0 fixes, and it is the newest
-  release outside every high-severity range. That residual exposure is now
+  release that Python 3.10 can install outside every high-severity range.
+  That residual exposure is now
   disclosed in SECURITY.md under "Python 3.10 advisory exceptions", and
   `tests/test_filelock_extra_floor.py` fails if the exception widens or the
   disclosure goes.

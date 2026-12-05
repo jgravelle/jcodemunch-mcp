@@ -561,7 +561,8 @@ On Python 3.11 and later both are at a fixed release. The base package depends o
 - **`filelock` in `[semantic]` and `[all]`.** filelock 4.3.0 fixes every
   published filelock advisory, and it needs Python 3.11. On Python 3.11 and
   later these extras require `filelock>=4.3.0`. On Python 3.10 they pin
-  `filelock==3.20.3`, the newest release outside every high-severity range.
+  `filelock==3.20.3`, the newest release that Python 3.10 can install
+  outside every high-severity range.
   3.20.3 is still inside the low and medium advisories fixed in 4.3.0 (for
   example GHSA-22wc-j8c9-7gxg). Every other filelock that installs on 3.10 is
   inside those ranges too, and 4.1.0, the newest 3.10 can install, also

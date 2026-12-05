@@ -8,13 +8,15 @@ range:
 
 - 4.3.0 and later. Every release below 4.3.0 is inside at least one advisory
   range: below 3.20.1 GHSA-w853-jp5j-5j7f, below 3.20.3 GHSA-qmgc-5h2g-mvrw,
+  up to 4.2.0 GHSA-69hj-f68j-2879 and GHSA-8mx5-7m5m-r77g (3.20.3 included),
   3.20.4 to 4.2.0 GHSA-v4x8-3wr5-3wq8 and GHSA-9vhv-jxww-xfm5, 4.2.1 to
   4.2.12 GHSA-jcf5-mpj4-xfg8, and everything below 4.3.0 the 2026-12
   advisories led by GHSA-22wc-j8c9-7gxg. 4.3.0 needs Python 3.11.
 
 So no clean filelock installs on Python 3.10; the newest it can install is
 4.1.0 (4.1.1 and later need 3.11, PyPI `requires_python`). On 3.10 the extras
-pin 3.20.3, the release outside every high-severity range, and the residual
+pin 3.20.3, the newest release 3.10 can install outside every high-severity
+range, and the residual
 advisories on it are a disclosed exception (SECURITY.md, "Python 3.10
 advisory exceptions"). A plain floor (`>=3.20.3`) would admit 4.1.0 there,
 which carries the high-severity GHSA-v4x8-3wr5-3wq8. A floor at 4.3.0 without

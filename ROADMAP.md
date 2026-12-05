@@ -1809,7 +1809,7 @@ Two optional dependencies have no patched release that installs on 3.10, so
 
 - `filelock`, pulled by `[semantic]` and `[all]`, is pinned at 3.20.3 on 3.10.
   The fix, 4.3.0, needs Python 3.11, so the low and medium advisories it fixes
-  stay open on 3.10 and in this repository's Dependabot alerts.
+  still apply to any 3.10 install.
 - `Pillow`, in `[groq-explain]` and `[all]`, is not installed on 3.10 at all.
 
 Each new advisory in a dependency whose fix needs 3.11 adds another exception.
