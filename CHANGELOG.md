@@ -6,6 +6,29 @@
 
 Text-based parameter counting treated a terminal top-level comma, including one followed by `//` or `/*...*/` trivia, as another parameter, so a valid one-parameter TypeScript declaration returned two and could change stored parameter comparisons and similarity buckets. A local quote-aware filter recognizes slash-style trivia only after a top-level parameter comma using the existing bracket kinds; other slash text stays intact, including Julia rational defaults. Escaped single-, double- and backtick-quoted spans are preserved. Parenthesis fallback, empty/`void` handling, the Python AST override and other metrics are unchanged. This separator-position heuristic retains existing quoted-parenthesis and language-syntax approximation limits; it is not comment parsing for arbitrary signature positions. Parser generation 43 refreshes stored metrics and parse caches, including those produced by generation 42, for unchanged source. Fixes #1704. Reported by @mmashwani.
 
+## [1.108.530] - 2026-12-05 - a fix that cannot reach one interpreter says so
+
+### Security - the semantic and all extras require filelock 4.3.0 on Python 3.11 and later
+
+filelock 4.3.0 fixes every published filelock advisory, including the
+2026-12 set led by GHSA-22wc-j8c9-7gxg (medium). The `semantic` and `all`
+extras required `filelock>=4.2.1` on Python 3.11 and later, which admitted
+4.2.1 to 4.2.12, inside those ranges, and the lock held 4.2.4. Dependabot's
+security update could not raise it: its run resolved no further than 4.1.0.
+
+- On Python 3.11 and later the extras now require `filelock>=4.3.0`, and the
+  lock moves from 4.2.4 to 4.3.3. No other locked package moves.
+- On Python 3.10 nothing changes: the extras keep `filelock==3.20.3`. 4.3.0
+  needs Python 3.11, so no fixed filelock installs on 3.10. 3.20.3 stays
+  inside the low and medium advisories that 4.3.0 fixes, and it is the newest
+  release that Python 3.10 can install outside every high-severity range.
+  That residual exposure is now
+  disclosed in SECURITY.md under "Python 3.10 advisory exceptions", and
+  `tests/test_filelock_extra_floor.py` fails if the exception widens or the
+  disclosure goes.
+- Dropping Python 3.10 support, which ends the exception, is on the roadmap.
+- A base install has no filelock and is unchanged.
+
 ## [1.108.529] - 2026-12-05 - a deleted symbol takes its vector with it
 
 ### Complete root publications reclaim unreferenced vectors

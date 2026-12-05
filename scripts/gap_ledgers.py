@@ -183,6 +183,10 @@ NOT_LEDGERS: dict[tuple[str, str], str] = {
         "test_v1_108_176.py",
         "UNKNOWN",
     ): "fixture data: a tri-state UNKNOWN coverage block",
+    (
+        "test_filelock_extra_floor.py",
+        "_DISCLOSED_EXCEPTION",
+    ): "deliberate: no fixed filelock installs on Python 3.10; the pin is disclosed in SECURITY.md and ends when 3.10 is dropped (ROADMAP.md)",
 }
 
 _ISSUE = re.compile(r"#(\d+)\b")

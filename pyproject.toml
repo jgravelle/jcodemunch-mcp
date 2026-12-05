@@ -1,6 +1,6 @@
 [project]
 name = "jcodemunch-mcp"
-version = "1.108.529"
+version = "1.108.530"
 description = "MCP server that gives AI coding agents the exact function or class they asked for, not the whole file. Runs on your machine, 81 languages. Free for non-commercial use; commercial use needs a one-time license."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -94,7 +94,7 @@ zhipu = ["openai>=1.0.0"]
 dbt = ["pyyaml>=6.0"]
 http = ["uvicorn>=0.20.0", "starlette>=1.3.1", "anyio>=4.14.2"]
 watch = ["watchfiles>=1.0.0"]
-semantic = ["sentence-transformers>=5.6.0", "filelock==3.20.3; python_version < '3.11'", "filelock>=4.2.1; python_version >= '3.11'"]
+semantic = ["sentence-transformers>=5.6.0", "filelock==3.20.3; python_version < '3.11'", "filelock>=4.3.0; python_version >= '3.11'"]
 local-embed = ["onnxruntime>=1.16.0"]
 groq = ["openai>=1.0.0"]
 groq-voice = ["openai>=1.0.0", "sounddevice>=0.4.6", "numpy>=1.24.0"]
@@ -103,7 +103,7 @@ keyring = ["keyring>=24.0"]
 bench = ["openai>=1.0.0", "anthropic>=0.40.0", "pyyaml>=6.0", "rich>=13.0", "jinja2>=3.1"]
 # `all` is a hand-maintained union of every extra above. When you add a new
 # extra or a new dependency to one, mirror it here (there is no auto-union).
-all = ["anthropic>=0.40.0", "google-generativeai>=0.8.0", "openai>=1.0.0", "pyyaml>=6.0", "uvicorn>=0.20.0", "starlette>=1.3.1", "anyio>=4.14.2", "watchfiles>=1.0.0", "sentence-transformers>=5.6.0", "filelock==3.20.3; python_version < '3.11'", "filelock>=4.2.1; python_version >= '3.11'", "onnxruntime>=1.16.0", "sounddevice>=0.4.6", "numpy>=1.24.0", "Pillow>=13.0.0; python_version >= '3.11'", "rich>=13.0", "jinja2>=3.1", "keyring>=24.0"]
+all = ["anthropic>=0.40.0", "google-generativeai>=0.8.0", "openai>=1.0.0", "pyyaml>=6.0", "uvicorn>=0.20.0", "starlette>=1.3.1", "anyio>=4.14.2", "watchfiles>=1.0.0", "sentence-transformers>=5.6.0", "filelock==3.20.3; python_version < '3.11'", "filelock>=4.3.0; python_version >= '3.11'", "onnxruntime>=1.16.0", "sounddevice>=0.4.6", "numpy>=1.24.0", "Pillow>=13.0.0; python_version >= '3.11'", "rich>=13.0", "jinja2>=3.1", "keyring>=24.0"]
 
 
 [project.scripts]
