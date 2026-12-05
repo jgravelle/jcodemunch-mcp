@@ -264,6 +264,21 @@ CI_WAIT_SECONDS = 600
 # a Nightly failure opens its own `drift` issue (nightly.yml). Nothing else is
 # excused: CodeQL (security.yml) has no other gate after the release.
 EXCUSED_AT_DEADLINE = ("nightly: ",)
+# A Dependabot security-update job (C-29, 1.108.529): its check-run is named
+# "Dependabot" and lands on main's HEAD from a `dynamic` workflow run. When the
+# updater cannot reach a patched version it concludes `failure`, which says
+# nothing about the build and held a release whose witnesses were all green. It
+# is excused only when `_head_runs` has read the workflow run and tagged the
+# check-run; the name alone excuses nothing. The open alert stays open.
+UPDATER_CHECK_NAME = "Dependabot"
+UPDATER_PATH = "dynamic/dependabot/dependabot-updates"
+UPDATER_ACTOR = "dependabot[bot]"
+
+
+def _is_updater(run: dict) -> bool:
+    return (
+        run.get("name") == UPDATER_CHECK_NAME and run.get("_dependabot_update") is True
+    )
 
 
 def main_witness_verdict(
@@ -287,8 +302,19 @@ def main_witness_verdict(
     runs = [
         r for r in check_runs if not str(r.get("name", "")).startswith(IGNORED_PREFIXES)
     ]
+    updaters = [r for r in runs if _is_updater(r)]
+    runs = [r for r in runs if not _is_updater(r)]
     if not runs:
         return False, None, "no check-runs on HEAD (main.yml has not started?)"
+    note = ""
+    if updaters:
+        states = sorted(
+            {str(r.get("conclusion") or r.get("status") or "unknown") for r in updaters}
+        )
+        note = (
+            f"; {len(updaters)} Dependabot security-update run(s) not judged "
+            f"({', '.join(states)}): an updater is not a build"
+        )
     names = {
         r.get("name", ""): (r.get("conclusion") or r.get("status") or "unknown")
         for r in runs
@@ -317,14 +343,14 @@ def main_witness_verdict(
             True,
             None,
             f"{done} check-runs on HEAD concluded success, including "
-            f"{list(MAIN_WITNESSES)}; not waited for: {', '.join(pending)}",
+            f"{list(MAIN_WITNESSES)}; not waited for: {', '.join(pending)}{note}",
         )
     if pending:
         return False, ", ".join(pending), f"still running: {', '.join(pending)}"
     return (
         True,
         None,
-        f"{len(runs)} check-runs on HEAD concluded success, including {list(MAIN_WITNESSES)}",
+        f"{len(runs)} check-runs on HEAD concluded success, including {list(MAIN_WITNESSES)}{note}",
     )
 
 
@@ -341,7 +367,46 @@ def _head_runs() -> list[dict]:
                 f"a check-runs page is not a list of runs: {str(page)[:80]}"
             )
         flat.extend(page)
+    _tag_updater_runs(head.strip(), flat)
     return flat
+
+
+def _tag_updater_runs(head: str, flat: list[dict]) -> None:
+    """Tag each check-run whose workflow run is a Dependabot security update (C-29).
+
+    Asked only when a check-run named "Dependabot" did not succeed, so a release
+    with none makes no extra call. The answer comes from the workflow RUN (event
+    `dynamic`, path `UPDATER_PATH`, actor `UPDATER_ACTOR`), matched to the
+    check-run by its check suite. A read that fails raises, and `check_ci` fails
+    closed on it, so an unreadable origin never excuses a failure.
+    """
+    suspects = [
+        r
+        for r in flat
+        if r.get("name") == UPDATER_CHECK_NAME
+        and (r.get("conclusion") or r.get("status")) != "success"
+    ]
+    if not suspects:
+        return
+    body = _gh_json(
+        f"repos/{SLUG}/actions/runs?head_sha={head}&event=dynamic&per_page=100"
+    )
+    wruns = body.get("workflow_runs") if isinstance(body, dict) else None
+    if not isinstance(wruns, list):
+        raise ValueError(
+            f"a workflow-runs read is not a list of runs: {str(body)[:80]}"
+        )
+    suites = {
+        w.get("check_suite_id")
+        for w in wruns
+        if isinstance(w, dict)
+        and w.get("event") == "dynamic"
+        and w.get("path") == UPDATER_PATH
+        and (w.get("actor") or {}).get("login") == UPDATER_ACTOR
+    }
+    for r in suspects:
+        if (r.get("check_suite") or {}).get("id") in suites:
+            r["_dependabot_update"] = True
 
 
 def check_ci(wait_seconds: int = 0) -> tuple[bool, str]:

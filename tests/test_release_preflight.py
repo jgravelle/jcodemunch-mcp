@@ -501,3 +501,117 @@ def test_gh_json_refuses_paginate(monkeypatch):
     monkeypatch.setattr(pf, "_run", no_gh)
     with pytest.raises(ValueError, match="paginate"):
         pf._gh_json("repos/x/y", "--paginate")
+
+
+# --- C-29 (1.108.529, 2026-12-05): a Dependabot security-update job is not a build.
+# Its check-run is named "Dependabot" and lands on main's HEAD from a `dynamic`
+# workflow run (`dynamic/dependabot/dependabot-updates`). When the updater cannot
+# resolve a patched version it concludes `failure`, and that alone failed the
+# 1.108.529 pre-flight with every witness green. It is excused only when the
+# workflow RUN says it is an updater; a job that is merely NAMED Dependabot is not.
+
+UPDATER_SUITE = 128332675450
+
+
+def _updater(conclusion="failure", tagged=True):
+    r = {"name": "Dependabot", "conclusion": conclusion, "check_suite": {"id": UPDATER_SUITE}}
+    if tagged:
+        r["_dependabot_update"] = True
+    return r
+
+
+def test_a_failed_dependabot_updater_does_not_hold_the_release():
+    ok, pending, msg = pf.main_witness_verdict(_runs(**WITNESSES_OK) + [_updater()])
+    assert ok and pending is None, msg
+    assert "Dependabot" in msg and "not a build" in msg  # named, never dropped silently
+
+
+def test_a_run_merely_named_dependabot_still_fails():
+    """The name is not the evidence: only the workflow run's origin excuses it."""
+    ok, pending, msg = pf.main_witness_verdict(
+        _runs(**WITNESSES_OK) + [_updater(tagged=False)]
+    )
+    assert not ok and "Dependabot: failure" in msg
+
+
+def test_an_updater_tag_on_another_name_excuses_nothing():
+    runs = _runs(**{**WITNESSES_OK, "codeql (python)": "failure"})
+    for r in runs:
+        r["_dependabot_update"] = True
+    ok, pending, msg = pf.main_witness_verdict(runs)
+    assert not ok and "codeql (python): failure" in msg
+
+
+def test_an_updater_does_not_stand_in_for_a_witness():
+    runs = _runs(**{k: v for k, v in WITNESSES_OK.items() if "bench" not in k}) + [
+        _updater(conclusion="success")
+    ]
+    ok, pending, msg = pf.main_witness_verdict(runs)
+    assert not ok and "witness absent" in msg
+
+
+def test_only_updater_runs_on_head_is_still_no_runs():
+    ok, pending, msg = pf.main_witness_verdict([_updater()])
+    assert not ok and "no check-runs" in msg
+
+
+def _fake_gh_pair(check_runs, workflow_runs):
+    def pages(path, jq):
+        assert "/check-runs" in path, path
+        return [check_runs]
+
+    def one(path, *extra):
+        assert "/actions/runs" in path and "head_sha=" in path and "event=dynamic" in path, path
+        return {"workflow_runs": workflow_runs}
+
+    return pages, one
+
+
+def test_head_runs_tags_only_check_runs_of_a_dependabot_updates_run(monkeypatch):
+    runs = [
+        {"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 1}},
+        {"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 2}},
+        {"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 3}},
+        {"name": "update-uv-graph", "conclusion": "success", "check_suite": {"id": 4}},
+    ]
+    wruns = [
+        {"check_suite_id": 1, "event": "dynamic", "path": "dynamic/dependabot/dependabot-updates",
+         "actor": {"login": "dependabot[bot]"}},
+        # the same path from another actor is not Dependabot's
+        {"check_suite_id": 2, "event": "dynamic", "path": "dynamic/dependabot/dependabot-updates",
+         "actor": {"login": "someone"}},
+        # Dependabot's graph job is a different path and is judged like any run
+        {"check_suite_id": 4, "event": "dynamic", "path": "dynamic/dependabot/update-graph",
+         "actor": {"login": "dependabot[bot]"}},
+    ]
+    pages, one = _fake_gh_pair(runs, wruns)
+    monkeypatch.setattr(pf, "_gh_json_pages", pages)
+    monkeypatch.setattr(pf, "_gh_json", one)
+    monkeypatch.setattr(pf, "_run", lambda cmd, **k: (0, "f" * 40 + "\n"))
+    flat = pf._head_runs()
+    tagged = {r["check_suite"]["id"] for r in flat if r.get("_dependabot_update")}
+    assert tagged == {1}, tagged
+
+
+def test_head_runs_fails_closed_when_the_workflow_runs_cannot_be_read(monkeypatch):
+    def boom(path, *extra):
+        raise RuntimeError("HTTP 403: Resource not accessible by integration")
+
+    monkeypatch.setattr(pf, "_gh_json_pages", lambda path, jq: [[_updater(tagged=False)]])
+    monkeypatch.setattr(pf, "_gh_json", boom)
+    monkeypatch.setattr(pf, "_run", lambda cmd, **k: (0, "f" * 40 + "\n"))
+    monkeypatch.setattr(pf, "time", _Clock())
+    ok, msg = pf.check_ci(0)
+    assert not ok and "could not read CI" in msg
+
+
+def test_the_pre_flight_job_may_read_workflow_runs():
+    """Without `actions: read` the updater lookup 403s and every release fails closed."""
+    import yaml
+
+    wf = yaml.safe_load(
+        (REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    )
+    perms = wf["jobs"]["preflight"]["permissions"]
+    assert perms.get("actions") == "read", perms
+    assert all(v == "read" for v in perms.values()), perms  # still read-only

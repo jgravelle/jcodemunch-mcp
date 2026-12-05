@@ -47,8 +47,10 @@ jobs:
     name: "release: pre-flight"
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Read-only: the policy-3b check reads open PRs and their reviews (C-25).
+    # Read-only: the policy-3b check reads open PRs and their reviews (C-25);
+    # the CI check reads HEAD's workflow runs to tell a Dependabot updater (C-29).
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
