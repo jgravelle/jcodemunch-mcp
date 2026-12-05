@@ -2,8 +2,6 @@
 
 **An MCP server that retrieves source code by symbol, not by file, using tree-sitter AST parsing.** It uses 96.3% fewer tokens per lookup on average than grep-and-read on our 15-lookup benchmark (91.1% to 99.2% across the lookups, at pinned commits), so your agent stops spending its context window on whole files.
 
-<sub>Benchmark: 5 queries on each of express, fastapi and gin at pinned commits, tokens counted with tiktoken `cl100k_base`, jcodemunch-mcp 1.108.473 with the served-response count of #1361 (the benchmark counts the text the server sends on a default install). A lookup is one `search_symbols` plus `get_symbol_source` on its top 3 hits, against grep-and-read (rank files by match count, read the top 3 whole). Per lookup, not per session. Reproduce with [`benchmarks/REPRODUCING.md`](benchmarks/REPRODUCING.md).</sub>
-
 > **Real results from production, as of 2026-12-05**
 > **1.57 trillion+ tokens saved** · **591,000+ reporting installs** · **$7.87M+ in AI spend avoided** · **188,000+ kg CO₂ prevented**
 > Estimated counter figures as of 2026-12-05, not live, valued at the $5/MTok Claude Opus **input** rate. All four only grow, so read them as floors. Live at **[jcodemunch.com](https://jcodemunch.com/?utm_medium=readme&utm_campaign=jcm_readme_counter)**.
@@ -24,8 +22,6 @@ Works with **Claude Code**, **Cursor**, **VS Code**, **Codex CLI**, **Windsurf**
 
 **Free for personal use.** Use it to make money, and Uncle J. gets a taste. Fair enough? [Commercial licenses below.](#licensing-and-commercial-use)
 Our [guarantee](https://jcodemunch.com/guarantee.php): if jCodeMunch doesn't pay for itself, you don't pay for jCodeMunch.
-
-**Small by default.** A new install starts on a six-tool front door: menu, order and route do the work, and jcodemunch_guide, announce_model and set_tool_tier help. The full tool set sits behind it, and `jcodemunch-mcp surface` shows exactly what your install advertises. Off the front door, `announce_model` is listed only while `adaptive_tiering` is on, since it switches nothing otherwise.
 
 ---
 
@@ -64,6 +60,8 @@ Measured with `tiktoken cl100k_base` across three public repos pinned to upstrea
 
 **Against a grep-and-read agent: 96.3% fewer tokens per lookup on average.** No single multiple describes every query; the per-repo rows above are the spread. Against read-all the figure is 99.7%, but nobody pays that ceiling. That count is the text the server actually sends, compact MUNCH encoding included, so it's what your agent receives on a default install.
 
+<sub>Benchmark: 5 queries on each of express, fastapi and gin at pinned commits, tokens counted with tiktoken `cl100k_base`, jcodemunch-mcp 1.108.473 with the served-response count of #1361 (the benchmark counts the text the server sends on a default install). A lookup is one `search_symbols` plus `get_symbol_source` on its top 3 hits, against grep-and-read (rank files by match count, read the top 3 whole). Per lookup, not per session. Reproduce with [`benchmarks/REPRODUCING.md`](benchmarks/REPRODUCING.md).</sub>
+
 Full methodology, pinned commits, harness, and known caveats: [benchmarks/METHODOLOGY.md](benchmarks/METHODOLOGY.md) · [Reproduce it yourself](benchmarks/REPRODUCING.md) · [TOKEN_SAVINGS.md](TOKEN_SAVINGS.md)
 
 ### Independent A/B test on a production codebase
@@ -84,16 +82,6 @@ Full methodology, pinned commits, harness, and known caveats: [benchmarks/METHOD
 
 ## Install
 
-#### One-click installs
-
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_jCodeMunch-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white)](vscode:mcp/install?%7B%22name%22%3A%20%22jcodemunch%22%2C%20%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22jcodemunch-mcp%22%5D%7D)
-[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install-24bfa5?style=for-the-badge&logo=visualstudiocode&logoColor=white)](vscode-insiders:mcp/install?%7B%22name%22%3A%20%22jcodemunch%22%2C%20%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22jcodemunch-mcp%22%5D%7D)
-[![Install in Cursor](https://img.shields.io/badge/Cursor-Install_jCodeMunch-122122?style=for-the-badge&logo=cursor&logoColor=white)](cursor://anysphere.cursor-deeplink/mcp/install?name=jcodemunch&config=eyJjb21tYW5kIjogInV2eCIsICJhcmdzIjogWyJqY29kZW11bmNoLW1jcCJdfQ==)
-
-**Claude Desktop:** download `jcodemunch-mcp-<version>.mcpb` from the [latest release](https://github.com/jgravelle/jcodemunch-mcp/releases/latest), then in Claude Desktop open Settings > Desktop app, choose Manage next to Extensions, then Advanced settings > Install Extension, and pick the file (dragging it onto the Claude Desktop window also works). Each bundle is pinned to its release; install the next one to upgrade. What it downloads on first start is listed under [Security, privacy, and background behavior](#security-privacy-and-background-behavior).
-
-#### Recommended: one command
-
 ```bash
 uv tool install jcodemunch-mcp
 jcodemunch-mcp init
@@ -101,46 +89,24 @@ jcodemunch-mcp init
 
 No virtualenv to manage, nothing written into system Python, and it works as-is on PEP 668 distros (Ubuntu 24.04+, Debian 12+) where bare `pip install` is refused. [Don't have `uv` yet?](https://docs.astral.sh/uv/getting-started/installation/)
 
-`init` auto-detects your MCP clients (Claude Code, Claude Desktop, Cursor, Windsurf, Continue, Codex, opencode, Gemini CLI, Cline, VS Code with Copilot), writes their config entries, installs the hooks that keep the index fresh without adding anything to the model's context (re-index after an edit, a pre-compaction checkpoint, a task-complete note to you), optionally indexes your project, and audits your agent config files for token waste. Two extras are opt-in because the model reads them on every turn they apply: `--policy` writes the Code Exploration Policy into CLAUDE.md, AGENTS.md and the Cursor and Windsurf rules files, and `--guidance` adds the hooks that advise the model on Read/Grep/Glob/Bash, brief subagents and restore context after compaction. With the PreToolUse hook installed (`--guidance` or `--strict`) and `JCODEMUNCH_HOOK_GREP_ANSWER=1`, a large Grep inside an indexed repo is answered from the index once: the hook refuses it with every match counted as the reason (by file and by function or class, with less detail for a very large set; the lines themselves are not included; the answer says it came from the index, how many lines in how many files match the pattern case-insensitively, and that `JCODEMUNCH_HOOK_GREP_ANSWER=0` turns it off), and the same Grep sent again runs normally. A Grep under the size thresholds (`JCODEMUNCH_HOOK_GREP_ANSWER_MIN_LINES`, `JCODEMUNCH_HOOK_GREP_ANSWER_MIN_FILES`) runs untouched, and so does any Grep on an index the file cap cut short. It is off by default. An install that already has them keeps them; `jcodemunch-mcp init --remove-guidance` removes them, with backups.
-
-**Ask for it by name.** Tell your agent to use jcodemunch ("use jcodemunch to find where X is handled"). In the sessions we measured, agents used it when the user asked for it by name.
-
-<details>
-<summary><b>Other install paths</b></summary>
-
-| Command | Use it when |
-|---|---|
-| `uvx jcodemunch-mcp` | **Zero install.** Runs from an ephemeral environment — nothing lands on disk permanently. The client entries `init` writes already invoke the server this way, so for most setups this is all that ever runs. ⚠ Enforcement hooks are the exception: they're spawned by a minimal-PATH subshell and resolve the executable by name, so they need `uv tool install` (or `pipx`/`pip`) to work. |
-| `pipx install jcodemunch-mcp` | You already standardise on pipx |
-| `pip install jcodemunch-mcp` | Inside a virtualenv you manage yourself |
-
-</details>
-
 Verify:
 
 ```bash
 jcodemunch-mcp --version
 ```
 
-#### Manual Claude Code setup
+**Ask for it by name.** Tell your agent to use jcodemunch ("use jcodemunch to find where X is handled"). In the sessions we measured, agents used it when the user asked for it by name.
 
-```bash
-claude mcp add -s user jcodemunch -- uvx jcodemunch-mcp
-```
+One-click buttons, the Claude Desktop bundle, pipx, pip and manual setup: [More ways to install](#more-ways-to-install).
 
-No install step — `uvx` fetches and runs the server on demand. Prefer it on your PATH (and required for enforcement hooks)? `uv tool install jcodemunch-mcp`, then `claude mcp add -s user jcodemunch jcodemunch-mcp`.
+### Configuration
 
-Then tell the agent to prefer the tools. This matters more than people think; installation makes the tools available but does not break the agent's brute-reading habit. One line in your CLAUDE.md does it:
-
-```markdown
-Call the jcodemunch_guide tool and strictly follow its instructions.
-```
-
-Using Cursor, Windsurf, Codex CLI, JetBrains AI Assistant, Junie, Antigravity, Gemini CLI, Qwen Code, Kiro, Cline, Zed, Goose, Hermes, Odysseus, or Paperclip? Every tested client configuration lives in **[CLIENTS.md](CLIENTS.md)**, along with [fewer approval prompts](CLIENTS.md#fewer-approval-prompts), [a committed `.mcp.json` for your team](CLIENTS.md#share-it-with-your-team) and [a shared HTTP server](CLIENTS.md#run-it-as-a-shared-http-server). Optional extras (local semantic search, AI summaries per provider) are in [QUICKSTART.md](QUICKSTART.md); the system surfaces each extra pulls in are documented in [SECURITY.md](SECURITY.md#optional-extras--system-surfaces-each-pulls-in).
+`init` writes each client's config entry for you. Settings live in `~/.code-index/config.jsonc`, and any repo can override them with its own `.jcodemunch.jsonc`: see [Per-project configuration](#per-project-configuration) and [CONFIGURATION.md](CONFIGURATION.md).
 
 ---
 
-## Quickstart
+<a id="quickstart"></a>
+## Quick start
 
 Full walkthrough: **[QUICKSTART.md](QUICKSTART.md)**. The two-minute version, inside your agent after `init`:
 
@@ -148,6 +114,21 @@ Full walkthrough: **[QUICKSTART.md](QUICKSTART.md)**. The two-minute version, in
 2. Ask: *"Using jcodemunch, find the function that handles authentication and show me its source."*
 
 The agent should answer via `search_symbols` and `get_symbol_source`, returning tens of lines instead of whole files. Confirm with `get_session_stats`: it reports tokens served and savings for the session. That is where the numbers on the meter come from.
+
+## Tools
+
+**Small by default.** A new install starts on a six-tool front door: menu, order and route do the work, and jcodemunch_guide, announce_model and set_tool_tier help. The full tool set sits behind it, and `jcodemunch-mcp surface` shows exactly what your install advertises. Off the front door, `announce_model` is listed only while `adaptive_tiering` is on, since it switches nothing otherwise.
+
+The ones your agent reaches for most:
+
+- `search_symbols`: find where a function, class or method is defined.
+- `get_symbol_source`: the source of that one symbol, not the file around it.
+- `get_file_outline`: a file's shape without reading it.
+- `get_call_hierarchy`: who calls a function, and what it calls.
+- `get_blast_radius`: what breaks if you change it.
+- `assemble_task_context`: a whole task's context in one call, under one token budget.
+
+The rest is under [Features](#what-you-can-do), with the full reference in [USER_GUIDE.md](USER_GUIDE.md) and [CAPABILITIES.md](CAPABILITIES.md).
 
 Want to skip initial indexing for popular frameworks? Pre-built **starter packs**: `jcodemunch-mcp install-pack --list` (free packs need no license).
 
@@ -169,7 +150,51 @@ That's one of the 15 lookups in the benchmark (5 each on express, fastapi and gi
 
 ---
 
-## What you can do
+## More ways to install
+
+#### One-click installs
+
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_jCodeMunch-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white)](vscode:mcp/install?%7B%22name%22%3A%20%22jcodemunch%22%2C%20%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22jcodemunch-mcp%22%5D%7D)
+[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install-24bfa5?style=for-the-badge&logo=visualstudiocode&logoColor=white)](vscode-insiders:mcp/install?%7B%22name%22%3A%20%22jcodemunch%22%2C%20%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22jcodemunch-mcp%22%5D%7D)
+[![Install in Cursor](https://img.shields.io/badge/Cursor-Install_jCodeMunch-122122?style=for-the-badge&logo=cursor&logoColor=white)](cursor://anysphere.cursor-deeplink/mcp/install?name=jcodemunch&config=eyJjb21tYW5kIjogInV2eCIsICJhcmdzIjogWyJqY29kZW11bmNoLW1jcCJdfQ==)
+
+**Claude Desktop:** download `jcodemunch-mcp-<version>.mcpb` from the [latest release](https://github.com/jgravelle/jcodemunch-mcp/releases/latest), then in Claude Desktop open Settings > Desktop app, choose Manage next to Extensions, then Advanced settings > Install Extension, and pick the file (dragging it onto the Claude Desktop window also works). Each bundle is pinned to its release; install the next one to upgrade. What it downloads on first start is listed under [Security, privacy, and background behavior](#security-privacy-and-background-behavior).
+
+#### Manual Claude Code setup
+
+```bash
+claude mcp add -s user jcodemunch -- uvx jcodemunch-mcp
+```
+
+No install step — `uvx` fetches and runs the server on demand. Prefer it on your PATH (and required for enforcement hooks)? `uv tool install jcodemunch-mcp`, then `claude mcp add -s user jcodemunch jcodemunch-mcp`.
+
+Then tell the agent to prefer the tools. This matters more than people think; installation makes the tools available but does not break the agent's brute-reading habit. One line in your CLAUDE.md does it:
+
+```markdown
+Call the jcodemunch_guide tool and strictly follow its instructions.
+```
+
+Using Cursor, Windsurf, Codex CLI, JetBrains AI Assistant, Junie, Antigravity, Gemini CLI, Qwen Code, Kiro, Cline, Zed, Goose, Hermes, Odysseus, or Paperclip? Every tested client configuration lives in **[CLIENTS.md](CLIENTS.md)**, along with [fewer approval prompts](CLIENTS.md#fewer-approval-prompts), [a committed `.mcp.json` for your team](CLIENTS.md#share-it-with-your-team) and [a shared HTTP server](CLIENTS.md#run-it-as-a-shared-http-server). Optional extras (local semantic search, AI summaries per provider) are in [QUICKSTART.md](QUICKSTART.md); the system surfaces each extra pulls in are documented in [SECURITY.md](SECURITY.md#optional-extras--system-surfaces-each-pulls-in).
+
+#### What `init` sets up
+
+`init` auto-detects your MCP clients (Claude Code, Claude Desktop, Cursor, Windsurf, Continue, Codex, opencode, Gemini CLI, Cline, VS Code with Copilot), writes their config entries, installs the hooks that keep the index fresh without adding anything to the model's context (re-index after an edit, a pre-compaction checkpoint, a task-complete note to you), optionally indexes your project, and audits your agent config files for token waste. Two extras are opt-in because the model reads them on every turn they apply: `--policy` writes the Code Exploration Policy into CLAUDE.md, AGENTS.md and the Cursor and Windsurf rules files, and `--guidance` adds the hooks that advise the model on Read/Grep/Glob/Bash, brief subagents and restore context after compaction. With the PreToolUse hook installed (`--guidance` or `--strict`) and `JCODEMUNCH_HOOK_GREP_ANSWER=1`, a large Grep inside an indexed repo is answered from the index once: the hook refuses it with every match counted as the reason (by file and by function or class, with less detail for a very large set; the lines themselves are not included; the answer says it came from the index, how many lines in how many files match the pattern case-insensitively, and that `JCODEMUNCH_HOOK_GREP_ANSWER=0` turns it off), and the same Grep sent again runs normally. A Grep under the size thresholds (`JCODEMUNCH_HOOK_GREP_ANSWER_MIN_LINES`, `JCODEMUNCH_HOOK_GREP_ANSWER_MIN_FILES`) runs untouched, and so does any Grep on an index the file cap cut short. It is off by default. An install that already has them keeps them; `jcodemunch-mcp init --remove-guidance` removes them, with backups.
+
+<details>
+<summary><b>Other install paths</b></summary>
+
+| Command | Use it when |
+|---|---|
+| `uvx jcodemunch-mcp` | **Zero install.** Runs from an ephemeral environment — nothing lands on disk permanently. The client entries `init` writes already invoke the server this way, so for most setups this is all that ever runs. ⚠ Enforcement hooks are the exception: they're spawned by a minimal-PATH subshell and resolve the executable by name, so they need `uv tool install` (or `pipx`/`pip`) to work. |
+| `pipx install jcodemunch-mcp` | You already standardise on pipx |
+| `pip install jcodemunch-mcp` | Inside a virtualenv you manage yourself |
+
+</details>
+
+---
+
+<a id="what-you-can-do"></a>
+## Features: what you can do
 
 - **Retrieve one symbol instead of loading a file.** `get_symbol_source` returns the exact function body, byte-precise, for the majority of edits that touch one function in a 700-line file (~95% savings on that read). A class comes back as an outline, each method collapsed to its signature; pass `class_body="full"` for the whole body.
 - **Assemble a whole task's context in one call.** `assemble_task_context` classifies the task intent, extracts anchor symbols, and runs the right tool sequence under one token budget. `plan_turn` routes the turn before the first read.
@@ -184,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.530](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.530)** (2026-12-05) — a fix that cannot reach one interpreter says so
 - **[v1.108.529](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.529)** (2026-12-05) — a deleted symbol takes its vector with it
 - **[v1.108.528](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.528)** (2026-12-03) — a mention is not a use
-- **[v1.108.527](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.527)** (2026-12-03) — a capped answer says what the cap left out
 <!-- WHATSNEW:END -->
 
 ---
@@ -360,6 +385,16 @@ Both keys change what the parser emits for *unchanged* files, so a change to eit
 | [SECURITY.md](SECURITY.md) | Security controls, data movement, background behavior |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common issues and fixes |
 | [CHANGELOG.md](CHANGELOG.md) · [ROADMAP.md](ROADMAP.md) | Release history and what's next |
+
+---
+
+## Contributing
+
+Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: every contributor signs a short CLA, and it takes about 30 seconds.
+
+## Changelog
+
+Every release is in [CHANGELOG.md](CHANGELOG.md). What's next is in [ROADMAP.md](ROADMAP.md).
 
 ---
 

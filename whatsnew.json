@@ -1,6 +1,12 @@
 {
-  "current": "1.108.529",
+  "current": "1.108.530",
   "entries": [
+    {
+      "version": "1.108.530",
+      "date": "2026-12-05",
+      "title": "a fix that cannot reach one interpreter says so",
+      "summary": "On Python 3.11 and later, the semantic and all extras now require filelock 4.3.0, which fixes every published filelock advisory; the lock moves from 4.2.4 to 4.3.3. No fixed filelock installs on Python 3.10, so the extras keep filelock 3.20.3 there, and SECURITY.md now discloses that exception. A base install has no filelock and is unchanged."
+    },
     {
       "version": "1.108.529",
       "date": "2026-12-05",
