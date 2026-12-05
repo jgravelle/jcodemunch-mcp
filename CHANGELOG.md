@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.529] - 2026-12-05 - a deleted symbol takes its vector with it
+
 ### Complete root publications reclaim unreferenced vectors
 
 Full saves kept every `symbol_embeddings` row after symbols disappeared, so the matrix reader decoded and scored vectors for IDs absent from the current index. `index_folder` now reclaims those rows only when a full-root publication has known-complete current and carried file coverage, in incremental updates and full rebuilds. Incomplete or unknown coverage, including present files withheld by parsing failures, read failures, or size and file limits, skips the entire cleanup. Targeted updates, including watcher change-only runs, and subfolder walks do not grant cleanup. Successful results disclose the actual committed `embeddings_reclaimed` count, including zero when nothing is reclaimed. Live vector values and embedding model metadata are preserved, and derived vector readers are notified after the publication transaction commits. Fixes #1700. Reported by @mmashwani.

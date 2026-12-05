@@ -3776,3 +3776,9 @@ The 1.108.524 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.525 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.525):** **a shallow history is checked where it was cut** (#1676): the history-coverage gate reads the shallow cuts the churn query actually reaches, so an old merge branch no longer certifies a branch cut inside the window. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-05, release 1.108.529)
+
+The 1.108.526 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.526):** **an answer shows the evidence it rests on** (#1679, #1683, #1685): similarity clusters name their semantic and structural edges; group contracts read provenance dates; Python parameter counts follow declared bindings (`PARSER_GENERATION` 41). Full text: `CHANGELOG.md`.
