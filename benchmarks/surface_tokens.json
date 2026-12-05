@@ -13,17 +13,13 @@
   },
   "counter": {
     "published": 6,
-    "always_loaded": {
-      "order": 233,
-      "menu": 105,
-      "route": 185
-    },
-    "always_loaded_schema_tokens": 523,
-    "always_loaded_schema_bytes": 2473,
-    "deferred": 3,
-    "deferred_name_tokens": 37,
+    "always_loaded": {},
+    "always_loaded_schema_tokens": 0,
+    "always_loaded_schema_bytes": 0,
+    "deferred": 6,
+    "deferred_name_tokens": 67,
     "instructions_tokens": 221,
-    "deferring_total": 781,
+    "deferring_total": 288,
     "non_deferring_total": 1168,
     "schema_tokens_per_tool": {
       "set_tool_tier": 118,
