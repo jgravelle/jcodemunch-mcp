@@ -1,6 +1,12 @@
 {
-  "current": "1.108.528",
+  "current": "1.108.529",
   "entries": [
+    {
+      "version": "1.108.529",
+      "date": "2026-12-05",
+      "title": "a deleted symbol takes its vector with it",
+      "summary": "Stored embedding vectors for deleted symbols no longer linger. A full index_folder run over the whole root, with every present file read, now removes vectors whose symbols are gone and reports how many it removed as embeddings_reclaimed. A run that finds no source files, a targeted or subfolder run, or a run with unknown coverage keeps every vector."
+    },
     {
       "version": "1.108.528",
       "date": "2026-12-03",
