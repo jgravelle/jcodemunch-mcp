@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Complete root publications reclaim unreferenced vectors
+
+Full saves kept every `symbol_embeddings` row after symbols disappeared, so the matrix reader decoded and scored vectors for IDs absent from the current index. `index_folder` now reclaims those rows only when a full-root publication has known-complete current and carried file coverage, in incremental updates and full rebuilds. Incomplete or unknown coverage, including present files withheld by parsing failures, read failures, or size and file limits, skips the entire cleanup. Targeted updates, including watcher change-only runs, and subfolder walks do not grant cleanup. Successful results disclose the actual committed `embeddings_reclaimed` count, including zero when nothing is reclaimed. Live vector values and embedding model metadata are preserved, and derived vector readers are notified after the publication transaction commits. Fixes #1700. Reported by @mmashwani.
+
+Cleanup uses the published symbol snapshot, including rows left unreferenced by earlier updates. A full deletion, where discovery finds no source files while old indexed files disappear, retains provider vectors: a bare mount point, checkout switch or restore can produce that same temporary shape, and later symbol repair does not restore provider embeddings. Other eligible cleanup removes vectors for absent IDs rather than retaining them for future stable-ID reuse, so a returning ID may need re-embedding. A concurrent embedding writer can still publish an old ID after this transaction; this change does not add a stale-writer protocol or promise database-file shrinkage.
+
+Unresolved prior parse history is retained separately from known current gaps, which remain incomplete. Only a single full-root walk that parses every present file and establishes complete coverage can clear that history, such as `index_folder(incremental=False)` over a fully readable corpus. Targeted re-indexing, including an aggregate `refresh` campaign, cannot clear it. Known incomplete coverage without unresolved history can still recover when its recorded failures or withholding resolve.
+
 ## [1.108.528] - 2026-12-03 - a mention is not a use
 
 ### Extraction caller counts require callable use

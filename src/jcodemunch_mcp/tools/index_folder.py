@@ -274,6 +274,10 @@ WITHHELD_SKIP_REASONS = frozenset({
 #: `withheld.parse_failed` carries the count.
 PARSE_FAILED_FILES_KEY = "parse_failed_files"
 
+#: Private history flag, independent of known current coverage gaps. Targeted
+#: repairs retain it; only a complete full-root parse can discharge it.
+PARSE_HISTORY_UNKNOWN_KEY = "parse_history_unknown"
+
 
 def _with_withheld_names(coverage: dict, key: str, reason: str, names, unnamed: int = 0) -> dict:
     """``coverage`` with the files withheld for ``reason`` set to ``names``.
@@ -327,6 +331,8 @@ def _with_withheld_count(coverage: dict, reason: str, count: int) -> dict:
             and not cov.get("dropped_after_discovery")
             and not withheld
         )
+    if cov.get("complete") is True and cov.get(PARSE_HISTORY_UNKNOWN_KEY) is True:
+        cov["complete"] = None
     return cov
 
 
@@ -619,16 +625,18 @@ def _coverage_counts_with_kept(
     return adjusted, int(files_accepted) + kept
 
 
-def _record_coverage(
-    store, owner: str, repo_name: str,
+def _build_coverage(
     skip_counts: dict, files_indexed: int, no_symbols_count: int,
     files_accepted: Optional[int] = None,
     post_discovery_drops: Optional[dict] = None,
     parse_failed=(),
     withheld_files: Optional[dict] = None,
     unreadable_files: Optional[tuple] = None,
-) -> None:
-    """Persist the coverage contract after a save (best-effort, never raises).
+    prior_coverage: Optional[dict] = None,
+    unparsed_files=(),
+    full_root: bool = False,
+) -> Optional[dict]:
+    """Build current coverage before publication; unknown on an assembly failure.
 
     ``unreadable_files`` is `_carried_unreadable`'s ``(names, unnamed)`` for
     this walk; it replaces the stored record, and the ``unreadable`` count
@@ -642,6 +650,10 @@ def _record_coverage(
     ``parse_failed`` is every file in the index whose last parse failed; a walk
     that re-parsed only some files passes the carried set
     (`_carried_parse_failures`).
+
+    Unknown prior parse history is independent of current known gaps. Keep
+    its private marker until one complete full-root walk parses all present
+    files. Without that marker, known incomplete coverage recovers normally.
     """
     try:
         report = _coverage_report(
@@ -667,11 +679,29 @@ def _record_coverage(
             _too_large = int((report.get("skip_counts") or {}).get("too_large", 0) or 0)
             if len(withheld_files) > _too_large:
                 report = _with_withheld_count(report, "too_large", len(withheld_files))
+        prior = prior_coverage or {}
+        unknown_history = prior.get(PARSE_HISTORY_UNKNOWN_KEY) is True or (
+            bool(unparsed_files) and prior.get("complete") is None
+        )
+        fully_parsed = full_root and not unparsed_files and report.get("complete") is True
+        if unknown_history and not fully_parsed:
+            report[PARSE_HISTORY_UNKNOWN_KEY] = True
+            if report.get("complete") is True:
+                report["complete"] = None
+        return report
+    except Exception:
+        logger.debug("Failed to build coverage", exc_info=True)
+        return None
+
+
+def _record_coverage(store, owner: str, repo_name: str, report: Optional[dict]) -> None:
+    """Persist the prepared coverage after a save (best-effort, never raises)."""
+    if report is None:
+        return
+    try:
         store._sqlite.set_coverage(owner, repo_name, report)
     except Exception:
-        logger.debug(
-            "Failed to record coverage for %s/%s", owner, repo_name, exc_info=True
-        )
+        logger.debug("Failed to record coverage for %s/%s", owner, repo_name, exc_info=True)
 
 
 def _withheld_files_for(
@@ -2863,6 +2893,7 @@ def index_folder(
     Returns:
         Dict with indexing results.
     """
+    _publication_stats: dict[str, int] = {"embeddings_reclaimed": 0}
     # Resolve folder path
     folder_path = Path(path).expanduser().resolve()
 
@@ -3429,6 +3460,7 @@ def index_folder(
                     )
                     _fast_no_change = {
                         "success": True,
+                        "embeddings_reclaimed": _publication_stats["embeddings_reclaimed"],
                         "message": "No changes detected",
                         "repo": f"{owner}/{repo_name}",
                         "folder_path": _folder_display,
@@ -3517,9 +3549,11 @@ def index_folder(
                             new_symbols=[], raw_files={},
                             file_mtimes=mtime_only_updates,
                             git_head=_new_head if _head_advanced else "",
+                            publication_stats=_publication_stats,
                         )
                     _fast_mtime_only = {
                         "success": True,
+                        "embeddings_reclaimed": _publication_stats["embeddings_reclaimed"],
                         "message": "No changes detected",
                         "repo": f"{owner}/{repo_name}",
                         "folder_path": _folder_display,
@@ -3612,6 +3646,7 @@ def index_folder(
                         # Refresh the package registry so a manifest add/rename on
                         # the incremental path isn't stale until a full reindex (W7).
                         package_names=_extract_package_names(str(folder_path)),
+                        publication_stats=_publication_stats,
                     )
                     _store_parse_failures(
                         store, owner, repo_name, files_to_parse, _fast_parse_failed, deleted_files,
@@ -3640,6 +3675,7 @@ def index_folder(
 
                 result = {
                     "success": True,
+                    "embeddings_reclaimed": _publication_stats["embeddings_reclaimed"],
                     "repo": f"{owner}/{repo_name}",
                     "folder_path": _folder_display,
                     "incremental": True,
@@ -3806,7 +3842,8 @@ def index_folder(
             logger.warning(gitignore_warning)
             warnings.append(gitignore_warning)
 
-        if not source_files:
+        _empty_discovery = not source_files
+        if _empty_discovery:
             _deletion_only = (
                 incremental
                 and store.has_index(owner, repo_name)
@@ -4456,6 +4493,7 @@ def index_folder(
                 )
                 _no_change_result = {
                     "success": True,
+                    "embeddings_reclaimed": _publication_stats["embeddings_reclaimed"],
                     "message": "No changes detected",
                     "repo": f"{owner}/{repo_name}",
                     "folder_path": _folder_display,
@@ -4504,8 +4542,7 @@ def index_folder(
                     _nc_skips, _nc_accepted = _coverage_counts_with_kept(
                         skip_counts, len(source_files), _nc_kept
                     )
-                    _record_coverage(
-                        store, owner, repo_name,
+                    _record_coverage(store, owner, repo_name, _build_coverage(
                         _nc_skips, len(updated_mtimes) + _nc_kept,
                         int((getattr(existing_index, "coverage", None) or {}).get("no_symbols_count", 0) or 0),
                         files_accepted=_nc_accepted,
@@ -4519,7 +4556,10 @@ def index_folder(
                             folder_path, walk_prefix, paths is not None,
                         ),
                         unreadable_files=_nc_unreadable if paths is None else None,
-                    )
+                        prior_coverage=_prior_cov,
+                        unparsed_files=set(updated_mtimes) | _nc_kept_files | _kept_unread | _outside_walk,
+                        full_root=paths is None and not walk_prefix,
+                    ))
                 # This ran a full discovery walk, so a still-truncated index
                 # stays loud even when nothing changed (#366).
                 _attach_cap_report(_no_change_result, _cap_status)
@@ -4632,6 +4672,60 @@ def index_folder(
             except Exception:
                 logger.debug("LSP enrichment skipped (incremental)", exc_info=True)
 
+            # Use current and carried coverage before publication. A successful
+            # save alone cannot establish that all present files were parsed.
+            _publication_coverage = None
+            if paths is None:
+                # The files the cap cut and the index kept: `updated_mtimes` is
+                # built from this walk, so it never holds them.
+                _cov_kept_files = (
+                    (_cap_dropped_rels & set(getattr(existing_index, "source_files", None) or []))
+                    - set(updated_mtimes)
+                    - _cap_stale
+                )
+                _cov_kept = len(_cov_kept_files)
+                _cov_skips, _cov_accepted = _coverage_counts_with_kept(
+                    skip_counts, len(source_files), _cov_kept,
+                )
+                # A new file whose read failed is stored nowhere and is in the
+                # unreadable record, a withheld reason. Withheld files never
+                # reach `files_accepted`; counted there too, it also read as
+                # `unaccounted`, which no later repair cleared: `index_file`
+                # stored the file and left the record, and the no-change
+                # walks after it rewrote no coverage (Codex review on #1567).
+                _cov_accepted -= len(_unread_changed - set(updated_mtimes))
+                _publication_coverage = _build_coverage(
+                    _cov_skips,
+                    # The COMPOSED file set (carried + changed + new - deleted),
+                    # not the walk's accepted list: on this path they are only
+                    # equal if nothing was dropped, which is the thing being
+                    # measured.
+                    len(updated_mtimes) + _cov_kept,
+                    len(incremental_no_symbols),
+                    files_accepted=_cov_accepted,
+                    post_discovery_drops=post_discovery_drops,
+                    # The kept files are in the index, as last parsed: a failure
+                    # recorded for one of them still holds.
+                    parse_failed=_carried_parse_failures(
+                        getattr(existing_index, "coverage", None),
+                        files_to_parse, _incr_parse_failed,
+                        present=set(updated_mtimes) | _cov_kept_files | _kept_unread | _outside_walk,
+                    ),
+                    withheld_files=_withheld_files_for(
+                        getattr(existing_index, "coverage", None), _oversize_found,
+                        folder_path, walk_prefix, paths is not None,
+                    ),
+                    unreadable_files=_carried_unreadable(
+                        _prior_cov, walk_prefix, _unreadable_now | _unread_changed, _cap_dropped_rels,
+                    ),
+                    prior_coverage=_prior_cov,
+                    unparsed_files=(
+                        set(updated_mtimes) | _cov_kept_files | _kept_unread | _outside_walk
+                    ) - files_to_parse,
+                    full_root=paths is None and not walk_prefix,
+                )
+
+            _full_deletion = not source_files and bool(deleted)
             if _is_branch_delta:
                 # Save as branch delta instead of overwriting the base index
                 base_index = store.load_index(owner, repo_name)  # base (no branch)
@@ -4670,55 +4764,16 @@ def index_folder(
                     # when a raised cap now clears it) (#366); a path list
                     # keeps the stored one.
                     file_cap_status=_cap_status_to_save(_cap_status, paths, existing_index),
+                    prune_embeddings=(
+                        paths is None and not walk_prefix and not _empty_discovery
+                        and _publication_coverage is not None
+                        and _publication_coverage.get("complete") is True
+                    ),
+                    publication_stats=_publication_stats,
                 )
 
-            # This path did a full discovery walk (paths=None), so the skip
-            # counts describe the whole corpus — refresh the coverage contract.
             if paths is None:
-                # The files the cap cut and the index kept: `updated_mtimes` is
-                # built from this walk, so it never holds them.
-                _cov_kept_files = (
-                    (_cap_dropped_rels & set(getattr(existing_index, "source_files", None) or []))
-                    - set(updated_mtimes)
-                    - _cap_stale
-                )
-                _cov_kept = len(_cov_kept_files)
-                _cov_skips, _cov_accepted = _coverage_counts_with_kept(
-                    skip_counts, len(source_files), _cov_kept,
-                )
-                # A new file whose read failed is stored nowhere and is in the
-                # unreadable record, a withheld reason. Withheld files never
-                # reach `files_accepted`; counted there too, it also read as
-                # `unaccounted`, which no later repair cleared: `index_file`
-                # stored the file and left the record, and the no-change
-                # walks after it rewrote no coverage (Codex review on #1567).
-                _cov_accepted -= len(_unread_changed - set(updated_mtimes))
-                _record_coverage(
-                    store, owner, repo_name,
-                    _cov_skips,
-                    # The COMPOSED file set (carried + changed + new - deleted),
-                    # not the walk's accepted list: on this path they are only
-                    # equal if nothing was dropped, which is the thing being
-                    # measured.
-                    len(updated_mtimes) + _cov_kept,
-                    len(incremental_no_symbols),
-                    files_accepted=_cov_accepted,
-                    post_discovery_drops=post_discovery_drops,
-                    # The kept files are in the index, as last parsed: a failure
-                    # recorded for one of them still holds.
-                    parse_failed=_carried_parse_failures(
-                        getattr(existing_index, "coverage", None),
-                        files_to_parse, _incr_parse_failed,
-                        present=set(updated_mtimes) | _cov_kept_files | _kept_unread | _outside_walk,
-                    ),
-                    withheld_files=_withheld_files_for(
-                        getattr(existing_index, "coverage", None), _oversize_found,
-                        folder_path, walk_prefix, paths is not None,
-                    ),
-                    unreadable_files=_carried_unreadable(
-                        _prior_cov, walk_prefix, _unreadable_now | _unread_changed, _cap_dropped_rels,
-                    ),
-                )
+                _record_coverage(store, owner, repo_name, _publication_coverage)
             elif not _is_branch_delta:
                 # A listed route amends the unreadable record: what it read
                 # leaves it, what it could not read joins it.
@@ -4735,8 +4790,8 @@ def index_folder(
             # which cannot be repaired and therefore refuses). It is DISCLOSED,
             # because the same shape is a bare mount point, a checkout switch
             # or a tree mid-restore, and the watcher's root reconciliation
-            # reaches here unattended.
-            _full_deletion = not source_files and bool(deleted)
+            # reaches here unattended. Repair restores symbols, not provider
+            # vectors. Keep them through this ambiguous empty publication.
             if _full_deletion:
                 warnings.append(
                     f"full_deletion: discovery found no source files under {folder_path} "
@@ -4746,6 +4801,7 @@ def index_folder(
                 )
             result = {
                 "success": True,
+                "embeddings_reclaimed": _publication_stats["embeddings_reclaimed"],
                 "repo": f"{owner}/{repo_name}",
                 "folder_path": _folder_display,
                 "incremental": True,
@@ -5054,6 +5110,7 @@ def index_folder(
                     context_metadata=full_context_metadata, file_mtimes=file_mtimes,
                     package_names=_pkg_names, git_root=_git_root,
                     file_cap_status=_cap_status_to_save(_cap_status, paths, base_index),
+                    publication_stats=_publication_stats,
                 )
         else:
             # v1.96: when an existing v1.96-format index covers the same
@@ -5185,38 +5242,15 @@ def index_folder(
                     _save_source_roots,
                 )
 
-            index = store.save_index(
-                owner=owner,
-                name=repo_name,
-                source_files=_save_source_files,
-                symbols=_save_symbols,
-                raw_files={},
-                languages=_save_languages,
-                file_hashes=_save_file_hashes,
-                file_summaries=_save_file_summaries,
-                git_head=git_head,
-                source_root=str(folder_path),
-                file_languages=_save_file_languages,
-                display_name=folder_path.name,
-                imports=_save_imports,
-                context_metadata=_save_context_metadata,
-                file_mtimes=_save_file_mtimes,
-                package_names=_save_pkg_names,
-                git_root=_git_root,
-                source_roots=_save_source_roots,
-                file_cap_status=_cap_status_to_save(_cap_status, paths, existing_index),
-                parser_generation=_save_parser_generation,
-            )
-
-        # Full-save paths above all followed a full discovery walk (paths=None);
-        # record the coverage contract the verdicts disclose at query time.
+        # A complete full-root publication may reclaim vectors. Prepare this
+        # from the current walk and carried records, never stored coverage alone.
+        _publication_coverage = None
         if paths is None:
             _cov_kept_n = len(_cap_keep - _cap_stale)
             _cov_skips, _cov_accepted = _coverage_counts_with_kept(
                 skip_counts, len(source_files), _cov_kept_n
             )
-            _record_coverage(
-                store, owner, repo_name,
+            _publication_coverage = _build_coverage(
                 _cov_skips, len(source_file_list) + _cov_kept_n, len(no_symbols_files),
                 files_accepted=_cov_accepted,
                 post_discovery_drops=post_discovery_drops,
@@ -5243,7 +5277,46 @@ def index_folder(
                     ),
                     walk_prefix, _unreadable_now | _full_unread, _cap_keep - _cap_stale,
                 ),
+                prior_coverage=getattr(
+                    _merge_with_existing if _merge_with_existing is not None else existing_index,
+                    "coverage", None,
+                ),
+                unparsed_files=set(_pf_saved_files) - set(source_file_list),
+                full_root=paths is None and not walk_prefix,
             )
+
+        if not _is_branch_delta:
+            index = store.save_index(
+                owner=owner,
+                name=repo_name,
+                source_files=_save_source_files,
+                symbols=_save_symbols,
+                raw_files={},
+                languages=_save_languages,
+                file_hashes=_save_file_hashes,
+                file_summaries=_save_file_summaries,
+                git_head=git_head,
+                source_root=str(folder_path),
+                file_languages=_save_file_languages,
+                display_name=folder_path.name,
+                imports=_save_imports,
+                context_metadata=_save_context_metadata,
+                file_mtimes=_save_file_mtimes,
+                package_names=_save_pkg_names,
+                git_root=_git_root,
+                source_roots=_save_source_roots,
+                file_cap_status=_cap_status_to_save(_cap_status, paths, existing_index),
+                parser_generation=_save_parser_generation,
+                prune_embeddings=(
+                    paths is None and not walk_prefix and not _empty_discovery
+                    and _publication_coverage is not None
+                    and _publication_coverage.get("complete") is True
+                ),
+                publication_stats=_publication_stats,
+            )
+
+        if paths is None:
+            _record_coverage(store, owner, repo_name, _publication_coverage)
         else:
             _store_parse_failures(
                 store, owner, repo_name, source_file_list, _full_parse_failed,
@@ -5259,6 +5332,7 @@ def index_folder(
 
         result = {
             "success": True,
+            "embeddings_reclaimed": _publication_stats["embeddings_reclaimed"],
             "repo": index.repo,
             "folder_path": _folder_display,
             "indexed_at": index.indexed_at,

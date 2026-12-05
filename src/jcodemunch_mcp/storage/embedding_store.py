@@ -42,8 +42,8 @@ CREATE TABLE IF NOT EXISTS symbol_embeddings (
 _GET_MANY_CHUNK = 900
 
 # Every key this store keeps in the shared `meta` table starts with this prefix.
-# `save_index` clears the index's own keys on a full save and leaves these, because
-# it leaves `symbol_embeddings` too: metadata erased beside surviving vectors reads
+# `save_index` clears the index's own keys on a full save and leaves these:
+# metadata erased beside surviving vectors reads
 # as "model unknown", and `embed_repo` does not treat unknown as a change (#522).
 # A new key must carry the prefix, and be named `_EMBED_*_KEY` so that
 # `tests/test_full_save_keeps_embedding_meta.py` reads it off this module.
@@ -624,6 +624,22 @@ class EmbeddingStore:
             raise
         finally:
             conn.close()
+
+    def prune_unreferenced(self, conn: sqlite3.Connection) -> int:
+        """Drop vectors absent from the symbols in an index publication.
+
+        The caller owns this connection's transaction and must announce a
+        nonempty deletion through ``_invalidate_matrix`` after committing.
+        Live vector values and embedding metadata are left untouched.
+        """
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'symbol_embeddings'"
+        ).fetchone():
+            return 0
+        return conn.execute(
+            "DELETE FROM symbol_embeddings WHERE NOT EXISTS "
+            "(SELECT 1 FROM symbols WHERE symbols.id = symbol_embeddings.symbol_id)"
+        ).rowcount
 
     def drop_orphan_stamp(self) -> None:
         """Remove the dimension, model and task type rows IF no vector is stored.

@@ -1383,6 +1383,8 @@ class IndexStore:
         source_roots: Optional[list[str]] = None,
         file_cap_status: Optional[dict] = None,
         parser_generation: Optional[int] = None,
+        prune_embeddings: bool = False,
+        publication_stats: Optional[dict[str, int]] = None,
     ) -> "CodeIndex":
         """Save index via SQLite backend."""
         # Validate owner/name for path separators (before any slug computation)
@@ -1415,6 +1417,8 @@ class IndexStore:
             package_names=package_names, git_root=git_root,
             source_roots=source_roots, file_cap_status=file_cap_status,
             parser_generation=parser_generation,
+            prune_embeddings=prune_embeddings,
+            publication_stats=publication_stats,
         )
 
         # Clean up any legacy JSON now that data is safely in SQLite.
@@ -1638,6 +1642,8 @@ class IndexStore:
         file_mtimes: Optional[dict[str, int]] = None,
         package_names: Optional[list[str]] = None,
         file_cap_status: Optional[dict] = None,
+        prune_embeddings: bool = False,
+        publication_stats: Optional[dict[str, int]] = None,
     ) -> Optional[CodeIndex]:
         """Incrementally update via SQLite backend."""
         # Compute file_languages for changed/new files using existing logic.
@@ -1660,6 +1666,8 @@ class IndexStore:
             file_blob_shas=file_blob_shas, file_hashes=file_hashes,
             file_mtimes=file_mtimes, package_names=package_names,
             file_cap_status=file_cap_status,
+            prune_embeddings=prune_embeddings,
+            publication_stats=publication_stats,
         )
 
     def save_branch_delta(self, owner: str, name: str, branch: str, **kwargs) -> None:
