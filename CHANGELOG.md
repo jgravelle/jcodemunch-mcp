@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.530] - 2026-12-05 - a fix that cannot reach one interpreter says so
+
 ### Security - the semantic and all extras require filelock 4.3.0 on Python 3.11 and later
 
 filelock 4.3.0 fixes every published filelock advisory, including the
