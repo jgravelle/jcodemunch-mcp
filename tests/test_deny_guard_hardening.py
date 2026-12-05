@@ -132,3 +132,24 @@ def test_a_crashed_guard_refuses():
 def test_a_harmless_line_still_passes_the_real_hook():
     r = _run([sys.executable, str(HOOKS / "deny_guard.py")], json.dumps({"tool_input": {"command": "echo hi"}, "cwd": str(ROOT)}))
     assert r.returncode == 0, (r.returncode, r.stderr)
+
+
+TAG_PUSH_CASES = [
+    # (line, refused): a tag is refused however it is spelled; a v2/ branch is not.
+    ("git push origin v1.108.529", True),
+    ("git push origin HEAD:v1.108.529", True),
+    ("git push origin +v1.108.529", True),
+    ("git push origin :v1.108.529", True),
+    ("git push --follow-tags origin main", True),
+    ("git push origin HEAD:refs/" + "tags/v1.2", True),
+    ("git push origin --tags", True),
+    ("git push origin v2/row36-limit-alias", False),
+    ('GITHUB_TOKEN="" git push -q pro HEAD:refs/heads/v2/row36-limit-alias', False),
+    ("git push -q pro 9c65052c:refs/heads/v2/slim-pr-gate", False),
+    ("git push origin fix/v2-parser", False),
+]
+
+
+@pytest.mark.parametrize("cmd,refused", TAG_PUSH_CASES)
+def test_tag_push_is_refused_and_a_v2_branch_push_is_not(cmd, refused):
+    assert _refused(cmd) is refused, cmd
