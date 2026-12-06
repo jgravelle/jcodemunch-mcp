@@ -3788,3 +3788,9 @@ The 1.108.526 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.527 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.527):** **a capped answer says what the cap left out** (#1688, #1691): `get_tectonic_map` reports how many behavioral and temporal groups its size caps excluded; `find_similar_symbols` reports the selection and output limits it applied. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-06, release 1.108.531)
+
+The 1.108.528 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.528):** **a mention is not a use** (#1681, @mmashwani): `get_extraction_candidates` counts an importing file only when it uses the function (a call, or in Python a bare decorator or a reference passed as a call argument), never for an import or a mention. Full text: `CHANGELOG.md`.

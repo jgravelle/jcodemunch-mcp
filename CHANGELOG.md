@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.531] - 2026-12-06 - a version nothing checks stops moving
+
 ### Fixed - the README's "What's new" block moves with every release
 
 The README's "What's new" block still listed v1.108.400 as the newest
