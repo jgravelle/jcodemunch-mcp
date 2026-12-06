@@ -3800,3 +3800,9 @@ The 1.108.528 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.529 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.529):** **a deleted symbol takes its vector with it** (#1700, @mmashwani): a complete full-root `index_folder` run deletes vectors of vanished symbols and reports `embeddings_reclaimed`; an empty, targeted or subfolder run deletes none. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-06, release 1.108.533)
+
+The 1.108.530 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.530):** **a fix that cannot reach one interpreter says so** (#1710): on Python 3.11+ the `semantic` and `all` extras require filelock 4.3.0; on 3.10 they keep `filelock==3.20.3`, disclosed in SECURITY.md; dropping 3.10 is on ROADMAP.md. Full text: `CHANGELOG.md`.

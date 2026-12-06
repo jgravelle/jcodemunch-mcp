@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
+## [1.108.533] - 2026-12-06 - a non-ASCII path is read as it is written
+
 ### Fixed - a single-file refresh no longer advances the head over a changed non-ASCII file
 
-`index_file` records the live HEAD as the repository's head only when every other path that moved since the stored head is one the index does not carry. It read those paths from `git diff --name-only` without `-z`, so with the default `core.quotePath` a non-ASCII name arrived C-quoted (`"caf\303\251.py"`). The quoted string is in no index and ends in no source extension, so a changed `café.py` that the index carries looked like an unindexed file, the head advanced, and `repo_is_stale` read false over content from the old commit. The diff is now read with `-z`, so the paths arrive verbatim.
+`index_file` records the live HEAD as the repository's head only when every other path that moved since the stored head is one the index does not carry. It read those paths from `git diff --name-only` without `-z`, so with the default `core.quotePath` a non-ASCII name arrived C-quoted (`"caf\303\251.py"`). The quoted string is in no index and ends in no source extension, so a changed `café.py` that the index carries looked like an unindexed file, the head advanced, and `repo_is_stale` read false over content from the old commit. The diff is now read with `-z`, so the paths arrive verbatim. Found and fixed by @HeyImBG in #1717.
 
 ## [1.108.532] - 2026-12-06 - a trailing comma adds no parameter
 

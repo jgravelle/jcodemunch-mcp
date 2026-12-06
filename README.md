@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.533](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.533)** (2026-12-06) — a non-ASCII path is read as it is written
 - **[v1.108.532](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.532)** (2026-12-06) — a trailing comma adds no parameter
 - **[v1.108.531](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.531)** (2026-12-06) — a version nothing checks stops moving
-- **[v1.108.530](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.530)** (2026-12-05) — a fix that cannot reach one interpreter says so
 <!-- WHATSNEW:END -->
 
 ---
