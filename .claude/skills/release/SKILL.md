@@ -42,11 +42,16 @@ shapes *when users get fixes*, we are spending their latency for our
 convenience. See CLAUDE.md policy 2e.
 
 ```bash
-# 1. Bump EVERY pin site, not just pyproject.toml. jcm now has FOUR:
+# 1. Bump EVERY pin site, not just pyproject.toml. The pre-flight's
+#    `read_pins` is the list; never count it here. The sites:
 #      pyproject.toml, server.json (version + packages[].version),
 #      plugin/jcodemunch/.claude-plugin/plugin.json (version AND the uvx
 #      `jcodemunch-mcp==X.Y.Z` pin), uv.lock, whatsnew.json (FIFTH site,
-#      found 2026-08-09: both `current` AND a new `entries[]` record)
+#      found 2026-08-09: both `current` AND a new `entries[]` record),
+#      and README.md's What's new block (2026-12-05: it sat at v1.108.400
+#      while every later release shipped). Refresh it from whatsnew.json with
+#      `uv run jcodemunch-mcp whatsnew --readme-only`; the default mode
+#      rewrites whatsnew.json with three generated entries.
 #    `grep -rn "<old-version>" --include=*.json --include=*.toml --include=*.lock .`
 #    is the only reliable enumeration — the list GROWS (plugin.json arrived
 #    after this checklist was written and the checklist said "pyproject AND

@@ -82,7 +82,10 @@ the `release` skill for the PR and CLA halves; the publish half is
    `origin/main`. Enumerate the pin sites by grep for the old version
    (`--include=*.json --include=*.toml --include=*.lock`), `git
    check-ignore` each hit, and bump every tracked one; regenerate
-   `whatsnew.json` (current + a new entry); cut `## [<version>] - <date> -
+   `whatsnew.json` (current + a new entry), then refresh the README's
+   "What's new" block from it with `uv run jcodemunch-mcp whatsnew
+   --readme-only` (the default mode rewrites whatsnew.json with three
+   generated entries; never run it here); cut `## [<version>] - <date> -
    <thesis>` from `[Unreleased]` (`changelog-format`); rotate Current State
    (two edits: the new entry and the "Older releases" boundary) and append
    the rotated entry to ISSUE-HISTORY.md verbatim. Run step 4's ratchets
