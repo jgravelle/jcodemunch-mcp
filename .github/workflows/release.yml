@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (X.Y.Z, no v). Must equal the seven pin sites on main."
+        description: "Version to release (X.Y.Z, no v). Must equal the nine pin sites on main."
         required: true
       dry_run:
         description: "Dry run: build, check, smoke from the built wheel; no upload, no tag, no release, no registry"

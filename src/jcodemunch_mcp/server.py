@@ -11375,6 +11375,11 @@ def main(argv: Optional[list[str]] = None):
         default=3,
         help="Number of recent releases to include (default 3)",
     )
+    whatsnew_parser.add_argument(
+        "--readme-only",
+        action="store_true",
+        help="Refresh only the README block from whatsnew.json; whatsnew.json is not written",
+    )
 
     # --- hook-precompact ---
     subparsers.add_parser(
@@ -12043,6 +12048,7 @@ def main(argv: Optional[list[str]] = None):
         sys.exit(whatsnew_main([
             "--repo-root", args.repo_root,
             "--max-entries", str(args.max_entries),
+            *(["--readme-only"] if args.readme_only else []),
         ]))
 
     if args.command == "observatory":

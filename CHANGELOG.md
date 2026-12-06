@@ -6,6 +6,25 @@
 
 Text-based parameter counting treated a terminal top-level comma, including one followed by `//` or `/*...*/` trivia, as another parameter and could count commas inside a following comment. A valid one-parameter declaration returned two and could change stored parameter comparisons and similarity buckets. A local filter recognizes slash-style trivia only after a top-level parameter comma using the existing bracket kinds; other slash text stays intact, including Julia rational defaults. The filter does not interpret quote delimiters, so Rust lifetimes do not hide following separator comments. Parenthesis fallback, empty/`void` handling, the Python AST override and other metrics are unchanged. This separator-position heuristic retains existing quoted-parenthesis and language-syntax approximation limits; it is not general comment or string lexing. Parser generation 43 refreshes stored metrics and parse caches for unchanged source. Fixes #1704. Reported by @mmashwani.
 
+### Fixed - the README's "What's new" block moves with every release
+
+The README's "What's new" block still listed v1.108.400 as the newest
+release after every later release had shipped. `jcodemunch-mcp whatsnew` writes that
+block, and the same run rewrites `whatsnew.json` with three entries generated
+from the CHANGELOG. `whatsnew.json` is curated per release and keeps every
+entry since 1.108.378, so the release flow edited it by hand and never ran
+the command. Nothing checked the README block, so it stayed at v1.108.400.
+
+- `jcodemunch-mcp whatsnew --readme-only` refreshes the README block from
+  the newest entries in `whatsnew.json` and does not write `whatsnew.json`.
+  The default mode is unchanged.
+- The README block's newest version is now a pin site. The release PR gate
+  and the release pre-flight fail when it differs from the version being
+  released, the same way they fail for `whatsnew.json`.
+- The release steps (the `/release` command, RUNBOOK §1 and the release
+  skill) run `--readme-only` after `whatsnew.json` gets its new entry.
+- The README block now lists 1.108.530, 1.108.529 and 1.108.528.
+
 ## [1.108.530] - 2026-12-05 - a fix that cannot reach one interpreter says so
 
 ### Security - the semantic and all extras require filelock 4.3.0 on Python 3.11 and later

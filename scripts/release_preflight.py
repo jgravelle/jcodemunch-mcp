@@ -24,7 +24,7 @@ Checks
                 itself is guaranteed by branch protection (enforce_admins on)
   pins          every version pin site agrees (pyproject, server.json x2,
                 plugin/jcodemunch/.claude-plugin/plugin.json (version + uvx pin), whatsnew.json current + entries[0],
-                uv.lock name-scoped line) and equals --version when given
+                uv.lock name-scoped line, README.md What's new block's newest entry) and equals --version when given
   changelog     CHANGELOG.md has a heading for that version
   tag           `v<version>` exists neither locally nor on origin
   pypi          the version is not already on PyPI (network; --offline skips)
@@ -60,6 +60,7 @@ PIN_SITES = (
     "plugin/jcodemunch/.claude-plugin/plugin.json",
     "whatsnew.json",
     "uv.lock",
+    "README.md",
 )
 
 
@@ -161,6 +162,18 @@ def read_pins(root: Path = REPO) -> dict[str, str | None]:
         pins["uv.lock"] = m.group(1) if m else None
     except Exception:
         pins["uv.lock"] = None
+    # The README's "What's new" block. No check read it, so every release after
+    # 1.108.400 left it at v1.108.400 (found 2026-12-05). Refresh it with
+    # `jcodemunch-mcp whatsnew --readme-only`.
+    try:
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        block = re.search(
+            r"<!-- WHATSNEW:START -->(.*?)<!-- WHATSNEW:END -->", readme, re.S
+        )
+        m = re.search(r"\*\*\[v([\d.]+)\]", block.group(1)) if block else None
+        pins["README.md:whatsnew[0]"] = m.group(1) if m else None
+    except Exception:
+        pins["README.md:whatsnew[0]"] = None
     return pins
 
 
