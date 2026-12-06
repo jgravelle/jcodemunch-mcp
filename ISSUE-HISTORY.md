@@ -3794,3 +3794,9 @@ The 1.108.527 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.528 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.528):** **a mention is not a use** (#1681, @mmashwani): `get_extraction_candidates` counts an importing file only when it uses the function (a call, or in Python a bare decorator or a reference passed as a call argument), never for an import or a mention. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-06, release 1.108.532)
+
+The 1.108.529 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.529):** **a deleted symbol takes its vector with it** (#1700, @mmashwani): a complete full-root `index_folder` run deletes vectors of vanished symbols and reports `embeddings_reclaimed`; an empty, targeted or subfolder run deletes none. Full text: `CHANGELOG.md`.
