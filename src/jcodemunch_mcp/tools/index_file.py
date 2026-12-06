@@ -77,10 +77,15 @@ def _paths_changed_between(source_root: Path, old_head: str, new_head: str) -> O
 
     ``--relative`` scopes the answer to ``source_root``, so a monorepo subtree
     index is not held back by a commit that touched a sibling it never indexed.
+
+    ``-z`` keeps the paths verbatim. Without it ``core.quotePath`` (on by
+    default) C-quotes a non-ASCII name (``"caf\\303\\251.py"``), which matches no
+    indexed path and no source extension, so a changed file the index carries
+    would read as one it does not and the head would advance over it.
     """
     try:
         result = subprocess.run(
-            ["git", "diff", "--name-only", "--relative", old_head, new_head],
+            ["git", "diff", "--name-only", "-z", "--relative", old_head, new_head],
             cwd=str(source_root),
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=15, stdin=subprocess.DEVNULL,
@@ -94,7 +99,7 @@ def _paths_changed_between(source_root: Path, old_head: str, new_head: str) -> O
             old_head[:12], new_head[:12], result.returncode, source_root,
         )
         return None
-    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    return {path for path in result.stdout.split("\0") if path}
 
 
 def _head_may_advance(

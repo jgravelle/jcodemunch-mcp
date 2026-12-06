@@ -240,3 +240,46 @@ class TestUnknownIsNeverProof:
         assert index_file_mod._paths_changed_between(
             repo.path, "0" * 40, head
         ) is None, "an unknown commit is unanswerable, not empty"
+
+
+class TestANonAsciiPathIsReadAsItIs:
+    """``git diff --name-only`` C-quotes a non-ASCII name unless ``-z`` is given
+    (``core.quotePath`` defaults on): ``café.py`` comes back as
+    ``"caf\\303\\251.py"``. That string is in no index and ends in no source
+    extension, so the changed file read as one the corpus does not carry and
+    the head advanced over a file nobody re-read."""
+
+    def test_the_changed_path_is_returned_verbatim(self, repo):
+        head_a = repo.live_head()
+        (repo.path / "café.py").write_text("def cafe():\n    return 1\n")
+        _git(repo.path, "add", "-A")
+        _git(repo.path, "commit", "-q", "-m", "B")
+
+        changed = index_file_mod._paths_changed_between(
+            repo.path, head_a, repo.live_head()
+        )
+
+        assert changed == {"café.py"}
+
+    def test_an_unrefreshed_non_ascii_file_blocks_the_advance(self, repo):
+        (repo.path / "café.py").write_text("def cafe_v1():\n    return 1\n")
+        _git(repo.path, "add", "-A")
+        _git(repo.path, "commit", "-q", "-m", "B")
+        index_folder(
+            path=str(repo.path), identity_mode="local", use_ai_summaries=False,
+            storage_path=repo.store_path,
+        )
+        assert repo.stored_head() == repo.live_head(), "precondition: indexed at B"
+
+        (repo.path / "alpha.py").write_text("def alpha_v2():\n    return 2\n")
+        (repo.path / "café.py").write_text("def cafe_v2():\n    return 2\n")
+        _git(repo.path, "add", "-A")
+        _git(repo.path, "commit", "-q", "-m", "C")
+
+        repo.refresh("alpha.py")
+
+        assert repo.stored_head() != repo.live_head(), (
+            "refreshing alpha.py advanced the head over café.py, which is still "
+            "at commit B"
+        )
+        assert repo.repo_is_stale() is True
