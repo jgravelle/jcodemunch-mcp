@@ -12,6 +12,7 @@ The write itself is not the defect. ``index_folder``'s
 what has been proven before the write, which is where the fix lives.
 """
 
+import os
 import subprocess
 
 import pytest
@@ -247,7 +248,37 @@ class TestANonAsciiPathIsReadAsItIs:
     (``core.quotePath`` defaults on): ``café.py`` comes back as
     ``"caf\\303\\251.py"``. That string is in no index and ends in no source
     extension, so the changed file read as one the corpus does not carry and
-    the head advanced over a file nobody re-read."""
+    the head advanced over a file nobody re-read.
+
+    The repo pins ``core.quotePath=true``. The temp repo would otherwise inherit
+    the host's global git config, and on a box that sets it false git never
+    quotes, so both tests below would pass against the unfixed reader.
+
+    Config passed in the environment (``GIT_CONFIG_PARAMETERS``, set by
+    ``git -c``, or ``GIT_CONFIG_COUNT`` with ``GIT_CONFIG_KEY_<n>`` and
+    ``GIT_CONFIG_VALUE_<n>``) outranks the repo's own config, so the class
+    removes it as well. A macOS stamp run had ``core.quotePath=false`` there
+    and the pin did not hold."""
+
+    @pytest.fixture(autouse=True)
+    def _quoted_paths(self, repo, monkeypatch):
+        for name in list(os.environ):
+            if name in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT") or (
+                name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+            ):
+                monkeypatch.delenv(name)
+        _git(repo.path, "config", "core.quotePath", "true")
+
+    def test_the_repo_quotes_a_non_ascii_name_without_z(self, repo):
+        # Non-vacuity: the shape the fix exists for is present in this repo.
+        head_a = repo.live_head()
+        (repo.path / "café.py").write_text("def cafe():\n    return 1\n")
+        _git(repo.path, "add", "-A")
+        _git(repo.path, "commit", "-q", "-m", "B")
+
+        assert _git(repo.path, "config", "--get", "core.quotePath") == "true"
+        raw = _git(repo.path, "diff", "--name-only", head_a, repo.live_head())
+        assert raw == '"caf\\303\\251.py"'
 
     def test_the_changed_path_is_returned_verbatim(self, repo):
         head_a = repo.live_head()
