@@ -21,7 +21,7 @@ the command. Nothing checked the README block, so it stayed at v1.108.400.
   released, the same way they fail for `whatsnew.json`.
 - The release steps (the `/release` command, RUNBOOK §1 and the release
   skill) run `--readme-only` after `whatsnew.json` gets its new entry.
-- The README block now lists 1.108.530, 1.108.529 and 1.108.528.
+- The README block now lists the three newest releases in `whatsnew.json`.
 
 ## [1.108.530] - 2026-12-05 - a fix that cannot reach one interpreter says so
 
