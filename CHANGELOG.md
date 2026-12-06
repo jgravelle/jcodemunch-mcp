@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Terminal parameter separators add no binding
+
+Text-based parameter counting treated a terminal top-level comma, including one followed by `//` or `/*...*/` trivia, as another parameter and could count commas inside a following comment. A valid one-parameter declaration returned two and could change stored parameter comparisons and similarity buckets. A local filter recognizes slash-style trivia only after a top-level parameter comma using the existing bracket kinds; other slash text stays intact, including Julia rational defaults. The filter does not interpret quote delimiters, so Rust lifetimes do not hide following separator comments. Parenthesis fallback, empty/`void` handling, the Python AST override and other metrics are unchanged. This separator-position heuristic retains existing quoted-parenthesis and language-syntax approximation limits; it is not general comment or string lexing. Parser generation 43 refreshes stored metrics and parse caches for unchanged source. Fixes #1704. Reported by @mmashwani.
+
 ## [1.108.531] - 2026-12-06 - a version nothing checks stops moving
 
 ### Fixed - the README's "What's new" block moves with every release

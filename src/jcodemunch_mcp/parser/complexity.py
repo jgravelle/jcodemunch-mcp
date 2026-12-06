@@ -40,6 +40,52 @@ _BLOCK_OPENER_RE = re.compile(
 )
 
 
+def _strip_separator_comments(params: str) -> str:
+    """Remove slash-style trivia only after a top-level parameter comma.
+
+    This bounded text estimate does not interpret quote delimiters.
+    """
+    if "/" not in params:
+        return params
+
+    result = []
+    depth = 0
+    after_separator = False
+    i = 0
+    while i < len(params):
+        parse_budget.checkpoint()
+        ch = params[i]
+        if after_separator and ch == "/":
+            if params.startswith("//", i):
+                result.append(" ")
+                i += 2
+                while i < len(params) and params[i] not in "\r\n":
+                    parse_budget.checkpoint()
+                    i += 1
+                continue
+            if params.startswith("/*", i):
+                result.append(" ")
+                i += 2
+                while i < len(params) and not params.startswith("*/", i):
+                    parse_budget.checkpoint()
+                    i += 1
+                i = min(i + 2, len(params))
+                continue
+        result.append(ch)
+        if ch in _OPEN_BRACKETS:
+            depth += 1
+            after_separator = False
+        elif ch in _CLOSE_BRACKETS:
+            depth -= 1
+            after_separator = False
+        elif ch == ",":
+            after_separator = depth == 0
+        elif not ch.isspace():
+            after_separator = False
+        i += 1
+    return "".join(result)
+
+
 def _count_params(signature: str) -> int:
     """Count parameters in the first parenthesised group of *signature*.
 
@@ -65,6 +111,8 @@ def _count_params(signature: str) -> int:
                     params_str = signature[start + 1 : i].strip()
                     break
 
+    params_str = _strip_separator_comments(params_str).strip()
+
     # Empty or C-style "no parameters" marker (void foo(void) → 0 params)
     if not params_str or params_str == "void":
         return 0
@@ -79,6 +127,9 @@ def _count_params(signature: str) -> int:
             depth -= 1
         elif ch == "," and depth == 0:
             commas += 1
+    # A terminal top-level separator adds no parameter.
+    if params_str.endswith(",") and depth == 0:
+        return commas
     return commas + 1
 
 
