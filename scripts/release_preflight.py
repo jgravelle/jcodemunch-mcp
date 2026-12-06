@@ -162,8 +162,8 @@ def read_pins(root: Path = REPO) -> dict[str, str | None]:
         pins["uv.lock"] = m.group(1) if m else None
     except Exception:
         pins["uv.lock"] = None
-    # The README's "What's new" block. No check read it, so every release from
-    # 1.108.401 to 1.108.529 left it at v1.108.400 (2026-12-05). Refresh it with
+    # The README's "What's new" block. No check read it, so every release after
+    # 1.108.400 left it at v1.108.400 (found 2026-12-05). Refresh it with
     # `jcodemunch-mcp whatsnew --readme-only`.
     try:
         readme = (root / "README.md").read_text(encoding="utf-8")

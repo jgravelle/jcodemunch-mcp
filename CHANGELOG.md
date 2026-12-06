@@ -5,12 +5,11 @@
 ### Fixed - the README's "What's new" block moves with every release
 
 The README's "What's new" block still listed v1.108.400 as the newest
-release while main was at 1.108.529. `jcodemunch-mcp whatsnew` writes that
+release after every later release had shipped. `jcodemunch-mcp whatsnew` writes that
 block, and the same run rewrites `whatsnew.json` with three entries generated
 from the CHANGELOG. `whatsnew.json` is curated per release and keeps every
 entry since 1.108.378, so the release flow edited it by hand and never ran
-the command. Nothing checked the README block, so 129 releases went by
-without it moving.
+the command. Nothing checked the README block, so it stayed at v1.108.400.
 
 - `jcodemunch-mcp whatsnew --readme-only` refreshes the README block from
   the newest entries in `whatsnew.json` and does not write `whatsnew.json`.

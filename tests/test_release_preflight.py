@@ -242,8 +242,8 @@ def _readme_block(version: str) -> str:
 
 
 def test_the_readme_block_is_a_pin_site(tmp_path):
-    """Every release from 1.108.401 to 1.108.529 bumped whatsnew.json and left the
-    README block at v1.108.400, because no check read the block (2026-12-05)."""
+    """Every release after 1.108.400 bumped whatsnew.json and left the README
+    block at v1.108.400, because no check read the block (found 2026-12-05)."""
     (tmp_path / "README.md").write_text(_readme_block("1.2.3"), encoding="utf-8")
     assert pf.read_pins(tmp_path)["README.md:whatsnew[0]"] == "1.2.3"
     (tmp_path / "README.md").write_text("no block here\n", encoding="utf-8")

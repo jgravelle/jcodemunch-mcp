@@ -49,7 +49,7 @@ convenience. See CLAUDE.md policy 2e.
 #      `jcodemunch-mcp==X.Y.Z` pin), uv.lock, whatsnew.json (FIFTH site,
 #      found 2026-08-09: both `current` AND a new `entries[]` record),
 #      and README.md's What's new block (2026-12-05: it sat at v1.108.400
-#      for 129 releases). Refresh it from whatsnew.json with
+#      while every later release shipped). Refresh it from whatsnew.json with
 #      `uv run jcodemunch-mcp whatsnew --readme-only`; the default mode
 #      rewrites whatsnew.json with three generated entries.
 #    `grep -rn "<old-version>" --include=*.json --include=*.toml --include=*.lock .`
