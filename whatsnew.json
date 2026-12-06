@@ -1,6 +1,12 @@
 {
-  "current": "1.108.532",
+  "current": "1.108.533",
   "entries": [
+    {
+      "version": "1.108.533",
+      "date": "2026-12-06",
+      "title": "a non-ASCII path is read as it is written",
+      "summary": "A single-file refresh no longer marks the index current when a changed file with a non-ASCII name has not been re-read. Git quoted such a name, so it looked like a file the index does not carry and the stored head moved on. Found and fixed by @HeyImBG (#1717)."
+    },
     {
       "version": "1.108.532",
       "date": "2026-12-06",
