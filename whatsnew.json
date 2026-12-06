@@ -1,6 +1,12 @@
 {
-  "current": "1.108.530",
+  "current": "1.108.531",
   "entries": [
+    {
+      "version": "1.108.531",
+      "date": "2026-12-06",
+      "title": "a version nothing checks stops moving",
+      "summary": "The README's What's new block had stayed at v1.108.400 because nothing checked it. `jcodemunch-mcp whatsnew --readme-only` now refreshes it from whatsnew.json without rewriting that file, and the block's newest version is a release pin site, so a release whose README names a different version fails the release checks."
+    },
     {
       "version": "1.108.530",
       "date": "2026-12-05",
