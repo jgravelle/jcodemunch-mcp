@@ -1,6 +1,12 @@
 {
-  "current": "1.108.531",
+  "current": "1.108.532",
   "entries": [
+    {
+      "version": "1.108.532",
+      "date": "2026-12-06",
+      "title": "a trailing comma adds no parameter",
+      "summary": "A comma at the end of a parameter list, including one followed by a // or /* */ comment, no longer counts as another parameter, so a valid one-parameter declaration reports one. Stored parameter counts refresh on the next index. Reported and fixed by @mmashwani (#1704, #1705)."
+    },
     {
       "version": "1.108.531",
       "date": "2026-12-06",
