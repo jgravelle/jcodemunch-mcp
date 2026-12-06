@@ -12,6 +12,7 @@ The write itself is not the defect. ``index_folder``'s
 what has been proven before the write, which is where the fix lives.
 """
 
+import os
 import subprocess
 
 import pytest
@@ -251,10 +252,21 @@ class TestANonAsciiPathIsReadAsItIs:
 
     The repo pins ``core.quotePath=true``. The temp repo would otherwise inherit
     the host's global git config, and on a box that sets it false git never
-    quotes, so both tests below would pass against the unfixed reader."""
+    quotes, so both tests below would pass against the unfixed reader.
+
+    Config passed in the environment (``GIT_CONFIG_PARAMETERS``, set by
+    ``git -c``, or ``GIT_CONFIG_COUNT`` with ``GIT_CONFIG_KEY_<n>`` and
+    ``GIT_CONFIG_VALUE_<n>``) outranks the repo's own config, so the class
+    removes it as well. A macOS stamp run had ``core.quotePath=false`` there
+    and the pin did not hold."""
 
     @pytest.fixture(autouse=True)
-    def _quoted_paths(self, repo):
+    def _quoted_paths(self, repo, monkeypatch):
+        for name in list(os.environ):
+            if name in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT") or (
+                name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+            ):
+                monkeypatch.delenv(name)
         _git(repo.path, "config", "core.quotePath", "true")
 
     def test_the_repo_quotes_a_non_ascii_name_without_z(self, repo):
