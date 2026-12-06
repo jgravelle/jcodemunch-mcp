@@ -750,10 +750,9 @@ INDEX_VERSION = 17
 # 41: Python parameter counts use declared identifier-backed bindings rather
 #   than text punctuation. Stored metrics change on unchanged source, so both
 #   indexes and parse caches must refresh through the established generation.
-# 42: A terminal top-level parameter separator adds no binding. Stored counts
-#   change on unchanged source, so indexes and parse caches must refresh.
-# 43: Line/block comments after a terminal parameter separator add no binding.
-#   Counts differ from generation 42, so indexes and parse caches refresh again.
+# 43: A terminal top-level parameter separator and following slash-style trivia
+#   add no binding. Stored counts change on unchanged source, so indexes and
+#   parse caches refresh through the established generation.
 PARSER_GENERATION = 43
 
 

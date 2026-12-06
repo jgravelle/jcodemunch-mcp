@@ -144,6 +144,21 @@ class TestGetSymbolComplexity:
                 1,
             ),
             (
+                "lifetime.rs",
+                "fn sample<'a>(\n"
+                "    x: &'a str, // borrowed\n"
+                ") -> &'a str { x }\n",
+                1,
+            ),
+            (
+                "lifetime-comment-comma.rs",
+                "fn sample<'a>(\n"
+                "    x: &'a str, // a, b\n"
+                "    y: i32,\n"
+                ") {}\n",
+                2,
+            ),
+            (
                 "comment-looking-literals.ts",
                 "function sample(\n"
                 "    first = `// /*`,\n"
@@ -168,6 +183,8 @@ class TestGetSymbolComplexity:
             "typescript-trailing-comma", "typescript-no-trailing-comma",
             "typescript-trailing-line-comment",
             "typescript-trailing-block-comment",
+            "rust-lifetime-trailing-line-comment",
+            "rust-lifetime-comma-in-line-comment",
             "typescript-comment-looking-literals",
             "julia-rational-default",
         ],
