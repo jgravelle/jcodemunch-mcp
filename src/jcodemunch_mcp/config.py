@@ -76,6 +76,7 @@ ENV_VAR_MAPPING = {
     "JCODEMUNCH_RUNTIME_INGEST_MAX_BODY_BYTES": "runtime_ingest_max_body_bytes",
     "JCODEMUNCH_SUMMARIZER_CONCURRENCY": "summarizer_concurrency",
     "JCODEMUNCH_SUMMARIZER_MAX_FAILURES": "summarizer_max_failures",
+    "JCODEMUNCH_SUMMARIZER_TEMPERATURE": "summarizer_temperature",
     "JCODEMUNCH_ALLOW_REMOTE_SUMMARIZER": "allow_remote_summarizer",
     "JCODEMUNCH_ALLOW_PAID_SUMMARIES": "allow_paid_summaries",
     "JCODEMUNCH_RATE_LIMIT": "rate_limit",
@@ -533,6 +534,7 @@ DEFAULTS = {
     "summarizer_concurrency": 4,
     "summarizer_max_failures": 3,
     "summarizer_body_chars": 0,
+    "summarizer_temperature": 0.0,  # null: never send one (#1722)
     "allow_remote_summarizer": False,
     "allow_paid_summaries": False,
     "openai_extra_body": {},
@@ -647,6 +649,9 @@ CONFIG_TYPES = {
     "summarizer_concurrency": int,
     "summarizer_max_failures": int,
     "summarizer_body_chars": int,
+    # float first: env parsing tries each type in order, and int("0.2")
+    # would log a parse failure before the float branch succeeds.
+    "summarizer_temperature": (float, int, type(None)),
     "allow_remote_summarizer": bool,
     "allow_paid_summaries": bool,
     "openai_extra_body": dict,
@@ -3088,6 +3093,14 @@ def generate_template() -> str:
   //   Consecutive batch failures before the AI summarizer gives up and
   //   falls back to signature summaries for remaining symbols.
   //   Set 0 to disable the circuit breaker (never stop retrying).
+  // "summarizer_temperature": 0,
+  //   The sampling temperature sent with Anthropic and OpenAI-compatible
+  //   summarizer requests (Gemini sends none). 0 (default) gives the most
+  //   repeatable summaries. A model that rejects the parameter (Claude
+  //   Haiku 5.5, OpenAI reasoning models) gets the batch retried once
+  //   without it, and none is sent to that model for the rest of the
+  //   process (issue #1721). null never sends one.
+  //   Also settable via JCODEMUNCH_SUMMARIZER_TEMPERATURE.
   // "summarizer_body_chars": 0,
   //   0 (default) sends the AI summarizer each symbol's signature only. Above
   //   0, each symbol's prompt also carries its decorators and its own source

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed - a summarizer model that refuses `temperature` gets its summaries anyway
+
+A summarizer pointed at a model that refuses `temperature` produced no AI summaries. With `summarizer_model` set to Claude Haiku 5.5, the Anthropic summarizer sent `temperature=0.0`, the model rejected it (a client-side `TypeError` on the anthropic SDK 1.17.0 and 2.18.0, a 400 on 0.125.0, per the report), and every batch fell back to the signature with only a log warning (#1722). The OpenAI-compatible summarizer sent the same value on `/chat/completions` and `/responses`, and sent `max_tokens` on `/chat/completions`, which OpenAI's reasoning models reject in favor of `max_completion_tokens` (#1723).
+
+Now a request the server refuses because of `temperature` (read from its error message, never from a body that may echo the prompt) is retried once without it, and only when that retry succeeds is the model sent none for the rest of the process. Any other failure is not retried. **Default installs see no change**: 0 is still sent to every model that accepts it, including the summarizer's default (Claude Haiku 4.5). A new `summarizer_temperature` setting (or `JCODEMUNCH_SUMMARIZER_TEMPERATURE`) sets the value, and `null` never sends one. The chat token limit is chosen by endpoint: `max_completion_tokens` for OpenAI's API (`api.openai.com`) and Azure OpenAI (`*.openai.azure.com`), `max_tokens` for any other base. Behind a gateway or another host that needs the newer key, put `max_completion_tokens` in `openai_extra_body` and `max_tokens` is no longer sent. A project `.jcodemunch.jsonc` may set `summarizer_temperature`, as it may set `summarizer_concurrency`: it spends nothing and sends no source. Reported with a working workaround by @BaGRoS in #1721.
+
 ## [1.108.533] - 2026-12-06 - a non-ASCII path is read as it is written
 
 ### Fixed - a single-file refresh no longer advances the head over a changed non-ASCII file
