@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.534](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.534)** (2026-12-08) — models that reject temperature now get summaries
 - **[v1.108.533](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.533)** (2026-12-06) — a non-ASCII path is read as it is written
 - **[v1.108.532](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.532)** (2026-12-06) — a trailing comma adds no parameter
-- **[v1.108.531](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.531)** (2026-12-06) — a version nothing checks stops moving
 <!-- WHATSNEW:END -->
 
 ---
