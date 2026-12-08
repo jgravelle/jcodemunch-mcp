@@ -80,6 +80,7 @@ split and is not resolved by it.
 | `JCODEMUNCH_USE_AI_SUMMARIES` | auto | AI summarization mode: `auto` (detect provider), `true` (use explicit config), `false`/`0`/`no`/`off` (disable) |
 | `JCODEMUNCH_SUMMARIZER_PROVIDER` | — | Explicit summarizer provider: `anthropic`, `gemini`, `openai`, `minimax`, `glm`, `openrouter`, `none` |
 | `JCODEMUNCH_SUMMARIZER_MODEL` | — | Model name override for the selected summarizer provider |
+| `JCODEMUNCH_SUMMARIZER_TEMPERATURE` | — | Sampling temperature sent with Anthropic and OpenAI-compatible summarizer requests (config key `summarizer_temperature`); default 0, retried without it where a model refuses it (#1722) |
 | `JCODEMUNCH_EXTRA_IGNORE_PATTERNS` | — | Always-on gitignore patterns (comma-sep or JSON array) |
 | `JCODEMUNCH_PATH_MAP` | — | Cross-platform path remapping; format: `orig1=new1,orig2=new2` |
 | `JCODEMUNCH_STALENESS_DAYS` | 7 | Days before get_repo_outline emits a staleness_warning |

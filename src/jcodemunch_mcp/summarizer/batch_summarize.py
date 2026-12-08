@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -145,6 +146,129 @@ def _resolve_extra_body(repo: Optional[str] = None) -> dict:
         logger.warning("openai_extra_body config must be a JSON object; ignoring")
 
     return merged
+
+
+def _resolve_temperature(repo: Optional[str] = None) -> Optional[float]:
+    """The ``summarizer_temperature`` to send, or None for "never send one" (#1722).
+
+    The default is 0.0, the value every request carried before. ``null``
+    sends none. A configured 0 is a value and is sent.
+    """
+    value = _config.get("summarizer_temperature", 0.0, repo=repo)
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        logger.warning("summarizer_temperature must be a number or null; sending 0")
+        return 0.0
+
+
+#: ``(provider, endpoint, model)`` that refused ``temperature`` in this
+#: process (#1722). ⚠⚠ A newer model (Claude Haiku 5.5, OpenAI's reasoning
+#: models) rejects the parameter outright, which made every batch fail. The
+#: first refusal retries that batch once without it and records the model
+#: here, so later batches skip it. Process memory only: a restart asks again.
+_TEMPERATURE_REFUSED: set[tuple[str, str, str]] = set()
+_TEMPERATURE_REFUSED_LOCK = threading.Lock()
+
+
+def _temperature_refused(key: tuple[str, str, str]) -> bool:
+    with _TEMPERATURE_REFUSED_LOCK:
+        return key in _TEMPERATURE_REFUSED
+
+
+def _remember_temperature_refused(key: tuple[str, str, str], reason: str) -> None:
+    """Record *key* as refusing ``temperature``. Called only after a retry
+    without it SUCCEEDED, so a misread error costs one request, never the
+    setting for the rest of the process."""
+    with _TEMPERATURE_REFUSED_LOCK:
+        new = key not in _TEMPERATURE_REFUSED
+        _TEMPERATURE_REFUSED.add(key)
+    if new:
+        logger.warning(
+            "summarizer model %s refused a request carrying temperature (%s); the "
+            "retry without it succeeded, so none is sent to it for the rest of this "
+            "process (set summarizer_temperature to null to never send one)",
+            key[2], reason[:200],
+        )
+
+
+#: How a server says it will not take the parameter. The word alone is not
+#: enough: an unrelated 400 can echo the request, and the request carries the
+#: user's source, which may well say "temperature".
+_REFUSAL_RE = re.compile(
+    r"temperature[^.\n]{0,60}?(?:deprecated|not supported|unsupported|not allowed|"
+    r"does not support|is not available|cannot be (?:set|used))"
+    r"|(?:unsupported|unknown|unrecognized|unexpected|extra)[^.\n]{0,40}?"
+    r"(?:parameter|argument|field|keyword|inputs?)[^.\n]{0,20}?['\"`]?temperature\b",
+    re.IGNORECASE,
+)
+
+
+def _error_message(exc: BaseException) -> tuple[str, str]:
+    """``(message, param)`` from an API error's structured body, else ``(str(exc), "")``.
+
+    Only the server's own message and ``param`` are read, never the raw body,
+    which may echo the prompt.
+    """
+    body = getattr(exc, "body", None)
+    if body is None:
+        response = getattr(exc, "response", None)
+        try:
+            body = response.json() if response is not None else None
+        except Exception:  # noqa: BLE001
+            logger.debug("summarizer error body is not JSON", exc_info=True)
+            body = None
+    if isinstance(body, dict):
+        err = body.get("error", body)
+        if isinstance(err, dict) and isinstance(err.get("message"), str):
+            param = err.get("param")
+            return err["message"], param if isinstance(param, str) else ""
+        if isinstance(err, str):
+            return err, ""
+    return str(exc), ""
+
+
+def _rejects_temperature(exc: BaseException) -> Optional[str]:
+    """The server's reason when *exc* refuses ``temperature``, else None.
+
+    Two shapes are documented in #1721: the Anthropic SDK raises a client-side
+    ``TypeError`` for the keyword, and the API answers 400 saying the parameter
+    is deprecated. Any other failure (a 400 about something else, a 5xx, a
+    timeout) is not this, and retrying it without temperature would hide it.
+    """
+    if isinstance(exc, TypeError):
+        text = str(exc)
+        return text if "'temperature'" in text and "keyword argument" in text else None
+    response = getattr(exc, "response", None)
+    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    if status != 400:
+        return None
+    message, param = _error_message(exc)
+    if param == "temperature" or _REFUSAL_RE.search(message):
+        return message
+    return None
+
+
+#: Hosts whose ``/chat/completions`` takes ``max_completion_tokens`` (#1723).
+#: OpenAI's reasoning models reject ``max_tokens`` there, and OpenAI and
+#: Azure OpenAI document the newer key as its replacement. Other OpenAI-compatible servers
+#: (local runtimes, OpenRouter, Anthropic's compatibility endpoint) are sent
+#: ``max_tokens``, which is what they document.
+_MAX_COMPLETION_TOKENS_HOSTS = ("api.openai.com",)
+_MAX_COMPLETION_TOKENS_SUFFIXES = (".openai.azure.com",)
+
+
+def _chat_token_limit_key(api_base: Optional[str]) -> str:
+    """The token-limit key ``/chat/completions`` on *api_base* accepts."""
+    try:
+        host = (urlparse(api_base or "").hostname or "").lower()
+    except ValueError:
+        return "max_tokens"
+    if host in _MAX_COMPLETION_TOKENS_HOSTS or host.endswith(_MAX_COMPLETION_TOKENS_SUFFIXES):
+        return "max_completion_tokens"
+    return "max_tokens"
 
 
 def extract_summary_from_docstring(docstring: str) -> str:
@@ -555,12 +679,28 @@ class BatchSummarizer(BaseSummarizer):
         prompt = self._build_prompt(batch)
 
         try:
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens_per_batch,
-                temperature=0.0,
-                messages=[{"role": "user", "content": prompt}],
-            )
+            refusal_key = ("anthropic", getattr(self, "base_url", None) or "", self.model)
+            temperature = _resolve_temperature(self.repo)
+            send_temperature = temperature is not None and not _temperature_refused(refusal_key)
+
+            def _create(with_temperature: bool):
+                kwargs = {
+                    "model": self.model,
+                    "max_tokens": self.max_tokens_per_batch,
+                    "messages": [{"role": "user", "content": prompt}],
+                }
+                if with_temperature:
+                    kwargs["temperature"] = temperature
+                return self.client.messages.create(**kwargs)
+
+            try:
+                response = _create(send_temperature)
+            except Exception as e:
+                reason = _rejects_temperature(e) if send_temperature else None
+                if not reason:
+                    raise
+                response = _create(False)
+                _remember_temperature_refused(refusal_key, reason)
 
             summaries = self._parse_response(response.content[0].text, len(batch))
             self._apply_summaries(batch, summaries)
@@ -757,7 +897,10 @@ class OpenAIBatchSummarizer(BaseSummarizer):
             "or raise OPENAI_MAX_TOKENS."
         )
 
-    def _request_spec(self, prompt: str) -> tuple[str, dict]:
+    def _refusal_key(self) -> tuple[str, str, str]:
+        return ("openai", self.api_base or "", self.model)
+
+    def _request_spec(self, prompt: str, send_temperature: bool = True) -> tuple[str, dict]:
         """Build request path and payload for the configured wire API.
 
         Merges ``self.extra_body`` (from openai_extra_body config /
@@ -770,8 +913,10 @@ class OpenAIBatchSummarizer(BaseSummarizer):
                 "model": self.model,
                 "input": prompt,
                 "max_output_tokens": self.max_tokens_per_batch,
-                "temperature": 0.0,
             }
+            temperature = _resolve_temperature(self.repo)
+            if temperature is not None and send_temperature and not _temperature_refused(self._refusal_key()):
+                payload["temperature"] = temperature
             if self.extra_body:
                 payload.update(self.extra_body)
             return "/responses", payload
@@ -782,11 +927,18 @@ class OpenAIBatchSummarizer(BaseSummarizer):
         payload = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": self.max_tokens_per_batch,
-            "temperature": 0.0,
+            _chat_token_limit_key(self.api_base): self.max_tokens_per_batch,
         }
+        temperature = _resolve_temperature(self.repo)
+        if temperature is not None and send_temperature and not _temperature_refused(self._refusal_key()):
+            payload["temperature"] = temperature
         if self.extra_body:
             payload.update(self.extra_body)
+            # (#1723) A merge adds keys and cannot remove one, so naming the
+            # newer limit is how a user behind a gateway or an unlisted host
+            # stops sending the older one a reasoning model rejects.
+            if "max_completion_tokens" in self.extra_body and "max_tokens" not in self.extra_body:
+                payload.pop("max_tokens", None)
         return "/chat/completions", payload
 
     def _extract_response_text(self, data: dict) -> str:
@@ -816,10 +968,21 @@ class OpenAIBatchSummarizer(BaseSummarizer):
         prompt = self._build_prompt(batch)
 
         try:
-            path, payload = self._request_spec(prompt)
+            def _post(send_temperature: bool):
+                path, payload = self._request_spec(prompt, send_temperature=send_temperature)
+                return self.client.post(f"{self.api_base}{path}", json=payload), payload
 
-            response = self.client.post(f"{self.api_base}{path}", json=payload)
-            response.raise_for_status()
+            response, payload = _post(True)
+            try:
+                response.raise_for_status()
+            except Exception as e:
+                # (#1722) A model that refuses temperature: once without it.
+                reason = _rejects_temperature(e) if "temperature" in payload else None
+                if not reason:
+                    raise
+                response, _ = _post(False)
+                response.raise_for_status()
+                _remember_temperature_refused(self._refusal_key(), reason)
 
             data = response.json()
             text = self._extract_response_text(data)
