@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Fixed - a Python move plan writes imports that work as written
+
+A `plan_refactoring` move or extract of Python code wrote a plan that broke its own importers when applied as written. There were eight faults:
+
+- **Twin imports.** Every `from pkg import b` the moved body used gained a second line, `from pkg.b import b`. The index stores a submodule candidate edge (`pkg.b`) beside each such line (#550, #566), and the plan copied that edge out as if the file had written it.
+- **The `src.` prefix.** In a src-layout package the module path kept `src.`, so the plan wrote `from src.pkg.helpers import f`. It also looked for `src.pkg.a` in importer lines that say `pkg.a`, and rewrote none of them.
+- **A line listed twice.** The same line could appear twice, for example an import quoted twice in a docstring.
+- **Module-qualified uses.** `import pkg.a` with `pkg.a.f()`, and `from pkg import a` with `a.f()`, were left calling the old module, with no warning.
+- **Parenthesised imports.** A multi-line `from pkg.a import (...)` was skipped silently.
+- **Relative imports.** A one-line relative import (`from .a import f`) was never matched, on any layout.
+- **Lines from another module.** A line naming the function was rewritten even when it imported from another module, or sat inside a docstring.
+- **Importing from itself.** A destination that already imported the moved function was told to import it from itself.
+
+Now import statements are read with Python's own parser. A parenthesised or backslash import is one statement, and an import inside a string is none. Each statement's module, relative or absolute, is resolved and compared with the moved function's module. Only the import lines a file wrote are copied into the destination. An import inside a module-level `try`, `if` or `with` (an optional dependency with its fallback, or `if TYPE_CHECKING:`) moves as the whole block, never as unconditional lines. A decorated function or class moves with its decorators: the plan used to leave `@register(...)` behind in the source file, where it no longer compiled. Importers the import graph does not reach, such as a top-level package under `src/` imported by its bare name, are found from the import statements the index already stores, so they are rewritten or named in a warning instead of being skipped. Because a move now also rewrites the importers it used to skip, planning a Python move takes somewhat longer than before.
+
+A src-layout `src/` is dropped from module paths, while a namespace package above a regular one keeps its name. A rewritten statement keeps its own spelling: relative stays relative when both modules share a package. The destination drops its import of the moved name and names any alias it had. A module-qualified use is rewritten at its exact position, and the new module is imported next to the old one. An extract handles all its names in one pass. Every `old_text` occurs once in its file, so the edits apply in order as written.
+
+A rewrite now touches only a statement that imports from the moved code's own module. Before, a `from utils import foo` line was rewritten when an unrelated `foo` moved.
+
 ## [1.108.534] - 2026-12-08 - models that reject temperature now get summaries
 
 ### Fixed - a summarizer model that refuses `temperature` gets its summaries anyway

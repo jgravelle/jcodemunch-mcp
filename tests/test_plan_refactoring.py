@@ -759,6 +759,28 @@ class TestGenerateImportRewrites:
     def test_python_multi_import_split(self):
         """Python multi-name import line is split when only one name moves."""
         idx = FakeIndex(
+            # (row 52) The line imports from the module the symbol lives in.
+            # `from utils import foo` names utils.py's foo, not a.py's, and a
+            # rewrite no longer touches an import of another module.
+            symbols=[{"id": "utils.py::foo#function", "name": "foo", "file": "utils.py"}],
+            imports={},
+            source_files=["utils.py", "b.py"],
+        )
+        store = FakeStore({
+            "b.py": "from utils import foo, bar\nx = foo()",
+        })
+        rewrites, warnings = _generate_import_rewrites(
+            idx, store, "owner", "name",
+            ["b.py"], "foo", "utils.py", "utils2/foo.py", "python"
+        )
+        assert len(rewrites) == 1
+        assert "from utils import bar" in rewrites[0]["new_text"]
+        assert "from utils2.foo import foo" in rewrites[0]["new_text"]
+
+    def test_python_import_from_another_module_is_not_rewritten(self):
+        """(row 52) A `foo` imported from utils is not a.py's foo: moving a.py's
+        foo leaves the line alone. The old split rewrote it."""
+        idx = FakeIndex(
             symbols=[{"id": "a.py::foo#function", "name": "foo", "file": "a.py"}],
             imports={},
             source_files=["a.py", "b.py"],
@@ -770,9 +792,7 @@ class TestGenerateImportRewrites:
             idx, store, "owner", "name",
             ["b.py"], "foo", "a.py", "utils2/foo.py", "python"
         )
-        assert len(rewrites) == 1
-        assert "from utils import bar" in rewrites[0]["new_text"]
-        assert "from utils2.foo import foo" in rewrites[0]["new_text"]
+        assert rewrites == []
 
 
 class TestScanNonCodeFiles:
