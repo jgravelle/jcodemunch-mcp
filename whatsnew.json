@@ -1,6 +1,12 @@
 {
-  "current": "1.108.533",
+  "current": "1.108.534",
   "entries": [
+    {
+      "version": "1.108.534",
+      "date": "2026-12-08",
+      "title": "models that reject temperature now get summaries",
+      "summary": "A summarizer model that rejects the temperature parameter, such as Claude Haiku 5.5, now gets its summaries: the batch is retried once without it, and the model is remembered only when that retry succeeds. Default installs see no change. Reported by @BaGRoS (#1722, #1723)."
+    },
     {
       "version": "1.108.533",
       "date": "2026-12-06",

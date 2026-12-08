@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.534] - 2026-12-08 - models that reject temperature now get summaries
+
 ### Fixed - a summarizer model that refuses `temperature` gets its summaries anyway
 
 A summarizer pointed at a model that refuses `temperature` produced no AI summaries. With `summarizer_model` set to Claude Haiku 5.5, the Anthropic summarizer sent `temperature=0.0`, the model rejected it (a client-side `TypeError` on the anthropic SDK 1.17.0 and 2.18.0, a 400 on 0.125.0, per the report), and every batch fell back to the signature with only a log warning (#1722). The OpenAI-compatible summarizer sent the same value on `/chat/completions` and `/responses`, and sent `max_tokens` on `/chat/completions`, which OpenAI's reasoning models reject in favor of `max_completion_tokens` (#1723).
