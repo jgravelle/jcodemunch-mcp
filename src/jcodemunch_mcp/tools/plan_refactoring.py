@@ -225,15 +225,517 @@ def _detect_line_sep(content: str) -> str:
     return "\r\n" if "\r\n" in content else "\n"
 
 
-def _file_to_module(file_path: str) -> str:
-    """Convert a Python file path to a dot-separated module path.
+def _file_to_module(file_path: str, source_files=None) -> str:
+    """Convert a Python file path to the dotted module path an import writes.
 
     Handles __init__.py: pkg/__init__.py -> pkg (not pkg.__init__).
+
+    (row 52) A src layout's ``src/`` is a source root, not a package:
+    ``src/pkg/a.py`` is ``pkg.a``, never ``src.pkg.a``, which no import line
+    says. Every directory up to and including the last ``src`` that sits
+    above the top regular package (the topmost directory with an
+    ``__init__.py``) is dropped. Any other directory above it is kept,
+    because it may be a namespace package (``proj/sub/a.py`` with no
+    ``proj/__init__.py`` is imported as ``proj.sub.a``).
+    """
+    return _py_module_candidates(file_path, source_files)[-1]
+
+
+def _py_module_candidates(file_path: str, source_files=None) -> list[str]:
+    """(row 52) Every dotted path an import may use for *file_path*.
+
+    Shortest first: from the top regular package (``sub.a``) up to the whole
+    path (``proj.sub.a``). The last entry is the one a plan writes; an import
+    statement matches the module when it names any of them.
     """
     path = PurePosixPath(file_path)
-    if path.name == "__init__.py":
-        return path.parent.as_posix().replace("/", ".")
-    return path.with_suffix("").as_posix().replace("/", ".")
+    parts = list((path.parent if path.name == "__init__.py" else path.with_suffix("")).parts)
+    package_start = len(parts)
+    if source_files is not None:
+        files = source_files if isinstance(source_files, (set, frozenset)) else set(source_files)
+        directory, depth = path.parent, len(path.parent.parts)
+        while directory.as_posix() not in ("", ".") and f"{directory.as_posix()}/__init__.py" in files:
+            package_start, directory, depth = depth - 1, directory.parent, depth - 1
+    if package_start == len(parts):
+        package_start = len(parts) - 1 if parts else 0
+    above = parts[:package_start]
+    keep_from = 0
+    for i, part in enumerate(above):
+        if part == "src":
+            keep_from = i + 1
+    candidates = [".".join(parts[i:]) for i in range(package_start, keep_from - 1, -1)]
+    return candidates or [".".join(parts)]
+
+
+def _py_spec_written(content: str, specifier: str) -> bool:
+    """(row 52) Whether the file writes ``from <specifier> import``.
+
+    The index stores a submodule candidate edge (``pkg.b``) beside every
+    ``from pkg import b`` (#550, #566), and nothing marks it. A move copied
+    it out as ``from pkg.b import b``. Only a line the file wrote is moved.
+    """
+    pattern = r"^[ \t]*from(?:\s|\\)+" + re.escape(specifier) + r"(?:\s|\\)+import\b"
+    return re.search(pattern, content, re.MULTILINE) is not None
+
+
+def _python_needed_imports(content: str, body: str) -> Optional[list[dict]]:
+    """(row 52) The imports a moved Python body needs, read from the file's own statements.
+
+    The index cannot answer this: beside each ``from pkg import b`` it stores
+    a submodule candidate edge ``pkg.b`` (#550, #566), which a move copied out
+    as ``from pkg.b import b``, and a real ``from pkg.b import helper`` whose
+    specifier was already seen lost its names to that edge. So the file is
+    parsed and each statement it wrote is kept when the body uses a name it
+    binds. Statements inside a function or class are not the module's. None
+    when the file does not parse, so the caller can fall back.
+
+    An import inside a module-level ``try``/``if``/``with`` is guarded: the
+    optional-dependency ``try: import ujson as json`` / ``except ImportError:
+    import json``, or ``if TYPE_CHECKING:``. Flattened to its lines, the plan
+    imports ``ujson`` unconditionally and fails where it is absent, so a block
+    the body needs moves WHOLE, with the imports its test or handler names.
+    """
+    import ast
+
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError):
+        return None
+
+    def imports_in(node):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                yield child
+            elif not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                yield from imports_in(child)
+
+    extra: set[str] = set()
+
+    def used(local: str) -> bool:
+        return local in extra or re.search(word_pattern(local), body) is not None
+
+    def binds_used(node) -> bool:
+        if isinstance(node, ast.ImportFrom):
+            return any(a.name == "*" or used(a.asname or a.name) for a in node.names)
+        return any(used(a.asname) if a.asname else _check_qualified_import_used(body, a.name) for a in node.names)
+
+    guarded = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.If, ast.Try, ast.With)) and any(binds_used(imp) for imp in imports_in(node))
+    ]
+    for node in guarded:
+        # The names a guard's own test, handler or context reads
+        # (`TYPE_CHECKING`, an exception class) must be bound beside it.
+        if isinstance(node, ast.If):
+            heads = [node.test]
+        elif isinstance(node, ast.Try):
+            heads = [h.type for h in node.handlers if h.type is not None]
+        else:
+            heads = [item.context_expr for item in node.items]
+        for head in heads:
+            extra.update(n.id for n in ast.walk(head) if isinstance(n, ast.Name))
+
+    records: dict[str, dict] = {}
+    order: list[str] = []
+    for node in tree.body:
+        if node in guarded:
+            block = ast.get_source_segment(content, node) or ""
+            key = f"block:{block}"
+            if block and key not in records:
+                records[key] = {"specifier": block, "names": [], "line": block}
+                order.append(key)
+            continue
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(node, ast.ImportFrom):
+            spec = "." * node.level + (node.module or "")
+            if any(a.name == "*" for a in node.names):
+                key = f"*{spec}"
+                if key not in records:
+                    records[key] = {"specifier": spec, "names": [], "star": True}
+                    order.append(key)
+                continue
+            for a in node.names:
+                local = a.asname or a.name
+                if not used(local):
+                    continue
+                if spec not in records:
+                    records[spec] = {"specifier": spec, "names": [], "aliases": {}}
+                    order.append(spec)
+                rec = records[spec]
+                rec["names"].append(a.name)  # one entry per binding (L-373)
+                if a.asname:
+                    rec["aliases"][a.asname] = a.name
+            continue
+        for a in node.names:
+            if a.asname:
+                if used(a.asname):
+                    key = f"import {a.name} as {a.asname}"
+                    if key not in records:
+                        records[key] = {"specifier": a.name, "names": [], "line": key}
+                        order.append(key)
+            elif a.name.split(".")[0] in extra or _check_qualified_import_used(body, a.name):
+                key = f"import {a.name}"
+                if key not in records:
+                    records[key] = {"specifier": a.name, "names": []}
+                    order.append(key)
+    out = []
+    for key in order:
+        rec = records[key]
+        if not rec.get("aliases"):
+            rec.pop("aliases", None)
+        out.append(rec)
+    return out
+
+
+def _py_resolve_from(module: Optional[str], level: int, importer_package: str) -> str:
+    """The absolute module a ``from`` statement names (``level`` leading dots)."""
+    if not level:
+        return module or ""
+    base = importer_package.split(".") if importer_package else []
+    if level > 1:
+        base = base[: len(base) - (level - 1)] if level - 1 <= len(base) else []
+    return ".".join([*base, module] if module else base)
+
+
+def _py_alias_text(alias) -> str:
+    return alias.name if not alias.asname else f"{alias.name} as {alias.asname}"
+
+
+def _py_emit_edits(content: str, lines: list[str], edits: dict) -> list[tuple[str, str]]:
+    """(row 52) ``(old_text, new_text)`` pairs that apply in order, each exactly once.
+
+    ``edits`` maps a 1-based inclusive line range to its replacement text. An
+    edit whose lines also appear elsewhere in the file is widened by the lines
+    around it until its ``old_text`` is a unique substring of the file (the
+    rename rule). Edits whose ranges then overlap are merged into ONE edit
+    covering both, so applying the list in order never looks for text an
+    earlier edit already changed.
+    """
+    nl = chr(10)
+
+    def old_of(lo: int, hi: int) -> str:
+        return nl.join(line.rstrip() for line in lines[lo:hi])
+
+    def new_of(lo: int, hi: int, members: list) -> str:
+        starts = {s - 1: (e, text) for (s, e), text in members}
+        out: list[str] = []
+        i = lo
+        while i < hi:
+            if i in starts:
+                e, text = starts[i]
+                if text:
+                    out.append(text)
+                i = e
+            else:
+                out.append(lines[i].rstrip())
+                i += 1
+        return nl.join(out)
+
+    groups = [[s - 1, e, [((s, e), edits[(s, e)])]] for (s, e) in sorted(edits)]
+    for _ in range(4 * len(lines) + 4):
+        groups.sort(key=lambda g: g[0])
+        merged: list[list] = []
+        for g in groups:
+            if merged and g[0] < merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], g[1])
+                merged[-1][2] = merged[-1][2] + g[2]
+            else:
+                merged.append(g)
+        groups = merged
+        changed = False
+        for g in groups:
+            if content.count(old_of(g[0], g[1])) != 1:
+                if g[0] > 0:
+                    g[0] -= 1
+                    changed = True
+                elif g[1] < len(lines):
+                    g[1] += 1
+                    changed = True
+        if not changed:
+            break
+    return [(old_of(lo, hi), new_of(lo, hi, members)) for lo, hi, members in groups]
+
+
+def _py_decorated_sym(content: str, sym: dict) -> dict:
+    """(row 52) ``sym`` with ``line`` moved up to its first decorator, for Python.
+
+    The index's span for a decorated ``def``/``class`` starts at the ``def``
+    line, so a move removed the definition and left ``@register(...)`` above
+    whatever followed it (a SyntaxError at end of file), and the destination
+    got the definition without its decorator. Read from the file's own parse;
+    the symbol is returned unchanged when the file does not parse or no
+    definition starts on its line.
+    """
+    import ast
+
+    line = sym.get("line") or 0
+    if not line:
+        return sym
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError):
+        return sym
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.decorator_list:
+            first = min(d.lineno for d in node.decorator_list)
+            if node.lineno == line and first < line:
+                return {**sym, "line": first}
+    return sym
+
+
+def _py_scan_importers(index, store, owner, name, sym_file: str, names: list, known=()) -> list:
+    """(row 52) Python files whose stored imports name ``sym_file``'s module.
+
+    The importer graph does not reach every importer: a bare top-level package
+    under ``src/`` (``src/black/__init__.py`` imported as ``black``) resolved
+    to no importer, so its importers got no rewrite and no warning. The index
+    already holds every file's import statements, so this asks them: a file
+    with a statement whose module is one of the moved module's spellings
+    (``import black``, ``from black import f``, or ``from pkg import a`` for
+    ``pkg.a``) is a candidate. Only those files are read, to confirm a moved
+    name appears; ``known`` files (already found by the graph) are skipped.
+    Reading every ``.py`` file instead cost a Django move 22x its time.
+    """
+    spellings = set(_py_module_candidates(sym_file, index.source_files))
+    skip = set(known) | {sym_file}
+    out = []
+    for f, recs in (getattr(index, "imports", None) or {}).items():
+        if f in skip or not f.endswith(".py"):
+            continue
+        hit = False
+        for rec in recs or ():
+            spec = rec.get("specifier") or ""
+            if spec in spellings or any(f"{spec}.{n}" in spellings for n in rec.get("names") or ()):
+                hit = True
+                break
+        if not hit:
+            continue
+        content, read_error = _get_file_content_safe(store, owner, name, f)
+        if read_error or not content:
+            continue
+        if any(_name_in_content(content, n) for n in names):
+            out.append(f)
+    return out
+
+
+def _python_move_rewrites(index, store, owner, name, affected_files, sym_names, old_file, new_file):
+    """(row 52) Rewrite every Python importer of moved symbols, statement by statement.
+
+    Statements are read with ``ast``, so a parenthesised or backslash import
+    is one statement and an import written inside a string or docstring is
+    none. A ``from`` statement whose module resolves (absolute or relative)
+    to the old module moves the symbols' entries to the new module, written
+    in the spelling the statement used for the old one; a relative statement
+    stays relative when the two modules share a package. The destination
+    drops its own import of a symbol instead of importing it from itself. A
+    module import of the old module (``import pkg.a``, ``from pkg import a``)
+    gains one of the new module, and each ``<module>.<symbol>`` use in code is
+    rewritten to it. Every symbol of an extract is handled in ONE pass, so a
+    statement naming two of them is one edit, never two that disagree. A file
+    that does not parse is named in a warning and left alone.
+    """
+    import ast
+
+    nl = chr(10)
+    names = {sym_names} if isinstance(sym_names, str) else set(sym_names)
+    source_files = set(getattr(index, "source_files", None) or [])
+    old_cands = _py_module_candidates(old_file, source_files)
+    new_cands = _py_module_candidates(new_file, source_files)
+    if len(old_cands) > 1:
+        # A shorter spelling that another file of the repo is imported by
+        # (a top-level `sub/a.py` beside a namespace `proj/sub/a.py`) names
+        # that file, not this one.
+        # Only a file whose path ends in the spelling's own path can be
+        # imported by it, so only those are resolved.
+
+        def shadowed(cand: str) -> bool:
+            tail = cand.replace(".", "/")
+            return any(
+                _file_to_module(f, source_files) == cand
+                for f in source_files
+                if f != old_file and (f.endswith(f"/{tail}.py") or f == f"{tail}.py"
+                                      or f.endswith(f"/{tail}/__init__.py") or f == f"{tail}/__init__.py")
+            )
+
+        old_cands = [c for c in old_cands[:-1] if not shadowed(c)] + old_cands[-1:]
+
+    def new_for(old_spelling: str) -> str:
+        # As many leading components dropped as the statement dropped from
+        # the old module's whole path.
+        dropped = len(old_cands) - 1 - old_cands.index(old_spelling)
+        return new_cands[max(0, len(new_cands) - 1 - dropped)]
+
+    old_module, new_module = old_cands[-1], new_cands[-1]
+    old_parent = old_module.rpartition(".")[0]
+    new_parent, _, new_last = new_module.rpartition(".")
+    rewrites: list[dict] = []
+    warnings: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    for fpath in affected_files:
+        content, read_error = _get_file_content_safe(store, owner, name, fpath)
+        if read_error:
+            warnings.append({"file": fpath, "reason": "file_read_error", "error": read_error})
+            continue
+        if not content:
+            continue
+        try:
+            tree = ast.parse(content)
+        except (SyntaxError, ValueError) as exc:
+            warnings.append({
+                "file": fpath, "reason": "import_rewrite_failed",
+                "warning": f"The file does not parse ({exc.__class__.__name__}); rewrite its imports by hand",
+            })
+            continue
+        lines = content.splitlines()
+        content_lf = nl.join(line.rstrip() for line in lines)
+        importer_module = _file_to_module(fpath, source_files)
+        importer_package = (
+            importer_module if fpath.endswith("__init__.py") else importer_module.rpartition(".")[0]
+        )
+        is_destination = fpath == new_file
+        # local name -> what a `<local>.<symbol>` use becomes (None: the bare name)
+        qualifiers: dict[str, Optional[str]] = {}
+        replace: dict[tuple[int, int], str] = {}
+        adds: dict[tuple[int, int], list[str]] = {}
+
+        def add_after(key, line):
+            if line not in adds.setdefault(key, []):
+                adds[key].append(line)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            first = lines[node.lineno - 1]
+            indent = first[: len(first) - len(first.lstrip())]
+            key = (node.lineno, node.end_lineno or node.lineno)
+            if isinstance(node, ast.ImportFrom):
+                spec = "." * node.level + (node.module or "")
+                resolved = _py_resolve_from(node.module, node.level, importer_package)
+                if resolved in old_cands:
+                    moving = [a for a in node.names if a.name in names]
+                    if not moving:
+                        continue
+                    remaining = [a for a in node.names if a.name not in names]
+                    kept = (
+                        indent + f"from {spec} import " + ", ".join(_py_alias_text(a) for a in remaining)
+                        if remaining else ""
+                    )
+                    if is_destination:
+                        for a in moving:
+                            if a.asname and a.asname != a.name:
+                                warnings.append({
+                                    "file": fpath, "line": node.lineno, "reason": "alias_of_moved_symbol",
+                                    "alias": a.asname,
+                                    "warning": f"'{a.asname}' named {a.name} imported from the old module; "
+                                               f"replace it with {a.name}, now defined in this file",
+                                })
+                        replace[key] = kept
+                        continue
+                    if node.level and old_parent == new_parent:
+                        head = (node.module or "").rpartition(".")[0]
+                        new_spec = "." * node.level + (f"{head}.{new_last}" if head else new_last)
+                    elif node.level:
+                        new_spec = new_module
+                    else:
+                        new_spec = new_for(resolved)
+                    added = indent + f"from {new_spec} import " + ", ".join(_py_alias_text(a) for a in moving)
+                    replace[key] = f"{kept}{nl}{added}" if kept else added
+                    continue
+                for a in node.names:
+                    full = f"{resolved}.{a.name}" if resolved else ""
+                    if full in old_cands:
+                        local = a.asname or a.name
+                        target = new_for(full)
+                        target_parent, _, target_last = target.rpartition(".")
+                        if is_destination:
+                            qualifiers[local] = None
+                        elif target_parent == resolved and not a.asname:
+                            qualifiers[local] = target_last
+                            add_after(key, f"{indent}from {spec} import {target_last}")
+                        else:
+                            qualifiers[local] = target
+                            add_after(key, f"{indent}import {target}")
+                continue
+            for a in node.names:
+                if a.name in old_cands:
+                    target = new_for(a.name)
+                    qualifiers[a.asname or a.name] = None if is_destination else target
+                    if not is_destination:
+                        add_after(key, f"{indent}import {target}")
+
+        edits: dict[tuple[int, int], str] = {}
+        for key in sorted({*replace, *adds}):
+            original = nl.join(line.rstrip() for line in lines[key[0] - 1 : key[1]])
+            head = replace.get(key, original)
+            edits[key] = nl.join([*([head] if head else []), *adds.get(key, [])])
+
+        # Uses: an attribute chain `<local>.<symbol>` in code. Each is cut at
+        # the node's own columns (UTF-8 byte offsets), so a string or comment
+        # on the same line that spells the same text is left as written. A use
+        # the plan cannot cut (on an import's own line, split over lines, or
+        # spelled `getattr(<local>, "<symbol>")`) is named in a warning.
+        if qualifiers:
+
+            def local_of(expr) -> Optional[str]:
+                chain = []
+                while isinstance(expr, ast.Attribute):
+                    chain.append(expr.attr)
+                    expr = expr.value
+                if not isinstance(expr, ast.Name):
+                    return None
+                return ".".join([expr.id, *reversed(chain)])
+
+            def not_rewritten(lineno: int, why: str) -> None:
+                warnings.append({
+                    "file": fpath, "line": lineno, "reason": "module_use_not_rewritten",
+                    "warning": f"A use of the moved code through the old module is not rewritten ({why}); "
+                               f"point it at {new_module} by hand",
+                })
+
+            spans: dict[int, list[tuple[int, int, str]]] = {}
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in ("getattr", "hasattr", "setattr")
+                    and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value in names
+                    and local_of(node.args[0]) in qualifiers
+                ):
+                    not_rewritten(node.lineno, f"{node.func.id} by name")
+                    continue
+                if not isinstance(node, ast.Attribute) or node.attr not in names:
+                    continue
+                local = local_of(node.value)
+                if local is None or local not in qualifiers:
+                    continue
+                if node.end_lineno != node.lineno or node.end_col_offset is None:
+                    not_rewritten(node.lineno, "split over lines")
+                    continue
+                if any(s <= node.lineno <= e for (s, e) in edits):
+                    not_rewritten(node.lineno, "on the same line as an import")
+                    continue
+                new_q = qualifiers[local]
+                replacement = node.attr if new_q is None else f"{new_q}.{node.attr}"
+                spans.setdefault(node.lineno, []).append((node.col_offset, node.end_col_offset, replacement))
+            for lineno, cuts in spans.items():
+                raw = lines[lineno - 1].rstrip().encode("utf-8")
+                for start_col, end_col, replacement in sorted(set(cuts), reverse=True):
+                    raw = raw[:start_col] + replacement.encode("utf-8") + raw[end_col:]
+                edits[(lineno, lineno)] = raw.decode("utf-8")
+
+        for old_text, new_text in _py_emit_edits(content_lf, lines, edits):
+            dedup = (fpath, old_text)
+            if dedup in seen or old_text == new_text:
+                continue
+            seen.add(dedup)
+            rewrites.append({"file": fpath, "old_text": old_text, "new_text": new_text})
+
+    return rewrites, warnings
 
 
 def _capture_multiline_sig(
@@ -1170,6 +1672,9 @@ def _format_import_line(imp_dict, language):
     aliases = imp_dict.get("aliases") or {}
     local_of = {imported: local for local, imported in aliases.items()}
     if language == "python":
+        if imp_dict.get("line"):
+            # (row 52) `import a.b as c`, read from the file as written.
+            return imp_dict["line"]
         if imp_dict.get("star"):
             # (L-380) `from m import *` and `import m` share one stored
             # record; the matcher marks the star on a copy.
@@ -1733,7 +2238,16 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
         return "", []
 
     lines = content.splitlines()
+    if sym["file"].endswith(".py"):
+        sym = _py_decorated_sym(content, sym)
     body = _symbol_body(lines, sym)
+
+    languages = getattr(index, "file_languages", None) or {}
+    if languages.get(sym["file"]) == "python" or sym["file"].endswith(".py"):
+        # (row 52) Read from the file's own statements, never the index.
+        from_source = _python_needed_imports(content, body)
+        if from_source is not None:
+            return body, from_source
 
     # Find which imports from the file are used by the symbol
     # (L-383 review) Only the imports the file WROTE. An edge derived at
@@ -1755,8 +2269,12 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     static_wild: frozenset[str] = frozenset()
     if languages.get(sym["file"]) == "java" or sym["file"].endswith(".java"):
         static_named, static_wild = java_static_imports(content)
+    is_python = languages.get(sym["file"]) == "python" or sym["file"].endswith(".py")
     for imp in file_imports:
         if dead_wildcard(imp, sym["file"]):
+            continue
+        if is_python and imp.get("names") and not _py_spec_written(content, imp.get("specifier", "")):
+            # (row 52) A submodule candidate edge, never a line of the file.
             continue
         specifier = imp.get("specifier", "")
         imp_names = imp.get("names", [])
@@ -1865,8 +2383,9 @@ def _plan_move(index, store, owner, name, sym, new_file, depth):
         return {"error": f"Could not read source file: {read_error}"}
     lines = content.splitlines()
     line_sep = _detect_line_sep(content)
-    start = sym.get("line", 1) - 1
-    end = sym.get("end_line", start + 1)
+    span = _py_decorated_sym(content, sym) if lang == "python" else sym
+    start = span.get("line", 1) - 1
+    end = span.get("end_line", start + 1)
     # LE-2: Use content's line separator instead of hardcoded "\n"
     old_text = line_sep.join(lines[start:end])
 
@@ -1901,11 +2420,15 @@ def _plan_move(index, store, owner, name, sym, new_file, depth):
         add_import_line = "use " + new_module.replace("/", "::") + ";"
     elif lang == "go":
         add_import_line = f'import "{new_module}"'
+    elif lang == "python":
+        add_import_line = f"from {_file_to_module(new_file, index.source_files)} import {sym_name}"
     else:
         add_import_line = f"from {new_module.replace('/', '.')} import {sym_name}"
 
     # Import rewrites for all importers
     affected, unresolvable = _find_affected_files(index, store, owner, name, sym_file, sym_name, depth)
+    if lang == "python":
+        affected = sorted(set(affected) | set(_py_scan_importers(index, store, owner, name, sym_file, [sym_name], affected)))
     import_rewrites, rewrite_warnings = _generate_import_rewrites(
         index, store, owner, name, affected, sym_name, sym_file, new_file, lang
     )
@@ -1941,6 +2464,8 @@ def _generate_import_rewrites(index, store, owner, name, affected_files, sym_nam
     
     Returns list of rewrites and collects warnings for unrewritable imports.
     """
+    if language == "python":
+        return _python_move_rewrites(index, store, owner, name, affected_files, sym_name, old_file, new_file)
     rewrites = []
     warnings = []
     old_module = _file_to_module(old_file)
@@ -2080,8 +2605,9 @@ def _plan_extract(index, store, owner, name, syms, new_file, depth):
     source_removals = []
     for sym in sorted(syms, key=lambda s: s.get("line", 0), reverse=True):
         # Reverse order so line numbers stay valid during removal
-        start = sym.get("line", 1) - 1
-        end = sym.get("end_line", start + 1)
+        span = _py_decorated_sym(content, sym) if lang == "python" else sym
+        start = span.get("line", 1) - 1
+        end = span.get("end_line", start + 1)
         # LE-3: Use content's line separator instead of hardcoded "\n"
         old_text = line_sep.join(lines[start:end])
         source_removals.append({
@@ -2098,6 +2624,8 @@ def _plan_extract(index, store, owner, name, syms, new_file, depth):
         add_import = "use " + new_module.replace("/", "::") + ";"
     elif lang == "go":
         add_import = f'import "{new_module}"'
+    elif lang == "python":
+        add_import = f"from {_file_to_module(new_file, index.source_files)} import {', '.join(sym_names)}"
     else:
         add_import = f"from {new_module.replace('/', '.')} import {', '.join(sym_names)}"
 
@@ -2108,15 +2636,24 @@ def _plan_extract(index, store, owner, name, syms, new_file, depth):
         affected, gap = _find_affected_files(index, store, owner, name, source_file, sym["name"], depth)
         all_affected.update(affected)
         unresolvable = unresolvable or gap
+    if lang == "python":
+        all_affected.update(_py_scan_importers(index, store, owner, name, source_file, sym_names, all_affected))
 
     import_rewrites = []
     rewrite_warnings = []
-    for sn in sym_names:
-        rw, warns = _generate_import_rewrites(
-            index, store, owner, name, list(all_affected), sn, source_file, new_file, lang
+    if lang == "python":
+        # (row 52) One pass over every extracted name: a statement naming two
+        # of them is one edit, not two that disagree.
+        import_rewrites, rewrite_warnings = _python_move_rewrites(
+            index, store, owner, name, sorted(all_affected), sym_names, source_file, new_file
         )
-        import_rewrites.extend(rw)
-        rewrite_warnings.extend(warns)
+    else:
+        for sn in sym_names:
+            rw, warns = _generate_import_rewrites(
+                index, store, owner, name, list(all_affected), sn, source_file, new_file, lang
+            )
+            import_rewrites.extend(rw)
+            rewrite_warnings.extend(warns)
 
     # Only add import to source file if staying symbols reference extracted symbols
     needs_source_import = any(
