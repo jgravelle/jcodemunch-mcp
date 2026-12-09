@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed - a summary cut off at the output limit is retried, never kept
+
+With a thinking model, the summarizer's output budget could run out mid-answer. Nothing read the reason a response stopped (`stop_reason` on Anthropic's API, `finish_reason` on `/chat/completions`, `status` on `/responses`). So the last line of a cut-off answer was kept as a summary, cut mid-sentence. The lines after it fell back to the signature, and the run logged nothing, because the degradation warning waits for half of all symbols to fall back. The reporter measured about 17% of symbols returned as bare signatures with no warning.
+
+Now an answer cut at the output limit is retried once with room to finish: twice the budget, and thinking turned off where the endpoint is Anthropic's (the native client, or the OpenAI-compatible `api.anthropic.com`). A token limit or `thinking` setting in `openai_extra_body` is the user's and is left alone. When the retry finishes, the model is sent that way for the rest of the process, so a thinking model costs two requests once, not on every batch. When the retry is refused or is cut off too (an endpoint that rejects the retry's `thinking` setting, for example), later batches for that model are not retried, so that also costs one extra request per process. A rate limit, a server error or a timeout on the retry does not stop later retries. A batch still cut off drops its partial last line. A retry that fails keeps the first answer's complete lines and does not count toward the circuit breaker. Any batch still cut off is warned about at the end of the run with a count, whatever the share, and says how many of those batches had a retry. A model whose answers finish costs exactly the one request it did before. The Gemini summarizer sends no output limit, so it is not retried, but an answer it reports as cut at `MAX_TOKENS` drops its partial line and is counted the same way.
+
+The native Anthropic path also read the answer from the first content block. With thinking on, that block is a thinking block with no text, so every batch would have failed and tripped the circuit breaker after three. Text is now read from the blocks whose type is `text`. Reported by @BaGRoS on #1721, with the measurement that disabling thinking gave complete answers.
+
 ## [1.108.535] - 2026-12-08 - a Python move plan writes imports that work as written
 
 ### Fixed - a Python move plan writes imports that work as written
