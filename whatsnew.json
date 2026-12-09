@@ -1,6 +1,12 @@
 {
-  "current": "1.108.534",
+  "current": "1.108.535",
   "entries": [
+    {
+      "version": "1.108.535",
+      "date": "2026-12-08",
+      "title": "a Python move plan writes imports that work as written",
+      "summary": "A plan_refactoring move or extract of Python code now writes a plan that works when applied as written: imports are read with Python's own parser, so twin imports, the src. prefix, missed parenthesised and relative imports, module-qualified uses, decorators and guarded optional imports are all handled, and every edit applies once. Planning a Python move is somewhat slower, because it now rewrites importers it used to skip."
+    },
     {
       "version": "1.108.534",
       "date": "2026-12-08",

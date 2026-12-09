@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.535] - 2026-12-08 - a Python move plan writes imports that work as written
+
 ### Fixed - a Python move plan writes imports that work as written
 
 A `plan_refactoring` move or extract of Python code wrote a plan that broke its own importers when applied as written. There were eight faults:
