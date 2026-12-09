@@ -115,7 +115,7 @@ def test_an_answer_that_finished_is_one_unchanged_request():
     _run(s, syms)
     calls = _calls(s)
     assert len(calls) == 1
-    assert "thinking" not in calls[0]
+    assert "thinking" not in calls[0] and "extra_body" not in calls[0]
     assert calls[0]["max_tokens"] == 500
     assert [x.summary for x in syms] == ["Adds two numbers.", "Multiplies two numbers."]
 
@@ -125,8 +125,8 @@ def test_a_cut_off_answer_is_retried_with_thinking_off_and_twice_the_budget():
     syms = _syms()
     _run(s, syms)
     first, retry = _calls(s)
-    assert "thinking" not in first
-    assert retry["thinking"] == {"type": "disabled"}
+    assert "extra_body" not in first
+    assert retry["extra_body"] == {"thinking": {"type": "disabled"}}
     assert retry["max_tokens"] == 1000
     assert [x.summary for x in syms] == ["Adds two numbers.", "Multiplies two numbers."]
 
@@ -138,7 +138,7 @@ def test_a_retry_that_finished_is_remembered_for_that_model():
     s.client.messages.create.side_effect = lambda **kw: _message(_WHOLE)
     _run(s, _syms())
     (only,) = _calls(s)
-    assert only["thinking"] == {"type": "disabled"}
+    assert only["extra_body"] == {"thinking": {"type": "disabled"}}
     assert only["max_tokens"] == 1000
 
 
@@ -174,7 +174,7 @@ def test_a_retry_that_did_not_help_is_not_repeated_on_later_batches(retry):
     s.client.messages.create.side_effect = lambda **kw: _message(_CUT, "max_tokens")
     _run(s, _syms())
     (only,) = _calls(s)
-    assert "thinking" not in only
+    assert "extra_body" not in only
 
 
 def test_one_cut_off_batch_in_many_is_warned_with_a_count(caplog):
@@ -209,7 +209,7 @@ def test_a_temperature_refusal_and_a_cut_off_both_resolve():
     def create(**kw):
         if "temperature" in kw:
             raise refusal
-        if "thinking" not in kw:
+        if "extra_body" not in kw:
             return _message(_CUT, "max_tokens")
         return _message(_WHOLE)
 
@@ -389,3 +389,20 @@ def test_a_batch_sent_with_room_from_the_start_counts_as_retried(caplog):
         r.getMessage() for r in caplog.records if "output limit" in r.getMessage()
     ]
     assert "(1 of them after a retry" in warnings[-1]
+
+
+def test_the_native_retry_works_on_an_sdk_without_the_thinking_keyword():
+    """anthropic>=0.40 is the floor, and the ``thinking`` keyword came later."""
+
+    def create(**kw):
+        if "thinking" in kw:
+            raise TypeError(
+                "Messages.create() got an unexpected keyword argument 'thinking'"
+            )
+        return _message(_WHOLE) if "extra_body" in kw else _message(_CUT, "max_tokens")
+
+    s = _anthropic([_message(_WHOLE)])
+    s.client.messages.create.side_effect = create
+    syms = _syms()
+    _run(s, syms)
+    assert [x.summary for x in syms] == ["Adds two numbers.", "Multiplies two numbers."]

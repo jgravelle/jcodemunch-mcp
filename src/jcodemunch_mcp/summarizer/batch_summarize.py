@@ -842,7 +842,10 @@ class BatchSummarizer(BaseSummarizer):
                 if with_temperature:
                     kwargs["temperature"] = temperature
                 if roomy:
-                    kwargs["thinking"] = dict(_THINKING_OFF)
+                    # Through extra_body, not the SDK's ``thinking`` keyword: the
+                    # floor (anthropic>=0.40) predates that keyword, and an SDK
+                    # without it raises TypeError before sending anything.
+                    kwargs["extra_body"] = {"thinking": dict(_THINKING_OFF)}
                 return self.client.messages.create(**kwargs)
 
             def _ask(roomy: bool):
