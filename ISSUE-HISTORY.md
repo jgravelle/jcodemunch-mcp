@@ -3812,3 +3812,9 @@ The 1.108.530 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.531 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.531):** **a version nothing checks stops moving** (#1714): `whatsnew --readme-only` refreshes the README block from whatsnew.json, and that block is now a release pin site. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-08, release 1.108.535)
+
+The 1.108.532 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.532):** **a trailing comma adds no parameter** (#1705, @mmashwani): a comma that ends a parameter list, even before a `//` or `/* */` comment, adds no parameter (`PARSER_GENERATION` 43). Full text: `CHANGELOG.md`.
