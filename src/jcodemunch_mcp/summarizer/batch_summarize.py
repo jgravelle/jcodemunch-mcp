@@ -260,6 +260,122 @@ _MAX_COMPLETION_TOKENS_HOSTS = ("api.openai.com",)
 _MAX_COMPLETION_TOKENS_SUFFIXES = (".openai.azure.com",)
 
 
+#: ``(provider, endpoint, model)`` whose answers ran out of output budget and
+#: then finished on the retry shape (thinking off where the endpoint is
+#: Anthropic's, twice the budget). Later batches for that model start with
+#: the retry shape, so a thinking model is not charged two requests per batch.
+#: Recorded only after a retry FINISHED. Process memory only.
+_TRUNCATION_RETRY_FIRST: set[tuple[str, str, str]] = set()
+_TRUNCATION_RETRY_FIRST_LOCK = threading.Lock()
+
+#: The thinking setting a truncation retry sends to an Anthropic endpoint.
+_THINKING_OFF = {"type": "disabled"}
+
+
+def _retry_first(key: tuple[str, str, str]) -> bool:
+    with _TRUNCATION_RETRY_FIRST_LOCK:
+        return key in _TRUNCATION_RETRY_FIRST
+
+
+def _remember_retry_first(key: tuple[str, str, str]) -> None:
+    with _TRUNCATION_RETRY_FIRST_LOCK:
+        new = key not in _TRUNCATION_RETRY_FIRST
+        _TRUNCATION_RETRY_FIRST.add(key)
+    if new:
+        logger.warning(
+            "summarizer model %s ran out of output budget mid-answer; the retry with "
+            "more room finished, so later batches for it are sent that way for the "
+            "rest of this process",
+            key[2],
+        )
+
+
+#: ``(provider, endpoint, model)`` whose retry with more room failed or was
+#: cut off again. Later batches for it are not retried, so an endpoint that
+#: rejects the retry shape (a gateway, an older SDK) costs one extra request
+#: per process, never one per batch. Process memory only.
+_TRUNCATION_RETRY_FUTILE: set[tuple[str, str, str]] = set()
+
+
+def _retry_futile(key: tuple[str, str, str]) -> bool:
+    with _TRUNCATION_RETRY_FIRST_LOCK:
+        return key in _TRUNCATION_RETRY_FUTILE
+
+
+def _remember_retry_futile(key: tuple[str, str, str], why: str) -> None:
+    with _TRUNCATION_RETRY_FIRST_LOCK:
+        new = key not in _TRUNCATION_RETRY_FUTILE
+        _TRUNCATION_RETRY_FUTILE.add(key)
+    if new:
+        logger.warning(
+            "summarizer model %s ran out of output budget mid-answer and the retry "
+            "with more room did not help (%s); later cut-off batches for it are not "
+            "retried for the rest of this process",
+            key[2], why[:200],
+        )
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """A failure that says nothing about the retry's shape: a rate limit, a
+    server error, a timeout or a dropped connection. Such a failed retry does
+    not mark the model as not helped by retrying."""
+    response = getattr(exc, "response", None)
+    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    if isinstance(status, int) and (status == 429 or status >= 500):
+        return True
+    name = type(exc).__name__.lower()
+    return "timeout" in name or "connect" in name
+
+
+def _drop_partial_tail(text: str) -> str:
+    """*text* without its last line: an answer cut at the output limit ends
+    mid-sentence, and that line must not be kept as a summary."""
+    body = text.rstrip()
+    cut = body.rfind("\n")
+    return body[:cut] if cut >= 0 else ""
+
+
+def _is_anthropic_host(api_base: Optional[str]) -> bool:
+    try:
+        host = (urlparse(api_base or "").hostname or "").lower()
+    except ValueError:
+        logger.debug("summarizer base URL %r does not parse", api_base, exc_info=True)
+        return False
+    return host == "api.anthropic.com"
+
+
+def _anthropic_answer(response) -> tuple[str, bool]:
+    """``(text, truncated)`` from a Messages API response.
+
+    Text is read from blocks whose type is ``text``: with thinking on, the
+    first block is a thinking block, and reading ``content[0]`` failed every
+    batch. An answer cut at the output limit may carry no text at all; that is
+    an empty truncated answer, not an error.
+    """
+    truncated = getattr(response, "stop_reason", None) == "max_tokens"
+    parts = []
+    for block in getattr(response, "content", None) or []:
+        kind = getattr(block, "type", None)
+        if isinstance(kind, str) and kind != "text":
+            continue
+        text = getattr(block, "text", None)
+        if isinstance(text, str):
+            parts.append(text)
+    if not parts and not truncated:
+        raise ValueError("Anthropic response carried no text block")
+    return "\n".join(parts), truncated
+
+
+def _gemini_truncated(response) -> bool:
+    """Whether a Gemini answer stopped at its output limit (``MAX_TOKENS``)."""
+    try:
+        reason = response.candidates[0].finish_reason
+    except (AttributeError, IndexError, TypeError):
+        logger.debug("Gemini response carried no finish_reason", exc_info=True)
+        return False
+    return getattr(reason, "name", reason) in ("MAX_TOKENS", 2)
+
+
 def _chat_token_limit_key(api_base: Optional[str]) -> str:
     """The token-limit key ``/chat/completions`` on *api_base* accepts."""
     try:
@@ -339,6 +455,11 @@ class BaseSummarizer:
     _circuit_broken: bool = field(default=False, init=False, repr=False)
     _ai_summary_count: int = field(default=0, init=False, repr=False)
     _post_response_fallbacks: int = field(default=0, init=False, repr=False)
+    # Batches whose answer was still cut at the output limit after the retry,
+    # and every batch graded, for the truncation warning.
+    _truncated_batches: int = field(default=0, init=False, repr=False)
+    _truncated_after_retry: int = field(default=0, init=False, repr=False)
+    _graded_batches: int = field(default=0, init=False, repr=False)
     _failure_lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False
     )
@@ -361,6 +482,22 @@ class BaseSummarizer:
                 failed.append(sym.id)
         with self._failure_lock:
             self._failed_ids.update(failed)
+
+    def _apply_answer(
+        self, batch: list[Symbol], text: str, truncated: bool, retried: bool = False
+    ) -> None:
+        """Parse *text* into *batch*. A truncated answer loses its last line,
+        which ends mid-sentence, and is counted for the run's warning;
+        *retried* says it was cut off again on a retry with more room."""
+        if truncated:
+            text = _drop_partial_tail(text)
+        with self._failure_lock:
+            self._graded_batches += 1
+            if truncated:
+                self._truncated_batches += 1
+                if retried:
+                    self._truncated_after_retry += 1
+        self._apply_summaries(batch, self._parse_response(text, len(batch)))
 
     def _apply_summaries(self, batch: list[Symbol], summaries: list[str]) -> None:
         """Assign parsed summaries to symbols; signature-fallback the blanks.
@@ -406,6 +543,19 @@ class BaseSummarizer:
         with self._failure_lock:
             ai = self._ai_summary_count
             fallback = self._post_response_fallbacks
+            truncated = self._truncated_batches
+            after_retry = self._truncated_after_retry
+            batches = self._graded_batches
+        if truncated:
+            # Any count, not the 50% line below: a cut-off answer is a known
+            # cause, and the reporter's cut-off batches stayed silent under
+            # that line (#1721).
+            logger.warning(
+                "AI summarizer answers were cut off at the output limit in %d of %d "
+                "batches (%d of them after a retry with more room); their unfinished "
+                "lines fell back to generic signatures. %s",
+                truncated, batches, after_retry, self._degradation_hint(),
+            )
         graded = ai + fallback
         if fallback == 0 or graded == 0:
             return
@@ -683,27 +833,56 @@ class BatchSummarizer(BaseSummarizer):
             temperature = _resolve_temperature(self.repo)
             send_temperature = temperature is not None and not _temperature_refused(refusal_key)
 
-            def _create(with_temperature: bool):
+            def _create(with_temperature: bool, roomy: bool):
                 kwargs = {
                     "model": self.model,
-                    "max_tokens": self.max_tokens_per_batch,
+                    "max_tokens": self.max_tokens_per_batch * (2 if roomy else 1),
                     "messages": [{"role": "user", "content": prompt}],
                 }
                 if with_temperature:
                     kwargs["temperature"] = temperature
+                if roomy:
+                    # Through extra_body, not the SDK's ``thinking`` keyword: the
+                    # floor (anthropic>=0.40) predates that keyword, and an SDK
+                    # without it raises TypeError before sending anything.
+                    kwargs["extra_body"] = {"thinking": dict(_THINKING_OFF)}
                 return self.client.messages.create(**kwargs)
 
-            try:
-                response = _create(send_temperature)
-            except Exception as e:
-                reason = _rejects_temperature(e) if send_temperature else None
-                if not reason:
-                    raise
-                response = _create(False)
-                _remember_temperature_refused(refusal_key, reason)
+            def _ask(roomy: bool):
+                nonlocal send_temperature
+                try:
+                    return _create(send_temperature, roomy)
+                except Exception as e:
+                    reason = _rejects_temperature(e) if send_temperature else None
+                    if not reason:
+                        raise
+                    response = _create(False, roomy)
+                    _remember_temperature_refused(refusal_key, reason)
+                    send_temperature = False
+                    return response
 
-            summaries = self._parse_response(response.content[0].text, len(batch))
-            self._apply_summaries(batch, summaries)
+            roomy = _retry_first(refusal_key)
+            text, truncated = _anthropic_answer(_ask(roomy))
+            retried = roomy
+            if truncated and not roomy and not _retry_futile(refusal_key):
+                # (#1721) Cut off at the output limit: once more with thinking
+                # off and twice the budget. A failed retry keeps the first
+                # answer's complete lines; it is not a failed batch.
+                try:
+                    retry_text, retry_truncated = _anthropic_answer(_ask(True))
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("retry of a cut-off summarizer batch failed", exc_info=True)
+                    if not _is_transient(e):
+                        _remember_retry_futile(refusal_key, f"the retry failed: {e}")
+                else:
+                    retried = True
+                    text, truncated = retry_text, retry_truncated
+                    if truncated:
+                        _remember_retry_futile(refusal_key, "the retry was cut off too")
+                    else:
+                        _remember_retry_first(refusal_key)
+
+            self._apply_answer(batch, text, truncated, retried=retried)
 
             self._record_success()
 
@@ -754,8 +933,9 @@ class GeminiBatchSummarizer(BaseSummarizer):
 
         try:
             response = self.client.generate_content(prompt)
-            summaries = self._parse_response(response.text, len(batch))
-            self._apply_summaries(batch, summaries)
+            # No output limit is sent here, so there is nothing to retry with
+            # more room; a cut-off answer still drops its partial line (#1721).
+            self._apply_answer(batch, response.text, _gemini_truncated(response))
 
             self._record_success()
 
@@ -941,6 +1121,39 @@ class OpenAIBatchSummarizer(BaseSummarizer):
                 payload.pop("max_tokens", None)
         return "/chat/completions", payload
 
+    def _roomy(self, payload: dict) -> dict:
+        """The retry shape for an answer cut at the output limit (#1721): twice
+        the budget, and thinking off on Anthropic's endpoint. A key the user
+        set in ``openai_extra_body`` is theirs and is left alone."""
+        payload = dict(payload)
+        for key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+            if key in payload and key not in self.extra_body:
+                payload[key] = payload[key] * 2
+        if _is_anthropic_host(self.api_base) and "thinking" not in self.extra_body:
+            payload["thinking"] = dict(_THINKING_OFF)
+        return payload
+
+    def _is_truncated(self, data: dict) -> bool:
+        """Whether the answer stopped at the output limit."""
+        if self.wire_api == "responses":
+            details = data.get("incomplete_details") or {}
+            return data.get("status") == "incomplete" and details.get("reason") == "max_output_tokens"
+        choices = data.get("choices") or [{}]
+        return choices[0].get("finish_reason") == "length"
+
+    def _answer(self, data: dict) -> tuple[str, bool]:
+        """``(text, truncated)``. A truncated answer may carry no text at all
+        (a thinking model spent the budget); that is an empty answer."""
+        truncated = self._is_truncated(data)
+        try:
+            text = self._extract_response_text(data)
+        except (KeyError, IndexError, TypeError):
+            if not truncated:
+                raise
+            logger.debug("cut-off summarizer answer carried no text", exc_info=True)
+            text = ""
+        return text or "", truncated
+
     def _extract_response_text(self, data: dict) -> str:
         """Extract response text for the configured wire API."""
         if self.wire_api == "responses":
@@ -968,26 +1181,48 @@ class OpenAIBatchSummarizer(BaseSummarizer):
         prompt = self._build_prompt(batch)
 
         try:
-            def _post(send_temperature: bool):
+            def _post(send_temperature: bool, roomy: bool):
                 path, payload = self._request_spec(prompt, send_temperature=send_temperature)
+                if roomy:
+                    payload = self._roomy(payload)
                 return self.client.post(f"{self.api_base}{path}", json=payload), payload
 
-            response, payload = _post(True)
-            try:
-                response.raise_for_status()
-            except Exception as e:
-                # (#1722) A model that refuses temperature: once without it.
-                reason = _rejects_temperature(e) if "temperature" in payload else None
-                if not reason:
-                    raise
-                response, _ = _post(False)
-                response.raise_for_status()
-                _remember_temperature_refused(self._refusal_key(), reason)
+            def _ask(roomy: bool) -> tuple[str, bool]:
+                response, payload = _post(True, roomy)
+                try:
+                    response.raise_for_status()
+                except Exception as e:
+                    # (#1722) A model that refuses temperature: once without it.
+                    reason = _rejects_temperature(e) if "temperature" in payload else None
+                    if not reason:
+                        raise
+                    response, _ = _post(False, roomy)
+                    response.raise_for_status()
+                    _remember_temperature_refused(self._refusal_key(), reason)
+                return self._answer(response.json())
 
-            data = response.json()
-            text = self._extract_response_text(data)
-            summaries = self._parse_response(text, len(batch))
-            self._apply_summaries(batch, summaries)
+            key = self._refusal_key()
+            roomy = _retry_first(key)
+            text, truncated = _ask(roomy)
+            retried = roomy
+            if truncated and not roomy and not _retry_futile(key):
+                # (#1721) Cut off at the output limit: once more with room to
+                # finish. A failed retry keeps the first answer's complete lines.
+                try:
+                    retry_text, retry_truncated = _ask(True)
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("retry of a cut-off summarizer batch failed", exc_info=True)
+                    if not _is_transient(e):
+                        _remember_retry_futile(key, f"the retry failed: {e}")
+                else:
+                    retried = True
+                    text, truncated = retry_text, retry_truncated
+                    if truncated:
+                        _remember_retry_futile(key, "the retry was cut off too")
+                    else:
+                        _remember_retry_first(key)
+
+            self._apply_answer(batch, text, truncated, retried=retried)
 
             self._record_success()
 
