@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.536] - 2026-12-10 - a summary cut off at the output limit is retried, never kept
+
 ### Fixed - a summary cut off at the output limit is retried, never kept
 
 With a thinking model, the summarizer's output budget could run out mid-answer. Nothing read the reason a response stopped (`stop_reason` on Anthropic's API, `finish_reason` on `/chat/completions`, `status` on `/responses`). So the last line of a cut-off answer was kept as a summary, cut mid-sentence. The lines after it fell back to the signature, and the run logged nothing, because the degradation warning waits for half of all symbols to fall back. The reporter measured about 17% of symbols returned as bare signatures with no warning.
