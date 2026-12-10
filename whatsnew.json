@@ -1,6 +1,12 @@
 {
-  "current": "1.108.535",
+  "current": "1.108.536",
   "entries": [
+    {
+      "version": "1.108.536",
+      "date": "2026-12-10",
+      "title": "a summary cut off at the output limit is retried, never kept",
+      "summary": "A summarizer answer cut off at the output limit is retried once with twice the budget, and with thinking off on Anthropic endpoints, instead of keeping a summary cut mid-sentence. A run whose batches were still cut off says so in its log, and the native Anthropic path reads the answer from text blocks, so a thinking model no longer fails every batch."
+    },
     {
       "version": "1.108.535",
       "date": "2026-12-08",

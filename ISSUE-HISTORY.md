@@ -3818,3 +3818,9 @@ The 1.108.531 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.532 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.532):** **a trailing comma adds no parameter** (#1705, @mmashwani): a comma that ends a parameter list, even before a `//` or `/* */` comment, adds no parameter (`PARSER_GENERATION` 43). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-10, release 1.108.536)
+
+The 1.108.533 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.533):** **a non-ASCII path is read as it is written** (#1717, @HeyImBG): `index_file` reads the head-advance diff with `-z`, so a changed non-ASCII file the index carries blocks the head from advancing. Full text: `CHANGELOG.md`.
