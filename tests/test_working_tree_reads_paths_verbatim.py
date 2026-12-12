@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -65,10 +66,19 @@ def test_a_dirty_non_ascii_path_is_read_as_it_is(repo):
     assert subj._working_tree_reading(str(repo))[1] == ("café.py",)
 
 
-def test_a_rename_reads_the_new_path_only(repo):
-    _git(repo, "mv", "old name.py", "new -> name.py")
+@pytest.mark.parametrize("new_name", [
+    "new name.py",
+    pytest.param(
+        "new -> name.py",
+        marks=pytest.mark.skipif(
+            sys.platform == "win32", reason="Windows file names cannot contain '>'",
+        ),
+    ),
+])
+def test_a_rename_reads_the_new_path_only(repo, new_name):
+    _git(repo, "mv", "old name.py", new_name)
 
-    assert subj._working_tree_reading(str(repo))[1] == ("new -> name.py",)
+    assert subj._working_tree_reading(str(repo))[1] == (new_name,)
 
 
 def test_a_dirty_file_the_index_already_reread_does_not_block(repo):
