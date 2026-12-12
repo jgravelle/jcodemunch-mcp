@@ -3824,3 +3824,9 @@ The 1.108.532 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.533 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.533):** **a non-ASCII path is read as it is written** (#1717, @HeyImBG): `index_file` reads the head-advance diff with `-z`, so a changed non-ASCII file the index carries blocks the head from advancing. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-12, release 1.108.537)
+
+The 1.108.534 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.534):** **models that reject temperature now get summaries** (#1722, #1723, @BaGRoS): a summarizer request refused for carrying `temperature` is retried once without it, the model is remembered only after that retry succeeds, and default installs see no change (`summarizer_temperature`, `null` never sends one). Full text: `CHANGELOG.md`.
