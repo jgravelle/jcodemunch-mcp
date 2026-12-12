@@ -82,10 +82,15 @@ def _paths_changed_between(source_root: Path, old_head: str, new_head: str) -> O
     default) C-quotes a non-ASCII name (``"caf\\303\\251.py"``), which matches no
     indexed path and no source extension, so a changed file the index carries
     would read as one it does not and the head would advance over it.
+
+    ``--no-renames`` lists both sides of a rename. With rename detection on
+    (git's default ``diff.renames``) only the NEW path is listed, so an indexed
+    ``settings.py`` renamed to ``settings.py.example`` dropped out of the answer
+    and the head advanced over an index that still holds it (L-407).
     """
     try:
         result = subprocess.run(
-            ["git", "diff", "--name-only", "-z", "--relative", old_head, new_head],
+            ["git", "diff", "--name-only", "--no-renames", "-z", "--relative", old_head, new_head],
             cwd=str(source_root),
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=15, stdin=subprocess.DEVNULL,
