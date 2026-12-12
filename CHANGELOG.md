@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - a single-file refresh no longer advances the head over a renamed file
+
+`index_file` records the live HEAD as the repository's head only when every other path that moved since the stored head is one the index does not carry. It read those paths from `git diff --name-only` with git's default rename detection, which lists only a rename's NEW path. An indexed `beta.py` renamed to `beta.py.bak` (a name the indexer does not take) dropped out of the answer, so refreshing another file advanced the head and `repo_is_stale` read false while the index still served `beta.py`. The diff now passes `--no-renames`, as `cli/git_hook.py` already does, so both sides of a rename are listed (L-407).
+
 ## [1.108.536] - 2026-12-10 - a summary cut off at the output limit is retried, never kept
 
 ### Fixed - a summary cut off at the output limit is retried, never kept

@@ -215,6 +215,25 @@ class TestUnknownIsNeverProof:
         assert repo.stored_head() != repo.live_head()
         assert repo.repo_is_stale() is True
 
+    def test_a_carried_file_renamed_off_the_index_blocks_the_advance(self, repo):
+        """L-407: with rename detection on (git's default ``diff.renames``) a
+        rename lists only its NEW path. ``beta.py`` renamed to a name the indexer
+        would not take dropped out of the changed set, so the head advanced while
+        the index still serves ``beta.py``. ``--no-renames`` lists both sides."""
+        _git(repo.path, "config", "diff.renames", "true")
+        (repo.path / "alpha.py").write_text("def alpha_v2():\n    return 2\n")
+        _git(repo.path, "mv", "beta.py", "beta.py.bak")
+        _git(repo.path, "add", "-A")
+        _git(repo.path, "commit", "-q", "-m", "B")
+
+        repo.refresh("alpha.py")
+
+        assert repo.stored_head() != repo.live_head(), (
+            "refreshing alpha.py advanced the head over beta.py, which the "
+            "index still carries though the commit renamed it away"
+        )
+        assert repo.repo_is_stale() is True
+
     def test_an_unanswerable_diff_does_not_advance(self, repo, monkeypatch):
         (repo.path / "alpha.py").write_text("def alpha_v2():\n    return 2\n")
         _git(repo.path, "add", "-A")
