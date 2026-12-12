@@ -1,6 +1,12 @@
 {
-  "current": "1.108.536",
+  "current": "1.108.537",
   "entries": [
+    {
+      "version": "1.108.537",
+      "date": "2026-12-12",
+      "title": "a renamed file keeps a single-file refresh from advancing the head",
+      "summary": "A single-file refresh no longer records the live HEAD as the index's head when an indexed file was renamed to a name the indexer does not take. Git listed only the new name, so the old file dropped out of the check and the index read current while it still served the old file. Found and fixed by @HeyImBG (#1731)."
+    },
     {
       "version": "1.108.536",
       "date": "2026-12-10",
