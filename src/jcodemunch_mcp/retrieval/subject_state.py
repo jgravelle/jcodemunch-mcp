@@ -52,27 +52,25 @@ def _clear_tree_cache() -> None:
 
 
 def _parse_porcelain(raw: bytes) -> tuple:
-    """Repo-relative paths from ``git status --porcelain`` output.
+    """Repo-relative paths from ``git status --porcelain -z`` output.
 
-    A rename reports ``R  old -> new``; the NEW path is the one that exists in
-    the tree, and it is the one a search would have had to see. Quoted paths
-    (spaces, non-ASCII) are unquoted so they compare against index paths.
+    Each entry is ``XY path`` ending in NUL. A rename or copy is followed by one
+    more NUL-terminated field, the OLD path; the new path is the one that exists
+    in the tree, and it is the one a search would have had to see. With ``-z``
+    git prints every path verbatim, so a non-ASCII name (``core.quotePath``
+    C-quotes it otherwise) compares against index paths as it is.
     """
     paths: list[str] = []
-    for line in raw.decode("utf-8", errors="replace").splitlines():
-        if len(line) < 4:
+    fields = raw.decode("utf-8", errors="replace").split("\0")
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
             continue
-        entry = line[3:]
-        if " -> " in entry:
-            entry = entry.split(" -> ", 1)[1]
-        entry = entry.strip()
-        if entry.startswith('"') and entry.endswith('"') and len(entry) > 1:
-            try:
-                entry = entry[1:-1].encode().decode("unicode_escape")
-            except (UnicodeDecodeError, ValueError):
-                entry = entry[1:-1]
-        if entry:
-            paths.append(entry.replace("\\", "/"))
+        if "R" in entry[:2] or "C" in entry[:2]:
+            i += 1  # the old path of a rename or copy
+        paths.append(entry[3:].replace("\\", "/"))
     return tuple(paths)
 
 
@@ -123,7 +121,7 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
                 lead = prefix.stdout.decode("utf-8", errors="replace").strip()
                 _prefix_cache[source_root] = lead
         out = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=normal", "--", "."],
+            ["git", "status", "--porcelain", "-z", "--untracked-files=normal", "--", "."],
             cwd=source_root,
             capture_output=True,
             timeout=10,

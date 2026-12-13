@@ -49,21 +49,25 @@ def test_a_glob_matches_the_path_and_the_basename():
 # --- porcelain parsing -------------------------------------------------------
 
 def test_a_rename_reports_the_path_that_now_exists():
-    """The new path is what a scan would have had to see."""
-    assert subj._parse_porcelain(b"R  old/a.py -> new/b.py\n") == ("new/b.py",)
+    """The new path is what a scan would have had to see.
+
+    With ``-z`` a rename is ``R  new`` then the old path as its own field.
+    """
+    assert subj._parse_porcelain(b"R  new/b.py\0old/a.py\0") == ("new/b.py",)
 
 
 def test_untracked_and_modified_and_deleted_all_count():
-    raw = b"?? new.py\n M mod.py\n D gone.py\n"
+    raw = b"?? new.py\0 M mod.py\0 D gone.py\0"
     assert subj._parse_porcelain(raw) == ("new.py", "mod.py", "gone.py")
 
 
-def test_a_quoted_path_is_unquoted_so_it_compares_against_index_paths():
-    assert subj._parse_porcelain(b'?? "src/has space.py"\n') == ("src/has space.py",)
+def test_a_path_with_a_space_arrives_verbatim_so_it_compares_against_index_paths():
+    """``-z`` never quotes, so the parser has nothing to unquote."""
+    assert subj._parse_porcelain(b"?? src/has space.py\0") == ("src/has space.py",)
 
 
 def test_backslashes_are_normalised():
-    assert subj._parse_porcelain(b"?? src\\win.py\n") == ("src/win.py",)
+    assert subj._parse_porcelain(b"?? src\\win.py\0") == ("src/win.py",)
 
 
 # --- the five states ---------------------------------------------------------
