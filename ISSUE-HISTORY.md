@@ -3836,3 +3836,9 @@ The 1.108.534 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.535 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.535):** **a Python move plan writes imports that work as written**: a Python `plan_refactoring` move reads imports with `ast`, so every importer still works when the plan is applied as written; planning is somewhat slower. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-13, release 1.108.539)
+
+The 1.108.536 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.536):** **a summary cut off at the output limit is retried, never kept** (#1721, @BaGRoS): a cut-off answer is retried once with twice the budget, thinking off on Anthropic endpoints; a run still cut off logs it. Full text: `CHANGELOG.md`.

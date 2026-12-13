@@ -1,6 +1,12 @@
 {
-  "current": "1.108.538",
+  "current": "1.108.539",
   "entries": [
+    {
+      "version": "1.108.539",
+      "date": "2026-12-13",
+      "title": "a group contract whose churn was never measured is no longer scored stable",
+      "summary": "A group contract whose churn could not be measured (a failed or missing git history, a folder that is not a git repository, or an index with no working tree) no longer gets the most stable score there is. Its stability_score is now null, with the reason named beside it; a shallow history that does not cover the window is reported the same way."
+    },
     {
       "version": "1.108.538",
       "date": "2026-12-13",

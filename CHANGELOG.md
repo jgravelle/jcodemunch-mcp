@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.539] - 2026-12-13 - a group contract whose churn was never measured is no longer scored stable
+
 ### Fixed - a group contract whose churn was never measured is no longer scored stable
 
 `get_group_contracts` scored each contract's `stability_score` from `get_churn_rate`'s `commits`. Every refusal that tool returns carries no `commits`: a failed `git log` (`git_history_unavailable`), a folder that is not a git repository, git missing from `PATH`, a repo indexed with `index_repo`, which has no working tree. The contract read each one as zero commits and published `stability_score: 1.0`, the most stable score there is, so a refusal became the strongest claim the field makes. A history that does not reach back over the window (a shallow clone) gave a floor of commits, which can only make a contract look more stable than it is.
