@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.539](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.539)** (2026-12-13) — a group contract whose churn was never measured is no longer scored stable
 - **[v1.108.538](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.538)** (2026-12-13) — a dirty non-ASCII file the index already re-read no longer refuses absence
 - **[v1.108.537](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.537)** (2026-12-12) — a renamed file keeps a single-file refresh from advancing the head
-- **[v1.108.536](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.536)** (2026-12-10) — a summary cut off at the output limit is retried, never kept
 <!-- WHATSNEW:END -->
 
 ---
