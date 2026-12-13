@@ -8,6 +8,10 @@
 
 Now an unmeasured churn sets `stability_score` and `churn_commits_window` to `null` and names the reason in `churn_unmeasured` (`git_history_unavailable`, `churn_unavailable`, `churn_lookup_failed` or `history_incomplete`). The response counts those contracts in `churn_unmeasured_count`, which is absent when every contract was measured. A measured count of zero still scores 1.0 (L-398).
 
+### Fixed - a dirty non-ASCII file the index already re-read no longer refuses absence
+
+A zero-result scan asks `git status --porcelain` which uncommitted files sit in its scope, and refuses the absence claim when one of them is not in the index at its current content. The status was read without `-z`, so with the default `core.quotePath` a non-ASCII name arrived C-quoted (`"caf\303\251.py"`), and `_parse_porcelain` unquoted it with `unicode_escape`, which yields `cafÃ©.py`. No index holds that name, so an edited `café.py` the watcher had already re-indexed counted as unreflected, every zero-result scan in its scope read "Absence is NOT proven; re-index", and re-indexing could not clear it. The status is now read with `-z`, so the paths arrive verbatim (L-65).
+
 ## [1.108.537] - 2026-12-12 - a renamed file keeps a single-file refresh from advancing the head
 
 ### Fixed - a single-file refresh no longer advances the head over a renamed file
