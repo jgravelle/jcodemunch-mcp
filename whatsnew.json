@@ -1,6 +1,12 @@
 {
-  "current": "1.108.537",
+  "current": "1.108.538",
   "entries": [
+    {
+      "version": "1.108.538",
+      "date": "2026-12-13",
+      "title": "a dirty non-ASCII file the index already re-read no longer refuses absence",
+      "summary": "A scan that finds nothing no longer refuses to call the result absent because of an edited file with a non-ASCII name that the index has already re-read. Git quoted that name, the quoted form matched no indexed path, and re-indexing could not clear the refusal. Found and fixed by @HeyImBG."
+    },
     {
       "version": "1.108.537",
       "date": "2026-12-12",
