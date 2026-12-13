@@ -2,15 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed - a dirty non-ASCII file the index already re-read no longer refuses absence
+
+A zero-result scan asks `git status --porcelain` which uncommitted files sit in its scope, and refuses the absence claim when one of them is not in the index at its current content. The status was read without `-z`, so with the default `core.quotePath` a non-ASCII name arrived C-quoted (`"caf\303\251.py"`), and `_parse_porcelain` unquoted it with `unicode_escape`, which yields `cafÃ©.py`. No index holds that name, so an edited `café.py` the watcher had already re-indexed counted as unreflected, every zero-result scan in its scope read "Absence is NOT proven; re-index", and re-indexing could not clear it. The status is now read with `-z`, so the paths arrive verbatim (L-65).
+
 ## [1.108.537] - 2026-12-12 - a renamed file keeps a single-file refresh from advancing the head
 
 ### Fixed - a single-file refresh no longer advances the head over a renamed file
 
 `index_file` records the live HEAD as the repository's head only when every other path that moved since the stored head is one the index does not carry. It read those paths from `git diff --name-only` with git's default rename detection, which lists only a rename's NEW path. An indexed `beta.py` renamed to `beta.py.bak` (a name the indexer does not take) dropped out of the answer, so refreshing another file advanced the head and `repo_is_stale` read false while the index still served `beta.py`. The diff now passes `--no-renames`, as `cli/git_hook.py` already does, so both sides of a rename are listed. Found and fixed by @HeyImBG (#1731, L-407).
-
-### Fixed - a dirty non-ASCII file the index already re-read no longer refuses absence
-
-A zero-result scan asks `git status --porcelain` which uncommitted files sit in its scope, and refuses the absence claim when one of them is not in the index at its current content. The status was read without `-z`, so with the default `core.quotePath` a non-ASCII name arrived C-quoted (`"caf\303\251.py"`), and `_parse_porcelain` unquoted it with `unicode_escape`, which yields `cafÃ©.py`. No index holds that name, so an edited `café.py` the watcher had already re-indexed counted as unreflected, every zero-result scan in its scope read "Absence is NOT proven; re-index", and re-indexing could not clear it. The status is now read with `-z`, so the paths arrive verbatim (L-65).
 
 ## [1.108.536] - 2026-12-10 - a summary cut off at the output limit is retried, never kept
 
