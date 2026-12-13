@@ -210,3 +210,64 @@ def get_impact_preview(
         )
 
     return result
+
+
+def _keep_first(result: dict, n: int) -> dict:
+    """``result`` with its affected-symbol lists cut to the walk's first ``n`` rows.
+
+    The walk appends a caller only after the symbol it calls, so the first
+    ``n`` rows are closed under ``call_chain``: every id a kept chain names is
+    kept too. ``affected_symbol_count`` and ``affected_files`` keep describing
+    the whole walk; ``affected_symbols_total`` / ``affected_symbols_truncated``
+    say the lists are a prefix of it.
+    """
+    full = result["affected_symbols"]
+    kept = full[:n]
+    kept_ids = {s["id"] for s in kept}
+    out: dict = {}
+    for key, value in result.items():
+        if key == "affected_symbols":
+            value = kept
+        elif key == "affected_by_file":
+            value = {
+                f: [s for s in rows if s["id"] in kept_ids]
+                for f, rows in value.items()
+            }
+            value = {f: rows for f, rows in value.items() if rows}
+        elif key == "call_chains":
+            value = [c for c in value if c["symbol_id"] in kept_ids]
+        out[key] = value
+        if key == "affected_symbol_count":
+            out["affected_symbols_total"] = len(full)
+            out["affected_symbols_truncated"] = True
+    if "affected_symbols_total" not in out:
+        out["affected_symbols_total"] = len(full)
+        out["affected_symbols_truncated"] = True
+    return out
+
+
+def fit_to_response_limit(result, render, limit: int):
+    """Cut a reply that would exceed the single-response limit to what fits (L-412).
+
+    ``render`` turns a result into the exact text the dispatcher would serve, so
+    the size compared here is the size the limit would refuse. A reply that
+    renders within ``limit`` is returned as the SAME object, so it is served
+    byte for byte as before; the cut engages only where the whole reply used to
+    be refused. ``limit <= 0`` means uncapped. When not even an empty list fits,
+    the original is returned and the dispatcher's refusal stands.
+    """
+    if limit <= 0 or not isinstance(result, dict) or "error" in result:
+        return result
+    rows = result.get("affected_symbols")
+    if not isinstance(rows, list) or not rows:
+        return result
+    size = len(render(result).encode("utf-8"))
+    if size <= limit:
+        return result
+    n = min(len(rows) - 1, int(len(rows) * limit / size))
+    while n >= 0:
+        candidate = _keep_first(result, n)
+        if len(render(candidate).encode("utf-8")) <= limit:
+            return candidate
+        n = min(n - 1, int(n * 0.9))
+    return result
