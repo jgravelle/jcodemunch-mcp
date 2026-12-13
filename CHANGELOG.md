@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
+## [1.108.538] - 2026-12-13 - a dirty non-ASCII file the index already re-read no longer refuses absence
+
 ### Fixed - a dirty non-ASCII file the index already re-read no longer refuses absence
 
-A zero-result scan asks `git status --porcelain` which uncommitted files sit in its scope, and refuses the absence claim when one of them is not in the index at its current content. The status was read without `-z`, so with the default `core.quotePath` a non-ASCII name arrived C-quoted (`"caf\303\251.py"`), and `_parse_porcelain` unquoted it with `unicode_escape`, which yields `cafÃ©.py`. No index holds that name, so an edited `café.py` the watcher had already re-indexed counted as unreflected, every zero-result scan in its scope read "Absence is NOT proven; re-index", and re-indexing could not clear it. The status is now read with `-z`, so the paths arrive verbatim (L-65).
+A zero-result scan asks `git status --porcelain` which uncommitted files sit in its scope, and refuses the absence claim when one of them is not in the index at its current content. The status was read without `-z`, so with the default `core.quotePath` a non-ASCII name arrived C-quoted (`"caf\303\251.py"`), and `_parse_porcelain` unquoted it with `unicode_escape`, which yields `cafÃ©.py`. No index holds that name, so an edited `café.py` the watcher had already re-indexed counted as unreflected, every zero-result scan in its scope read "Absence is NOT proven; re-index", and re-indexing could not clear it. The status is now read with `-z`, so the paths arrive verbatim. Found and fixed by @HeyImBG (#1732, L-65).
 
 ## [1.108.537] - 2026-12-12 - a renamed file keeps a single-file refresh from advancing the head
 

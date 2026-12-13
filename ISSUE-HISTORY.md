@@ -3830,3 +3830,9 @@ The 1.108.533 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.534 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.534):** **models that reject temperature now get summaries** (#1722, #1723, @BaGRoS): a summarizer request refused for carrying `temperature` is retried once without it, the model is remembered only after that retry succeeds, and default installs see no change (`summarizer_temperature`, `null` never sends one). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-13, release 1.108.538)
+
+The 1.108.535 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.535):** **a Python move plan writes imports that work as written**: a Python `plan_refactoring` move reads imports with `ast`, so every importer still works when the plan is applied as written; planning is somewhat slower. Full text: `CHANGELOG.md`.
