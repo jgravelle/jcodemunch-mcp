@@ -294,7 +294,13 @@ class TestGroupContractsMetadata:
         assert "error" not in result
         for c in result["contracts"]:
             assert "stability_score" in c
-            assert 0.0 <= c["stability_score"] <= 1.0
+            # (L-398) This fixture is not a git repository, so churn is
+            # unmeasured and the score is withheld, never read as 1.0.
+            if c.get("churn_unmeasured"):
+                assert c["stability_score"] is None
+                assert c["churn_commits_window"] is None
+            else:
+                assert 0.0 <= c["stability_score"] <= 1.0
 
     def test_verdict_counts_present(self, tmp_path):
         provider, a, b, store = _build_group(tmp_path)

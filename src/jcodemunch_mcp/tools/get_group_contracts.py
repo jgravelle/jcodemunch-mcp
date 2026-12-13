@@ -19,6 +19,7 @@ Pairs with ``get_cross_repo_map`` — that gives the repo-level dep graph;
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Optional
 
@@ -92,19 +93,54 @@ def _normalize_repo_id(target: str, all_repos_raw: list[dict]) -> Optional[str]:
 def _churn_for_symbol(
     store: IndexStore, owner: str, name: str, file_path: str, since_days: int,
     storage_path: Optional[str],
-) -> int:
-    """Best-effort churn = commit count for the file over the window."""
+) -> tuple[Optional[int], Optional[str]]:
+    """Commit count for the file over the window, or ``(None, reason)``.
+
+    ⚠⚠ (L-398) A refusal is not a zero. Every error body ``get_churn_rate``
+    returns carries no ``commits``, and reading it as ``0`` published the
+    contract at ``stability_score: 1.0``. A history that does not reach back
+    over the window gives a floor, not a count, and a floor of commits makes
+    stability look better than it is, so it is withheld as well.
+    """
     try:
         from .get_churn_rate import get_churn_rate  # noqa: PLC0415
         out = get_churn_rate(
             f"{owner}/{name}", target=file_path, days=since_days,
             storage_path=storage_path,
         )
-        return int(out.get("commits", 0) or 0)
     except Exception as exc:  # noqa: BLE001
         logger.debug("get_group_contracts: churn lookup failed for %s/%s:%s: %s",
                      owner, name, file_path, exc, exc_info=True)
-        return 0
+        return None, "churn_lookup_failed"
+    if not isinstance(out, dict) or "error" in out or not isinstance(out.get("commits"), int):
+        code = out.get("error_code") if isinstance(out, dict) else None
+        return None, code or "churn_unavailable"
+    history = out.get("git_history")
+    if isinstance(history, dict) and history.get("complete") is not True:
+        return None, "history_incomplete"
+    return out["commits"], None
+
+
+def _churn_fields(churn: Optional[int], reason: Optional[str], churn_days: int) -> dict:
+    """The record's churn and stability fields; both are null when unmeasured."""
+    if churn is None:
+        return {
+            "stability_score": None,
+            "churn_commits_window": None,
+            "churn_window_days": churn_days,
+            "churn_unmeasured": reason or "churn_unavailable",
+        }
+    # Stability: 1.0 = unchanged, drops as churn rises (log-scaled).
+    # 0 commits → 1.0; 1 → 0.79; 5 → 0.46; 20+ → floor 0.10.
+    if churn <= 0:
+        stability = 1.0
+    else:
+        stability = max(0.10, 1.0 - 0.30 * math.log1p(churn))
+    return {
+        "stability_score": round(stability, 3),
+        "churn_commits_window": churn,
+        "churn_window_days": churn_days,
+    }
 
 
 def _last_breaking_change(symbol_id: str, owner: str, name: str, storage_path: Optional[str]) -> Optional[str]:
@@ -351,14 +387,8 @@ def get_group_contracts(
         verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
 
         owner, name = exporting_repo_id.split("/", 1)
-        churn = _churn_for_symbol(store, owner, name, file_path, churn_days, storage_path)
-        # Stability: 1.0 = unchanged, drops as churn rises (log-scaled).
-        # 0 commits → 1.0; 1 → 0.85; 5 → 0.65; 20 → 0.40; 50+ → 0.20-ish.
-        if churn <= 0:
-            stability = 1.0
-        else:
-            import math  # noqa: PLC0415
-            stability = max(0.10, 1.0 - 0.30 * math.log1p(churn))
+        churn, churn_reason = _churn_for_symbol(
+            store, owner, name, file_path, churn_days, storage_path)
 
         last_break = _last_breaking_change(symbol_id, owner, name, storage_path)
         runtime_hits = _runtime_hits_for(store, owner, name, symbol_id)
@@ -374,9 +404,7 @@ def get_group_contracts(
             "importer_count": len(external_repos),
             "importing_repos": sorted(external_repos),
             "specifier_roots": sorted(specifier_roots.get((exporting_repo_id, sym_name), [])),
-            "stability_score": round(stability, 3),
-            "churn_commits_window": churn,
-            "churn_window_days": churn_days,
+            **_churn_fields(churn, churn_reason, churn_days),
         }
         if last_break:
             record["last_breaking_change"] = last_break
@@ -400,12 +428,8 @@ def get_group_contracts(
                 seen_symbol_ids.add(symbol_id)
                 owner, name = rid.split("/", 1)
                 file_path = sym.get("file", "")
-                churn = _churn_for_symbol(store, owner, name, file_path, churn_days, storage_path)
-                if churn <= 0:
-                    stability = 1.0
-                else:
-                    import math  # noqa: PLC0415
-                    stability = max(0.10, 1.0 - 0.30 * math.log1p(churn))
+                churn, churn_reason = _churn_for_symbol(
+                    store, owner, name, file_path, churn_days, storage_path)
                 verdict_counts["dead_contract"] += 1
                 contracts_out.append({
                     "symbol_id": symbol_id,
@@ -418,9 +442,7 @@ def get_group_contracts(
                     "importer_count": 0,
                     "importing_repos": [],
                     "specifier_roots": [],
-                    "stability_score": round(stability, 3),
-                    "churn_commits_window": churn,
-                    "churn_window_days": churn_days,
+                    **_churn_fields(churn, churn_reason, churn_days),
                 })
 
     # Rank by impact: importer_count × (1 + log1p(runtime_hits or 0)) when runtime
@@ -430,14 +452,21 @@ def get_group_contracts(
         importer_imp = int(rec.get("importer_count", 0))
         rh_bonus = 0.0
         if rh > 0:
-            import math  # noqa: PLC0415
             rh_bonus = math.log1p(rh) * 0.5
         # Higher-risk verdicts (leaky/skew) get a small boost so they surface.
         verdict_boost = 1.0 if rec["verdict"] in {"leaky_internal", "version_skew"} else 0.0
+        # (L-398) An unmeasured churn sorts after every measured one of the
+        # same impact; reading it as zero churn would rank it most stable.
+        churn = rec.get("churn_commits_window")
         return (importer_imp + rh_bonus + verdict_boost,
-                -int(rec.get("churn_commits_window", 0)))
+                churn is not None,
+                -int(churn or 0))
 
     contracts_out.sort(key=_impact, reverse=True)
+    # ⚠ (L-398) Counted over every contract, before the page is cut, the same
+    # set `verdict_counts` describes (#559: a count taken after the cut
+    # describes the page).
+    unmeasured = sum(1 for rec in contracts_out if rec.get("churn_unmeasured"))
     contracts_out = contracts_out[:max_contracts]
 
     # Token-pack: each record ≈ 70 tokens worst case; budget-cap conservatively.
@@ -477,6 +506,8 @@ def get_group_contracts(
             **cost_avoided(tokens_saved, total_saved),
         },
     }
+    if unmeasured:
+        result["churn_unmeasured_count"] = unmeasured
     if unresolved:
         result["unresolved_repos"] = unresolved
     return result
