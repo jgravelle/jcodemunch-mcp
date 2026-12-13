@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed - a group contract whose churn was never measured is no longer scored stable
+
+`get_group_contracts` scored each contract's `stability_score` from `get_churn_rate`'s `commits`. Every refusal that tool returns carries no `commits`: a failed `git log` (`git_history_unavailable`), a folder that is not a git repository, git missing from `PATH`, a repo indexed with `index_repo`, which has no working tree. The contract read each one as zero commits and published `stability_score: 1.0`, the most stable score there is, so a refusal became the strongest claim the field makes. A history that does not reach back over the window (a shallow clone) gave a floor of commits, which can only make a contract look more stable than it is.
+
+Now an unmeasured churn sets `stability_score` and `churn_commits_window` to `null` and names the reason in `churn_unmeasured` (`git_history_unavailable`, `churn_unavailable`, `churn_lookup_failed` or `history_incomplete`). The response counts those contracts in `churn_unmeasured_count`, which is absent when every contract was measured. A measured count of zero still scores 1.0 (L-398).
+
 ## [1.108.538] - 2026-12-13 - a dirty non-ASCII file the index already re-read no longer refuses absence
 
 ### Fixed - a dirty non-ASCII file the index already re-read no longer refuses absence
