@@ -1,48 +1,48 @@
 {
   "schema": "jcm-harness-result/v1",
-  "date": "2026-11-30T02:21:47",
+  "date": "2026-12-14T00:09:51",
   "env": {
     "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
     "python": "3.12.16",
     "cpus": 4,
     "runner": "github",
-    "commit": "b97511a3"
+    "commit": "98c61a9f"
   },
   "tiers": {
     "bench": {
-      "seconds": 62.94,
+      "seconds": 62.88,
       "ok": true
     }
   },
   "artifacts": {
     "replay_gate": {
       "rc": 0,
-      "seconds": 3.44,
-      "tail": "  \"predicted_count\": 10.0,\n  \"mrr\": 1.0\n}"
+      "seconds": 3.4,
+      "tail": "  \"relevant_count\": 1.0,\n  \"predicted_count\": 10.0\n}"
     },
     "route_recall_human": {
       "rc": 0,
-      "seconds": 2.18,
+      "seconds": 2.15,
       "tail": "  relate     n=11  route  81.8%   menu  90.9%\n  shape      n= 8  route 100.0%   menu  87.5%\n  transform  n= 3  route 100.0%   menu 100.0%"
     },
     "route_recall_holdout": {
       "rc": 0,
-      "seconds": 0.98,
+      "seconds": 0.97,
       "tail": "  relate     n= 7  route  57.1%   menu  28.6%\n  shape      n= 8  route  87.5%   menu  37.5%\n  transform  n= 3  route  33.3%   menu   0.0%"
     },
     "route_emitted": {
       "rc": 0,
-      "seconds": 0.77,
+      "seconds": 0.75,
       "tail": "    \"1967c6f1-c155-5c52-a158-82165b3eb5c2\"\n  ]\n}"
     },
     "schema_baseline_live": {
       "rc": 0,
-      "seconds": 1.53,
-      "tail": "  get_signal_chains                     490   2.0%\n  get_parity_map                        480   2.0%\n  get_endpoint_impact                   439   1.8%"
+      "seconds": 1.17,
+      "tail": "  get_signal_chains                     490   2.0%\n  get_parity_map                        480   2.0%\n  get_group_contracts                   470   1.9%"
     },
     "tier_switch": {
       "rc": 0,
-      "seconds": 0.68,
+      "seconds": 0.66,
       "tail": "   25,000\n   50,000\n  100,000"
     },
     "goldset": {
@@ -52,53 +52,53 @@
     },
     "description_smells": {
       "rc": 0,
-      "seconds": 0.12,
+      "seconds": 0.11,
       "tail": "   Opaque Parameters                3/194 (  1.5%)\n   Underspecified or Incomplete     0/194 (  0.0%)\n   Exemplar Issues                  0/194 (  0.0%)"
     },
     "self_latency": {
       "schema": "jcm-self-latency/v1",
       "n": 20,
       "warm_n": 40,
-      "date": "2026-11-30T02:22:20",
-      "commit": "b97511a3",
-      "corpus_sha256": "47f03c4c61c40242eb12f676726cabb5bf98c5b5b7e11d7bb5e867139a1af8aa",
+      "date": "2026-12-14T00:10:24",
+      "commit": "98c61a9f",
+      "corpus_sha256": "e22efab54cecad34708fba392e2649803cc6137daaa0339bb023fc6bef395fe5",
       "env": {
         "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
         "python": "3.12.16",
         "cpus": 4
       },
-      "index.cold_self_seconds": 5.747,
+      "index.cold_self_seconds": 5.855,
       "index.cold_runs": [
-        5.744,
-        5.747,
-        5.795
+        5.855,
+        5.85,
+        5.88
       ],
-      "files": 326,
-      "symbols": 5840,
-      "repo": "local/corpus-3f0637a1",
-      "index.one_file_reindex_ms": 128.4,
-      "index.one_file_reindex_p95_ms": 143.4,
-      "index.cold_over_one_file_ratio": 44.8,
-      "latency.search_symbols_cold_ms": 670.0,
-      "latency.search_text_cold_ms": 99.1,
-      "latency.get_symbol_source_cold_ms": 7.3,
-      "latency.get_file_outline_cold_ms": 3.0,
-      "latency.search_symbols_warm_p95_ms": 15.3,
-      "latency.search_symbols_warm_median_ms": 0.4,
+      "files": 328,
+      "symbols": 5975,
+      "repo": "local/corpus-168b24ad",
+      "index.one_file_reindex_ms": 126.5,
+      "index.one_file_reindex_p95_ms": 140.2,
+      "index.cold_over_one_file_ratio": 46.3,
+      "latency.search_symbols_cold_ms": 660.6,
+      "latency.search_text_cold_ms": 94.1,
+      "latency.get_symbol_source_cold_ms": 5.2,
+      "latency.get_file_outline_cold_ms": 2.0,
+      "latency.search_symbols_warm_p95_ms": 11.4,
+      "latency.search_symbols_warm_median_ms": 0.3,
       "latency.search_symbols_resampled": false,
-      "latency.search_text_warm_p95_ms": 108.6,
-      "latency.search_text_warm_median_ms": 49.8,
+      "latency.search_text_warm_p95_ms": 93.7,
+      "latency.search_text_warm_median_ms": 49.1,
       "latency.search_text_resampled": false,
       "latency.get_symbol_source_warm_p95_ms": 2.0,
       "latency.get_symbol_source_warm_median_ms": 1.2,
       "latency.get_symbol_source_resampled": false,
       "latency.get_file_outline_warm_p95_ms": 2.6,
-      "latency.get_file_outline_warm_median_ms": 1.8,
+      "latency.get_file_outline_warm_median_ms": 1.7,
       "latency.get_file_outline_resampled": false
     },
     "token_benchmark": {
       "rc": 0,
-      "seconds": 5.69,
+      "seconds": 5.58,
       "tail": "token.grand_ratio_vs_grep                crit 2   floor >= 20.0         observed 40.41        PASS\ntoken.per_repo_rise_max                  crit 2   floor <= 0.1          observed 0.0          PASS   per repo: {'expressjs/express': 0.0, 'fastapi/fastapi': -0.0157, 'gin-gonic/gin': 0.0}\nLicense: free for personal and other non-commercial use. Work use at a for-profit company, or for client or paid work, needs a license, paid once, that includes every 1.x update: https://jcodemunch.com/buying.php?utm_source=cli&utm_medium=notice&utm_campaign=license-notice"
     }
   }
