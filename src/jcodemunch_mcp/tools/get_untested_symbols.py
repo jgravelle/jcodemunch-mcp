@@ -65,7 +65,10 @@ def _python_code_names(content: str) -> Optional[set[str]]:
     at_line_start = True
     try:
         for tok in tokenize.generate_tokens(io.StringIO(content).readline):
-            if tok.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+            if tok.type in (tokenize.NEWLINE, tokenize.ENDMARKER) or (
+                tok.type == tokenize.OP and tok.string == ";"
+            ):
+                # A statement ends at a newline or at `;`, so `import a; a()` uses `a`.
                 in_import, at_line_start = False, True
                 continue
             if tok.type in (tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
@@ -80,12 +83,38 @@ def _python_code_names(content: str) -> Optional[set[str]]:
     return names
 
 
+_OPENERS = "{(["
+_CLOSERS = "})]"
+
+
+def _bracket_balance(line: str) -> int:
+    return sum(line.count(c) for c in _OPENERS) - sum(line.count(c) for c in _CLOSERS)
+
+
+def _lines_outside_imports(content: str):
+    """Every line that is not part of an import statement.
+
+    An import can span lines (`import {\n  a,\n  b,\n} from './m'`, a Rust
+    `use a::{...}`, a Go `import (...)`): a line that opens an import with an
+    unclosed bracket carries the import on to the line that closes it, so the
+    names listed on the lines between are not read as uses.
+    """
+    depth = 0
+    for line in content.splitlines():
+        if depth > 0:
+            depth = max(depth + _bracket_balance(line), 0)
+            continue
+        if _IMPORT_LINE_RE.match(line):
+            depth = max(_bracket_balance(line), 0)
+            continue
+        yield line
+
+
 def _named_outside_imports(content: str, names: set[str]) -> bool:
-    """Whether any of *names* appears as a word on a line that is not an import."""
+    """Whether any of *names* appears as a word outside an import statement."""
     return any(
         _word_match(line, name)
-        for line in content.splitlines()
-        if not _IMPORT_LINE_RE.match(line)
+        for line in _lines_outside_imports(content)
         for name in names
     )
 

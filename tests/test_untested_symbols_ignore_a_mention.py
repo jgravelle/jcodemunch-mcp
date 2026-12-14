@@ -13,7 +13,9 @@ code token outside an import statement, so a comment, a string or a docstring
 is not a reference, while a call, a property read or a function put in a list
 still is. A call-only reading (the collector #1682 uses) was tried first and
 turned used properties and parametrized functions untested. Any other
-language is matched as text on every line except its imports.
+language is matched as text outside its import statements, including an
+import that spans lines (`import {\n  a,\n} from './m'`), which carries on to
+the line that closes its bracket.
 """
 
 from __future__ import annotations
@@ -198,3 +200,47 @@ def test_python_references_that_are_not_calls_still_reach(tmp_path):
     for used in ("size", "reader_a", "reader_b", "saved"):
         assert used not in untested, (used, untested)
     assert untested.get("docstring_only") == "imported_not_called", untested
+
+
+# --- an import written over several lines (review round 2) ------------------
+
+
+def test_outside_imports_carries_a_multi_line_import():
+    text = (
+        "import {\n"
+        "  used,\n"
+        "  onlyImp,\n"
+        "} from './m'\n"
+        "use app::{\n"
+        "    helper,\n"
+        "};\n"
+        "test('u', () => { used() })\n"
+    )
+    assert not gus._named_outside_imports(text, {"onlyImp"})
+    assert not gus._named_outside_imports(text, {"helper"})
+    assert gus._named_outside_imports(text, {"used"})
+
+
+def test_js_multi_line_import_does_not_reach(tmp_path):
+    repo, store = _repo(tmp_path, {
+        "src/m.js": (
+            "export function used() { return 1 }\n"
+            "export function onlyImp() { return 2 }\n"
+        ),
+        "src/m.test.js": (
+            "import {\n"
+            "  used,\n"
+            "  onlyImp,\n"
+            "} from './m'\n"
+            "test('u', () => { expect(used()).toBe(1) })\n"
+        ),
+    })
+    untested = _untested(repo, store)
+    assert "used" not in untested, untested
+    assert untested.get("onlyImp") == "imported_not_called", untested
+
+
+def test_python_statement_after_a_semicolon_is_not_an_import():
+    names = gus._python_code_names("from pkg.m import a, b; y = a()\n")
+    assert "a" in names
+    assert "b" not in names
