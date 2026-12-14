@@ -38,9 +38,14 @@ def git_log_meta_format(fields: str) -> str:
     """``--format`` that frames each commit's ``fields`` for :func:`parse_commits_with_meta`.
 
     ``fields`` is a ``git log`` placeholder string. It may hold newlines (``%b``)
-    but never NUL, which git cannot put in a commit message.
+    but never NUL, which git cannot put in a commit message. It must render
+    non-empty for every commit, so include ``%H`` or another always-present
+    placeholder: an empty metadata field reads as a commit boundary, and the
+    first path would then be taken for the metadata.
     """
-    return f"--format=format:%x00{fields}%x00"
+    # The `format:` prefix stays a literal, so git can never read this as a
+    # format NAME whatever `fields` holds (the #667 shape).
+    return "--format=format:%x00" + fields + "%x00"
 
 
 def _decode_path(field: bytes) -> str:
