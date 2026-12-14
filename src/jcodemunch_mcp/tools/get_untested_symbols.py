@@ -12,9 +12,9 @@ from typing import Optional
 from .. import path_glob
 from ..parser import get_language_for_path
 from ..storage import IndexStore
-from ..parser.imports import resolve_specifier
+from ..parser.imports import extract_imports, resolve_specifier
 from ._utils import index_status_to_tool_error, resolve_repo
-from ._call_graph import _word_match
+from ..word_rule import word_pattern
 from .find_dead_code import _is_test_file
 
 logger = logging.getLogger(__name__)
@@ -43,19 +43,17 @@ def _test_files_that_import(file_path: str, rev: dict[str, list[str]]) -> list[s
     return [f for f in rev.get(file_path, []) if _is_test_file(f)]
 
 
-# A line that only brings a name into scope. Naming a function there is not
-# using it (L-397), whatever the language.
-_IMPORT_LINE_RE = re.compile(
-    r"^\s*(?:import\b|from\s+\S+\s+import\b|use\b|using\b|#\s*include\b|require\b|"
-    r"(?:const|let|var)\s+.*=\s*require\s*\(|export\s+(?:\*|\{)[^;]*\bfrom\b)"
-)
-
 # Languages read by their own tokenizer: a name counts only as a code token
 # outside an import statement, so a comment, a string or a docstring that
 # names a function is not a reference to it. A property read, a function put
 # in a list or saved for later is still a reference, which a call-only reading
 # would miss.
 _TOKEN_READ_LANGUAGES = frozenset({"python"})
+
+
+_FSTRING_RE = re.compile(r"^[rRbBuU]*[fF][rRbBuU]*['\"]")
+_FSTRING_FIELD_RE = re.compile(r"\{([^{}]*)\}")
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*")
 
 
 def _python_code_names(content: str) -> Optional[set[str]]:
@@ -78,45 +76,144 @@ def _python_code_names(content: str) -> Optional[set[str]]:
                 in_import = tok.type == tokenize.NAME and tok.string in ("import", "from")
             if tok.type == tokenize.NAME and not in_import:
                 names.add(tok.string)
+            elif tok.type == tokenize.STRING and not in_import and _FSTRING_RE.match(tok.string):
+                # Before Python 3.12 an f-string is one STRING token, so a call
+                # inside `{...}` is never a NAME token: read the fields' names.
+                body = tok.string.replace("{{", "").replace("}}", "")
+                for field in _FSTRING_FIELD_RE.findall(body):
+                    names.update(_IDENTIFIER_RE.findall(field))
     except (tokenize.TokenError, SyntaxError):
         return None
     return names
 
 
-_OPENERS = "{(["
-_CLOSERS = "})]"
+# An identifier, whole: not the tail of a longer word or a number.
+_RECORD_WORD_RE = re.compile(r"(?<![\w$])[A-Za-z_$][\w$]*")
+_PROBE_RE = re.compile(r"(?<![\w$])jcmprobe(\d+)x(?![\w$])")
+# Words that spell an import statement in some language. A module path word
+# that happens to be one (`from './from'`) is not replaced, so the probe
+# cannot rewrite the statement's own syntax; a name spelled so is looked up as
+# plain text instead.
+_IMPORT_SYNTAX_WORDS = frozenset({
+    "import", "from", "require", "require_relative", "export", "const", "let",
+    "var", "type", "typeof", "use", "using", "include", "as", "package",
+    "static", "function", "alias", "local", "mod", "crate", "self", "super",
+    "show", "hide", "deferred",
+})
 
 
-def _bracket_balance(line: str) -> int:
-    return sum(line.count(c) for c in _OPENERS) - sum(line.count(c) for c in _CLOSERS)
+def _string_values(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _string_values(v)]
+    if isinstance(value, (list, tuple)):
+        return [s for v in value for s in _string_values(v)]
+    return []
 
 
-def _lines_outside_imports(content: str):
-    """Every line that is not part of an import statement.
+# The record fields whose strings are copied from the file's own text. Others
+# (`re_export_kind`, `dynamic_scope`, a `<dynamic-import>` marker) are labels
+# the extractor makes up, so their words are not occurrences in the file.
+_TEXT_FIELDS = ("specifier", "names", "re_export_origins")
 
-    An import can span lines (`import {\n  a,\n  b,\n} from './m'`, a Rust
-    `use a::{...}`, a Go `import (...)`): a line that opens an import with an
-    unclosed bracket carries the import on to the line that closes it, so the
-    names listed on the lines between are not read as uses.
+# Languages whose extractor also records template usage (a `<my-widget/>` tag
+# becomes an edge named `MyWidget`), so a record field is not always copied
+# from an import: these are read as before L-397 and counted as unread.
+_TEMPLATE_LANGUAGES = frozenset({"vue", "svelte", "astro"})
+
+
+def _record_strings(edges) -> list[str]:
+    """The strings an import record copies from the file: names, module paths, alias names."""
+    out: list[str] = []
+    for edge in edges or []:
+        if edge.get("dynamic_unresolved"):
+            continue
+        for key in _TEXT_FIELDS:
+            out.extend(_string_values(edge.get(key)))
+        aliases = edge.get("aliases")
+        if isinstance(aliases, dict):
+            out.extend(k for k in aliases if isinstance(k, str))
+            out.extend(_string_values(aliases))
+    return out
+
+
+class _TextTestFile:
+    """A test file read as text, knowing which occurrences of a name are imports.
+
+    The import extractor is the one authority on import syntax, so it is asked
+    rather than re-parsed here. Every word its record of the file holds (an
+    imported name, an alias, a word of a module path) is replaced, occurrence
+    by occurrence, with a unique placeholder, and the file is extracted again:
+    an occurrence is part of an import exactly when its placeholder appears in
+    the new record. That recognises an import in any layout the extractor
+    reads (over several lines, a CommonJS destructure or `const x =
+    require(...)`, a re-export, a module path named after the function)
+    while a use on the same line as an import, or after `require('./m').`,
+    still counts. Two extractions per file, whatever its size.
+
+    When the extractor fails or records nothing, no occurrence can be placed
+    in an import, every one counts as a use (main's reading), and
+    ``imports_read`` is False so ``reached_basis`` can say so.
     """
-    depth = 0
-    for line in content.splitlines():
-        if depth > 0:
-            depth = max(depth + _bracket_balance(line), 0)
-            continue
-        if _IMPORT_LINE_RE.match(line):
-            depth = max(_bracket_balance(line), 0)
-            continue
-        yield line
 
+    __slots__ = ("content", "imports_read", "_occurrences", "_import_occ")
 
-def _named_outside_imports(content: str, names: set[str]) -> bool:
-    """Whether any of *names* appears as a word outside an import statement."""
-    return any(
-        _word_match(line, name)
-        for line in _lines_outside_imports(content)
-        for name in names
-    )
+    def __init__(self, path: str, language: str, content: str):
+        self.content = content
+        self._occurrences: dict[str, list[int]] = {}
+        self._import_occ: set[int] = set()
+        base = []
+        if language not in _TEMPLATE_LANGUAGES:
+            try:
+                base = extract_imports(content, path, language)
+            except Exception:
+                logger.debug("import extraction failed for %s", path, exc_info=True)
+        self.imports_read = bool(base)
+        words = {w for text in _record_strings(base) for w in _RECORD_WORD_RE.findall(text)}
+        words.discard("jcmprobe")
+        words -= _IMPORT_SYNTAX_WORDS
+        if not words:
+            return
+        counter = [0]
+
+        def _probe(m: re.Match) -> str:
+            word = m.group(0)
+            if word not in words:
+                return word
+            i = counter[0]
+            counter[0] += 1
+            self._occurrences.setdefault(word, []).append(i)
+            return f"jcmprobe{i}x"
+
+        probed = _RECORD_WORD_RE.sub(_probe, content)
+        try:
+            after = extract_imports(probed, path, language)
+        except Exception:
+            logger.debug("probe extraction failed for %s", path, exc_info=True)
+            self._occurrences.clear()
+            return
+        self._import_occ = {int(n) for text in _record_strings(after) for n in _PROBE_RE.findall(text)}
+        # Every word of the first record came from an import, so each must have
+        # at least one occurrence the second record carries. One that has none
+        # means the probe changed how the file parses: the reading is not
+        # established, every mention counts, and the file is disclosed as unread.
+        if any(not any(i in self._import_occ for i in occ) for occ in self._occurrences.values()):
+            logger.debug("probe extraction lost an import word in %s; reading it as unread", path)
+            self.imports_read = False
+            self._occurrences.clear()
+            self._import_occ = set()
+
+    def uses(self, names: set[str]) -> bool:
+        """Whether any of *names* is written somewhere other than an import."""
+        for name in names:
+            occ = self._occurrences.get(name)
+            if occ is None:
+                if re.search(word_pattern(name), self.content):
+                    return True
+            elif any(i not in self._import_occ for i in occ):
+                return True
+        return False
 
 
 def _test_file_uses(
@@ -127,23 +224,26 @@ def _test_file_uses(
 
     A Python test file is tokenized: a name counts only as a code token
     outside an import statement. Any other file, or one that cannot be
-    tokenized, is matched as text on every line except its imports. Each file
-    is read once per call; ``calls_cache`` records which route answered it,
-    for ``reached_basis``.
+    tokenized, counts a name written anywhere but in an import statement
+    (``_TextTestFile``). Each file is read once per call;
+    ``calls_cache`` records which route answered it, for ``reached_basis``.
     """
     if tf not in calls_cache:
         content = store.get_file_content(owner, repo_name, tf)
         language = (getattr(index, "file_languages", {}) or {}).get(tf) or get_language_for_path(tf) or ""
         code_names: Optional[set[str]] = None
+        text: Optional[_TextTestFile] = None
         if content is not None and language in _TOKEN_READ_LANGUAGES:
             code_names = _python_code_names(content)
             if code_names is None:
                 logger.debug("could not tokenize %s; reading it as text", tf)
-        calls_cache[tf] = (code_names, content)
-    code_names, content = calls_cache[tf]
+        if content and code_names is None:
+            text = _TextTestFile(tf, language, content)
+        calls_cache[tf] = (code_names, content, text)
+    code_names, content, text = calls_cache[tf]
     if code_names is not None:
         return bool(code_names & names)
-    return bool(content) and _named_outside_imports(content, names)
+    return text is not None and text.uses(names)
 
 
 def _symbol_reached_by_tests(
@@ -212,8 +312,9 @@ def get_untested_symbols(
     """Find symbols with no evidence of being exercised by any test file.
 
     Uses import-graph reachability + name matching (AST call_references when
-    available; then code tokens outside imports for a Python test file, or a
-    word match outside import lines for any other; `reached_basis` counts each
+    available; then code tokens outside imports for a Python test file, or, for
+    any other, a name written anywhere but in an import statement;
+    `reached_basis` counts each
     route, L-397).  This is heuristic
     reachability, NOT runtime coverage — it answers "does any test reference
     this symbol?" rather than "what % of lines are covered."
@@ -278,7 +379,7 @@ def get_untested_symbols(
 
     # Pre-compute: for each non-test file, which test files import it?
     test_importers_cache: dict[str, list[str]] = {}
-    calls_cache: dict = {}  # test file -> (call names or None, content)
+    calls_cache: dict = {}  # test file -> (code names or None, content, _TextTestFile or None)
 
     symbols: list[dict] = []
     total_non_test = 0
@@ -360,11 +461,16 @@ def get_untested_symbols(
         "reached_pct": reached_pct,
         # (L-397) How the test files consulted after the call graph were read:
         # as code tokens outside imports (a comment or a string is not a
-        # reference) or as text outside import lines, where one still is.
+        # reference) or as text outside import statements, where one still is.
         "reached_basis": {
-            "code_token_files": sum(1 for called, _ in calls_cache.values() if called is not None),
-            "text_files": sum(1 for called, content in calls_cache.values() if called is None and content),
-            "unreadable_files": sum(1 for _, content in calls_cache.values() if content is None),
+            "code_token_files": sum(1 for called, _, _ in calls_cache.values() if called is not None),
+            "text_files": sum(1 for called, content, _ in calls_cache.values() if called is None and content),
+            "unreadable_files": sum(1 for _, content, _ in calls_cache.values() if content is None),
+            # Text files whose imports the extractor could not read: every
+            # mention there counts as a use, as it did before L-397.
+            "text_files_imports_unread": sum(
+                1 for _, _, text in calls_cache.values() if text is not None and not text.imports_read
+            ),
         },
         "symbols": symbols,
         "_meta": {"timing_ms": round(elapsed, 1)},

@@ -13,9 +13,14 @@ code token outside an import statement, so a comment, a string or a docstring
 is not a reference, while a call, a property read or a function put in a list
 still is. A call-only reading (the collector #1682 uses) was tried first and
 turned used properties and parametrized functions untested. Any other
-language is matched as text outside its import statements, including an
-import that spans lines (`import {\n  a,\n} from './m'`), which carries on to
-the line that closes its bracket.
+language asks the import extractor which occurrences of a name are imports:
+each word of the file's import record is replaced, occurrence by occurrence,
+with a placeholder, and an occurrence whose placeholder reaches the new record
+is part of an import. A multi-line import, a CommonJS destructure, a re-export
+and a module path named after the function are not uses; a use on the same
+line as an import, after `require('./h').` or inside a bracketed statement
+still is. A form the extractor records without the local name still reads as a
+use (LEDGER L-413).
 """
 
 from __future__ import annotations
@@ -91,20 +96,37 @@ def test_the_reach_counts_only_called_functions(tmp_path):
 # --- the fallback for a language the collector cannot read -------------------
 
 
-def test_outside_imports_skips_import_lines_only():
-    text = (
-        "import foo.bar.helper\n"
-        "from x import helper as h\n"
-        "use App\\Util\\helper;\n"
-        "using Helper = X.helper;\n"
-        "#include \"helper.h\"\n"
-        "const { helper } = require('./m')\n"
-        "\n"
-        "fun test() { other() }\n"
-    )
-    assert not gus._named_outside_imports(text, {"helper"})
-    assert gus._named_outside_imports(text + "fun t2() { helper() }\n", {"helper"})
-    assert gus._named_outside_imports(text + "fun t2() { h() }\n", {"helper", "h"})
+def _uses(text: str, language: str, names: set[str]) -> bool:
+    """The text route's verdict on *text*."""
+    return gus._TextTestFile("t.test", language, text).uses(names)
+
+
+IMPORT_SPELLINGS = [
+    ("import foo.bar.helper\n", "kotlin"),
+    ("import com.x.Helper;\nimport static com.x.Helper.helper;\n", "java"),
+    ("use App\\Util\\helper;\n", "php"),
+    ("const { helper } = require('./m')\n", "javascript"),
+    ("import {\n  other,\n  helper,\n} from './m'\n", "javascript"),
+    ("const {\n  other,\n  helper,\n} = require('./m')\n", "javascript"),
+    ("export {\n  helper,\n} from './m'\n", "javascript"),
+    ("import type {\n  helper,\n} from './m'\n", "typescript"),
+    ("use app::{\n    other,\n    helper,\n};\n", "rust"),
+    # Review round 4: a module named after its function writes the name twice.
+    ("import { helper } from './helper'\n", "javascript"),
+    ("import helper from '../lib/helper'\n", "javascript"),
+    ("const { helper } = require('./helper')\n", "javascript"),
+    ("export * from './helper'\n", "javascript"),
+    ('#include "../lib/helper.h"\n', "c"),
+    ("require 'helper'\n", "ruby"),
+    ("use crate::helper::helper;\n", "rust"),
+    ("import com.x.helper.Util;\n", "java"),
+]
+
+
+def test_an_import_in_any_layout_is_not_a_use():
+    for text, language in IMPORT_SPELLINGS:
+        assert not _uses(text, language, {"helper"}), (language, text)
+        assert _uses(text + "helper()\n", language, {"helper"}), (language, text)
 
 
 # --- uses the collector cannot see, and import aliases (review of L-397) ------
@@ -165,7 +187,9 @@ def test_reached_basis_names_how_each_test_file_was_read(tmp_path):
         "src/m.test.js": "import { b } from './m'\n",
     })
     out = get_untested_symbols(repo, storage_path=store, max_results=100)
-    assert out["reached_basis"] == {"code_token_files": 1, "text_files": 1, "unreadable_files": 0}, out
+    assert out["reached_basis"] == {
+        "code_token_files": 1, "text_files": 1, "unreadable_files": 0, "text_files_imports_unread": 0,
+    }, out
 
 
 def test_python_references_that_are_not_calls_still_reach(tmp_path):
@@ -205,20 +229,24 @@ def test_python_references_that_are_not_calls_still_reach(tmp_path):
 # --- an import written over several lines (review round 2) ------------------
 
 
-def test_outside_imports_carries_a_multi_line_import():
-    text = (
-        "import {\n"
-        "  used,\n"
-        "  onlyImp,\n"
-        "} from './m'\n"
-        "use app::{\n"
-        "    helper,\n"
-        "};\n"
-        "test('u', () => { used() })\n"
-    )
-    assert not gus._named_outside_imports(text, {"onlyImp"})
-    assert not gus._named_outside_imports(text, {"helper"})
-    assert gus._named_outside_imports(text, {"used"})
+def test_a_use_inside_a_bracketed_statement_still_reaches():
+    """Review round 3: carrying an import across lines must never hide a use."""
+    cases = [
+        ("using App;\nusing (var r = new Reader()) {\n    Assert.Equal(1, helper());\n}\n", "csharp"),
+        ("import('./m').then((m) => {\n  helper()\n})\n", "javascript"),
+        ("import { other } from './m'; describe('x', () => {\n  helper()\n})\n", "javascript"),
+        ("import x from './a{b'\nhelper()\n", "javascript"),
+        ("import {\n  other,\n} from './m'\ntest('t', () => { helper() })\n", "javascript"),
+        # Review round 5: a use on the same line as an import, or after a body require.
+        ("import { other } from './m'; helper()\n", "javascript"),
+        ("import {\n  other,\n} from './m'; helper()\n", "javascript"),
+        ("const { other } = require('./m')\ntest('x', () => { expect(require('./h').helper()).toBe(1) })\n", "javascript"),
+        ("test('x', async () => {\n  const { helper } = await import('./h'); helper()\n})\n", "javascript"),
+        ('package x\nimport "a/b"; var _ = helper()\n', "go"),
+        ("require 'm'; helper()\n", "ruby"),
+    ]
+    for text, language in cases:
+        assert _uses(text, language, {"helper"}), (language, text)
 
 
 def test_js_multi_line_import_does_not_reach(tmp_path):
@@ -244,3 +272,85 @@ def test_python_statement_after_a_semicolon_is_not_an_import():
     names = gus._python_code_names("from pkg.m import a, b; y = a()\n")
     assert "a" in names
     assert "b" not in names
+
+
+def test_js_module_named_after_its_function_does_not_reach(tmp_path):
+    """Review round 4: the import path names the function too."""
+    repo, store = _repo(tmp_path, {
+        "src/slugify.js": "export function slugify(s) { return s }\n",
+        "src/used.js": "export function used() { return 1 }\n",
+        "src/m.test.js": (
+            "import { slugify } from './slugify'\n"
+            "import { used } from './used'\n"
+            "test('u', () => { expect(used()).toBe(1) })\n"
+        ),
+    })
+    untested = _untested(repo, store)
+    assert "used" not in untested, untested
+    assert untested.get("slugify") == "imported_not_called", untested
+
+
+def test_a_file_whose_imports_cannot_be_read_is_disclosed():
+    """Review round 5: no extractor means every mention counts, and the file says so."""
+    f = gus._TextTestFile("t.cob", "cobol", "import helper\n")
+    assert f.uses({"helper"})
+    assert f.imports_read is False
+
+
+def test_a_module_path_word_that_spells_import_syntax_is_left_alone():
+    """Review round 6: `./from` must not turn the probe into a different statement."""
+    for text, language in [
+        ("import { helper } from './from'\n", "javascript"),
+        ("import { helper } from './import'\n", "javascript"),
+        ("const { helper } = require('./require')\n", "javascript"),
+        ("const { helper } = require('./const')\n", "javascript"),
+        ("import type { helper } from './type'\n", "typescript"),
+    ]:
+        f = gus._TextTestFile("t.test", language, text)
+        assert f.imports_read, (language, text)
+        assert not f.uses({"helper"}), (language, text)
+        assert gus._TextTestFile("t.test", language, text + "helper()\n").uses({"helper"}), text
+
+
+def test_a_probe_that_loses_an_import_word_is_disclosed_as_unread(monkeypatch):
+    """If the second extraction drops a word, the reading is not established.
+
+    No real input is known to trip this once import keywords are left alone;
+    Dart's `show` did before it joined `_IMPORT_SYNTAX_WORDS`. So the second
+    extraction is replaced here, and the arms below pin the real inputs.
+    """
+    calls = []
+    real = gus.extract_imports
+
+    def first_only(content, path, language, *a, **k):
+        calls.append(path)
+        return real(content, path, language, *a, **k) if len(calls) == 1 else []
+
+    monkeypatch.setattr(gus, "extract_imports", first_only)
+    f = gus._TextTestFile("t.test", "javascript", "import { helper } from './m'\n")
+    assert len(calls) == 2
+    assert f.imports_read is False
+    assert f.uses({"helper"})
+
+
+def test_dart_show_clause_is_read_as_an_import():
+    text = "import 'package:x/show.dart' show helper;\n"
+    f = gus._TextTestFile("t_test.dart", "dart", text)
+    assert f.imports_read
+    assert not f.uses({"helper"})
+    assert gus._TextTestFile("t_test.dart", "dart", text + "void main() { helper(); }\n").uses({"helper"})
+
+
+def test_a_vue_test_file_is_read_as_before_and_disclosed():
+    """A Vue template use is recorded as an import edge, so the probe cannot tell them apart."""
+    text = "<script>\nimport MyWidget from './MyWidget.vue'\n</script>\n<template><my-widget/></template>\n"
+    f = gus._TextTestFile("t.spec.vue", "vue", text)
+    assert f.imports_read is False
+    assert f.uses({"MyWidget"})
+
+
+def test_a_call_inside_an_f_string_reaches_on_every_python():
+    """Review round 8: before 3.12 an f-string is one STRING token."""
+    names = gus._python_code_names('from m import helper\n\ndef test_x():\n    assert f"{helper(2)}" == "4"\n')
+    assert "helper" in names
+    assert "m" not in names
