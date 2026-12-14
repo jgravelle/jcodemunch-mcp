@@ -35,14 +35,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from ..storage import IndexStore
+from ._git_log_paths import git_log_meta_format, parse_commits_with_meta
 from ._utils import resolve_repo
 from .get_symbol_provenance import _classify_commit
 
 logger = logging.getLogger(__name__)
 
-# Field/record separators that cannot appear in commit text.
+# Field separator that cannot appear in commit text. Commits and paths are
+# framed by NUL (`-z`), which git cannot put in a message or a path.
 _US = "\x1f"  # unit separator (between fields)
-_RS = "\x1e"  # record separator (between commits)
 
 # Safety cap so a long window on a busy repo can't spin unbounded.
 _MAX_COMMITS = 3000
@@ -52,21 +53,22 @@ _REVERTS_RE = re.compile(r"This reverts commit ([0-9a-f]{7,40})", re.IGNORECASE)
 _REVERT_SUBJECT_RE = re.compile(r"^revert\b", re.IGNORECASE)
 
 
-def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, str, str]:
+def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes, str]:
+    """(returncode, raw stdout, stderr text); stdout stays bytes so pathnames are not re-decoded."""
     try:
         r = subprocess.run(
             ["git"] + args,
-            cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
-        return r.returncode, r.stdout, r.stderr.strip()
+        return r.returncode, r.stdout, r.stderr.decode("utf-8", errors="replace").strip()
     except FileNotFoundError:
-        return -1, "", "git not found on PATH"
+        return -1, b"", "git not found on PATH"
     except subprocess.TimeoutExpired:
-        return -2, "", "git command timed out"
+        return -2, b"", "git command timed out"
     except Exception as exc:
         logger.debug("git subprocess error: %s", exc, exc_info=True)
-        return -3, "", str(exc)
+        return -3, b"", str(exc)
 
 
 def _parse_iso(raw: str) -> Optional[datetime]:
@@ -151,8 +153,13 @@ def get_delivery_metrics(
             f"--since={window_days} days ago",
             # (#685) index-root-relative paths, and only changes under it.
             "--relative",
+            # (L-393) `-z`: a newline-framed name list C-quotes a non-ASCII
+            # path and loses a path's own leading or trailing blanks when
+            # stripped, so two files could read as one.
             "--name-only",
-            f"--format={_RS}%H{_US}%cI{_US}%s{_US}%b{_US}",
+            "-z",
+            "--no-show-signature",
+            git_log_meta_format(f"%H{_US}%cI{_US}%s{_US}%b"),
             # (#685) `-- .`: `--relative` alone still LISTS a commit that
             # changes nothing under the root, with an empty file set, and an
             # empty set can never be reworked, so it counted as durable.
@@ -170,22 +177,21 @@ def get_delivery_metrics(
     reverted_targets: set[str] = set()
     file_events: dict[str, list[tuple[datetime, str]]] = {}
 
-    records = [r for r in out.split(_RS) if r.strip()]
+    records = list(parse_commits_with_meta(out))
     if len(records) > _MAX_COMMITS:
         records = records[:_MAX_COMMITS]
         truncated = True
 
-    for rec in records:
-        # rec = "<sha>\x1f<cISO>\x1f<subject>\x1f<body>\x1f\n<file>\n<file>..."
-        head, _, tail = rec.partition(f"{_US}\n")
-        fields = head.split(_US)
+    for meta, paths in records:
+        # meta = "<sha>\x1f<cISO>\x1f<subject>\x1f<body>"; paths exactly as git wrote them
+        fields = meta.split(_US, 3)
         if len(fields) < 4:
             continue
         sha, date_raw, subject, body = fields[0].strip(), fields[1], fields[2], fields[3]
         dt = _parse_iso(date_raw)
         if dt is None:
             continue
-        files = {ln.strip() for ln in tail.splitlines() if ln.strip()}
+        files = set(paths)
 
         is_revert_author = bool(
             _REVERT_SUBJECT_RE.match(subject.strip())
