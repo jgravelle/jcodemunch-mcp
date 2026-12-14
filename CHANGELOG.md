@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.541] - 2026-12-13 - a non-ASCII file gets its last author, and two files differing only by a blank stay two
+
 ### Fixed - a non-ASCII file gets its last author, and two files differing only by a blank stay two
 
 Two more readers of `git log --name-only` read the name list as newline-framed text. With the default `core.quotePath`, git C-quotes a non-ASCII name (`"\316\273.py"` for `λ.py`), and `get_delivery_metrics` also stripped each line, which removes a path's own leading or trailing blanks. So the git-blame context provider stored `λ.py`'s author under the quoted name, which no index path matches, and the file got no `last_author`. `get_delivery_metrics` read ` sp.py` as `sp.py`, so a commit to one counted as reworking a commit to the other. Both now pass `-z` and read the list through one shared NUL-framed decoder (`parse_commits_with_meta`), so each path arrives as git wrote it. #1664, and @HeyImBG's #1717 and #1732, fixed the same defect in other readers; a new test fails on any `--name-only` or `--name-status` git call under `src/` without `-z`, so the next reader inherits the rule (L-393, L-65).
