@@ -1,6 +1,12 @@
 {
-  "current": "1.108.540",
+  "current": "1.108.541",
   "entries": [
+    {
+      "version": "1.108.541",
+      "date": "2026-12-13",
+      "title": "a non-ASCII file gets its last author, and two files differing only by a blank stay two",
+      "summary": "A file with a non-ASCII name now gets its last author in the index's git-blame context, and get_delivery_metrics no longer reads two files whose names differ only by a leading or trailing blank as one. Both read git's file list NUL-framed, so each path arrives exactly as git wrote it."
+    },
     {
       "version": "1.108.540",
       "date": "2026-12-13",

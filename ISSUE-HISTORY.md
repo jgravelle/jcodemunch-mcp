@@ -3848,3 +3848,9 @@ The 1.108.536 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.537 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.537):** **a renamed file keeps a single-file refresh from advancing the head** (#1731, @HeyImBG): `index_file` reads the head-advance diff with `--no-renames`, so a renamed indexed file is listed under both names. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-13, release 1.108.541)
+
+The 1.108.538 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.538):** **a dirty non-ASCII file the index already re-read no longer refuses absence** (#1732, @HeyImBG): `subject_state` reads `git status` with `-z`, so an edited non-ASCII file the watcher already re-indexed no longer blocks an absence claim. Full text: `CHANGELOG.md`.
