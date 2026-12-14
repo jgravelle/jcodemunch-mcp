@@ -34,6 +34,7 @@ import queue
 import re
 import signal
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -1771,6 +1772,22 @@ def _merge_into(data: dict, batch: dict) -> "tuple[str, datetime]":
     return anon_id, now
 
 
+def _deferred_exc_info(wanted: bool):
+    """The exception being handled now, for a log line written LATER.
+
+    `_merge_batch`'s failures are logged by its caller after the caller
+    releases its lock, outside the `except` that caught them. A bare
+    `exc_info=True` there finds no active exception and logging prints
+    `NoneType: None` where the cause belongs, so a failed write never said
+    which OS error failed it. The exception object is kept instead; logging
+    accepts it for `exc_info`. False when not wanted or when none is active.
+    """
+    if not wanted:
+        return False
+    exc = sys.exc_info()[1]
+    return exc if exc is not None else False
+
+
 def _merge_batch(root: Path, batch: dict, lock_wait: float) -> dict:
     """Merge *batch* into `<root>/_savings.json` under `_savings.lock`. Touches no `_State`.
 
@@ -1780,7 +1797,8 @@ def _merge_batch(root: Path, batch: dict, lock_wait: float) -> dict:
     """
 
     def failed(level: str, msg: str, *args, exc_info: bool = False) -> dict:
-        return {"ok": False, "level": level, "msg": msg, "args": args, "exc_info": exc_info}
+        return {"ok": False, "level": level, "msg": msg, "args": args,
+                "exc_info": _deferred_exc_info(exc_info)}
 
     try:
         root.mkdir(parents=True, exist_ok=True)

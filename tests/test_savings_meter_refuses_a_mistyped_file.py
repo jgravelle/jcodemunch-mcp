@@ -236,6 +236,9 @@ def test_a_merge_defect_is_logged_with_its_traceback_and_keeps_the_batch(tmp_pat
     batch = {"anon_id": None, "saved": 30, "calls": 3, "by_tool": {}, "by_tool_since": None,
              "encoding": 0}
     out = tt._merge_batch(tmp_path, batch, 1.0)
-    assert out["ok"] is False and out["exc_info"] is True and out["level"] == "warning"
+    # The exception itself, not `True`: the caller logs after releasing its
+    # lock, outside the `except`, where `True` finds no exception to print.
+    assert out["ok"] is False and out["level"] == "warning"
+    assert isinstance(out["exc_info"], KeyError), out["exc_info"]
     assert "wrong type" not in out["msg"]
     assert json.loads(_file(tmp_path).read_text(encoding="utf-8")) == {"total_tokens_saved": 1000}
