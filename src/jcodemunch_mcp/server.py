@@ -6304,7 +6304,10 @@ def _enforce_response_cap(
     ⚠ It REFUSES rather than truncating. A shortened body is indistinguishable
     from a complete one to the caller, so silently returning less is the one
     outcome worse than an error here. The error names the actual size, the
-    limit, and the key that moves it.
+    limit, and the key that moves it. One tool cuts its own reply BEFORE this
+    check, and says so in the reply: ``get_impact_preview`` keeps the walk's
+    first rows that fit and sets ``affected_symbols_total`` /
+    ``affected_symbols_truncated`` (L-412). This function never truncates.
 
     An already-failing result is passed through untouched: capping an error
     would replace a specific diagnosis with a generic one.
@@ -8364,6 +8367,27 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
             _frame = _COUNT_FRAME.get()
             if _frame is not None:
                 _frame["no_match"] = True
+
+        # A hub symbol's impact preview can exceed the single-response limit
+        # and be refused whole (L-412). Cut its lists to what fits, measured
+        # on the exact text served below; a reply within the limit is left as
+        # the same object, so it is served byte for byte as before.
+        if name == "get_impact_preview" and isinstance(result, dict):
+            try:
+                from .encoding import encode_response as _encode_for_size
+                from .security import get_max_response_bytes as _max_bytes
+                from .tools.get_impact_preview import fit_to_response_limit
+
+                def _served_text(r):
+                    enc, enc_meta = _encode_for_size(name, r, _requested_format, repo=repo_arg)
+                    if enc_meta.get("encoding") != "json":
+                        return enc
+                    return json.dumps(r, separators=(',', ':'))
+
+                result = fit_to_response_limit(result, _served_text, _max_bytes())
+            except Exception:
+                # User-visible: the whole reply is then refused by the cap.
+                logger.warning("impact preview size fit failed", exc_info=True)
 
         # Compact output encoding (MUNCH). Opt-in via `format` argument or
         # JCODEMUNCH_DEFAULT_FORMAT env; "auto" falls back to JSON unless

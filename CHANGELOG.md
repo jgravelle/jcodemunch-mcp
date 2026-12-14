@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed - an impact preview on a hub symbol returns what fits instead of an error
+
+`get_impact_preview` had no limit on its reply. It follows callers up to five levels and lists every affected symbol three times: in `affected_symbols` with its full `call_chain`, in `affected_by_file`, and again in `call_chains`. On a symbol many functions call, that passed the 1 MiB single-response limit, and the limit refuses a reply whole, so the caller got an error and no impact at all, after waiting for the whole walk.
+
+Now a reply that would pass the limit keeps the walk's first affected symbols that fit, measured on the exact text that is served, and says so: `affected_symbols_total` gives how many the walk found and `affected_symbols_truncated` is `true`. `affected_symbol_count` and `affected_files` still describe the whole walk, and the three lists hold the same symbols. A reply within the limit is served byte for byte as before. The walk itself is not shortened, so a hub still takes as long to answer (L-412).
+
 ## [1.108.539] - 2026-12-13 - a group contract whose churn was never measured is no longer scored stable
 
 ### Fixed - a group contract whose churn was never measured is no longer scored stable
