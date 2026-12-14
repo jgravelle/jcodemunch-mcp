@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - a savings file that cannot be written says why
+
+When the savings meter could not write `_savings.json`, its warning said so and then printed `NoneType: None` where the reason belonged. The failure is logged after the meter releases its lock, outside the `except` that caught it, and a bare `exc_info=True` there finds no active exception. A benchmark replay hit exactly this on Windows: the counts were kept for the next write, as designed, but the log could not say whether the cause was a held file, a permission or a full disk. The failure now keeps the exception it caught and logs it, so the warning names the OS error. The same applies to the meter's other deferred failures (a directory it could not create, a ledger it could not merge). Nothing about what is written, or when, has changed.
+
 ## [1.108.541] - 2026-12-13 - a non-ASCII file gets its last author, and two files differing only by a blank stay two
 
 ### Fixed - a non-ASCII file gets its last author, and two files differing only by a blank stay two
