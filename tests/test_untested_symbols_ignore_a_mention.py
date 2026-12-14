@@ -354,3 +354,42 @@ def test_a_call_inside_an_f_string_reaches_on_every_python():
     names = gus._python_code_names('from m import helper\n\ndef test_x():\n    assert f"{helper(2)}" == "4"\n')
     assert "helper" in names
     assert "m" not in names
+
+
+def test_a_default_or_whole_module_binding_reaches_the_function_its_path_names(tmp_path):
+    """Review round 9: `import foo from './helper'` records `foo` exactly as
+    `import { foo }` would, so the module path is the only place `helper` is
+    written. A used binding reaches it, as main did; an unused one does not.
+    `const u = require('./util')` records no local name, so it stays a gap
+    (LEDGER L-413)."""
+    repo, store = _repo(tmp_path, {
+        "src/helper.js": "export default function helper() { return 1 }\n",
+        "src/lonely.js": "export default function lonely() { return 3 }\n",
+        "src/m.test.js": (
+            "import foo from './helper'\n"
+            "import bar from './lonely'\n"
+            "test('x', () => { expect(foo()).toBe(1) })\n"
+        ),
+    })
+    untested = _untested(repo, store)
+    assert "helper" not in untested, untested
+    assert untested.get("lonely") == "imported_not_called", untested
+
+
+def test_a_default_binding_rule_on_the_text_reader():
+    f = gus._TextTestFile("t.test.ts", "typescript", "import foo from './helper'\ntest('x', () => foo())\n")
+    assert f.uses({"helper"})
+    unused = gus._TextTestFile("t.test.ts", "typescript", "import foo from './helper'\ntest('x', () => 1)\n")
+    assert not unused.uses({"helper"})
+
+
+def test_a_call_in_a_field_with_a_nested_format_spec_reaches():
+    """Review round 9: a field may nest another in its format spec."""
+    for src in ('assert f"{helper(2):>{w}}"\n', 'assert f"{d[\'k\']:{helper()}}"\n'):
+        names = gus._python_code_names("from m import helper\n\ndef test_x():\n    " + src)
+        assert "helper" in names, src
+    assert "helper" not in gus._python_code_names('x = f"{{helper}}"\n')
+    # Python 3.12+ tokenizes the fields itself, so the pre-3.12 reader is
+    # pinned directly: it must see the outer field's call through a nested spec.
+    assert "helper" in gus._fstring_field_text("{helper(2):>{w}}")
+    assert "helper" in gus._fstring_field_text("{d['k']:{helper()}}")

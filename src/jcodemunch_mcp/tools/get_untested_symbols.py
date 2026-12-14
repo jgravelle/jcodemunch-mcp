@@ -52,8 +52,28 @@ _TOKEN_READ_LANGUAGES = frozenset({"python"})
 
 
 _FSTRING_RE = re.compile(r"^[rRbBuU]*[fF][rRbBuU]*['\"]")
-_FSTRING_FIELD_RE = re.compile(r"\{([^{}]*)\}")
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*")
+
+
+def _fstring_field_text(body: str) -> str:
+    """Everything inside a replacement field of an f-string body, at any depth.
+
+    A field can nest one in its format spec (`f"{helper(2):>{w}}"`), so a
+    regex for one brace level loses the outer field's call; this keeps every
+    character between an opening brace and its matching close.
+    """
+    out: list[str] = []
+    depth = 0
+    for ch in body:
+        if ch == "{":
+            depth += 1
+            out.append(" ")
+        elif ch == "}":
+            depth = max(depth - 1, 0)
+            out.append(" ")
+        elif depth:
+            out.append(ch)
+    return "".join(out)
 
 
 def _python_code_names(content: str) -> Optional[set[str]]:
@@ -80,8 +100,7 @@ def _python_code_names(content: str) -> Optional[set[str]]:
                 # Before Python 3.12 an f-string is one STRING token, so a call
                 # inside `{...}` is never a NAME token: read the fields' names.
                 body = tok.string.replace("{{", "").replace("}}", "")
-                for field in _FSTRING_FIELD_RE.findall(body):
-                    names.update(_IDENTIFIER_RE.findall(field))
+                names.update(_IDENTIFIER_RE.findall(_fstring_field_text(body)))
     except (tokenize.TokenError, SyntaxError):
         return None
     return names
@@ -157,12 +176,13 @@ class _TextTestFile:
     ``imports_read`` is False so ``reached_basis`` can say so.
     """
 
-    __slots__ = ("content", "imports_read", "_occurrences", "_import_occ")
+    __slots__ = ("content", "imports_read", "_occurrences", "_import_occ", "_bound_path_occ")
 
     def __init__(self, path: str, language: str, content: str):
         self.content = content
         self._occurrences: dict[str, list[int]] = {}
         self._import_occ: set[int] = set()
+        self._bound_path_occ: set[int] = set()
         base = []
         if language not in _TEMPLATE_LANGUAGES:
             try:
@@ -203,6 +223,49 @@ class _TextTestFile:
             self.imports_read = False
             self._occurrences.clear()
             self._import_occ = set()
+            return
+        self._bound_path_occ = self._path_words_of_used_bindings(after)
+
+    def _path_words_of_used_bindings(self, edges) -> set[int]:
+        """Module-path occurrences that may name what a used binding calls.
+
+        `import helper from './helper'` and `const h = require('./helper')`
+        bind the module's default export, or the whole module, under a local
+        name, and the extractor records a default import exactly as it records
+        `import { helper }`: the module path is then the only place the
+        function's name is written. So a word of the path's last segment
+        counts as a use when its import binds a name the file uses.
+        `import { slugify } from './slugify'` with `slugify` never used still
+        reaches nothing (L-397 review round 9). An import whose record binds
+        no name (`export * from`, `#include`, and `const h = require(...)`,
+        whose local name the extractor does not record) is left an import:
+        the last is a known gap (LEDGER L-413).
+        """
+        word_of = {i: w for w, occ in self._occurrences.items() for i in occ}
+
+        def _used(word: str) -> bool:
+            return any(i not in self._import_occ for i in self._occurrences.get(word, ()))
+
+        out: set[int] = set()
+        for edge in edges or []:
+            spec = edge.get("specifier")
+            if edge.get("dynamic_unresolved") or not isinstance(spec, str):
+                continue
+            path_ids = {int(n) for n in _PROBE_RE.findall(re.split(r"[/\\]", spec)[-1])}
+            if not path_ids:
+                continue
+            binding_text = _string_values(edge.get("names"))
+            aliases = edge.get("aliases")
+            if isinstance(aliases, dict):
+                binding_text += [k for k in aliases if isinstance(k, str)]
+            bound = {
+                word_of[int(n)]
+                for text in binding_text for n in _PROBE_RE.findall(text)
+                if int(n) in word_of
+            }
+            if any(_used(w) for w in bound):
+                out |= path_ids
+        return out
 
     def uses(self, names: set[str]) -> bool:
         """Whether any of *names* is written somewhere other than an import."""
@@ -211,7 +274,7 @@ class _TextTestFile:
             if occ is None:
                 if re.search(word_pattern(name), self.content):
                     return True
-            elif any(i not in self._import_occ for i in occ):
+            elif any(i not in self._import_occ or i in self._bound_path_occ for i in occ):
                 return True
         return False
 
