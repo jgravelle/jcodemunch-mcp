@@ -136,6 +136,10 @@ class GitBlameProvider(ContextProvider):
         warning) rather than blowing past the indexing budget.
         """
         self._folder = folder_path
+        # Imported here: `tools/__init__` imports tool modules, and a module-level
+        # import from the parser package would put them on the parser's import path.
+        from ...tools._git_log_paths import git_log_meta_format, parse_commits_with_meta
+
         try:
             result = subprocess.run(
                 [
@@ -143,8 +147,12 @@ class GitBlameProvider(ContextProvider):
                     # (#685) keyed by index path: `--name-only` alone prints
                     # top-level paths, which miss an index rooted below it.
                     "--relative",
+                    # (L-393) `-z`: without it git C-quotes a non-ASCII path
+                    # (`"\316\273.py"`), which never matches the index path.
                     "--name-only",
-                    "--format=COMMIT %an|%aI",
+                    "-z",
+                    "--no-show-signature",
+                    git_log_meta_format("%an|%aI"),
                     "--diff-filter=AM",
                     "--no-merges",
                     "-n", str(GIT_BLAME_COMMIT_LIMIT),
@@ -156,7 +164,6 @@ class GitBlameProvider(ContextProvider):
                 ],
                 cwd=str(folder_path),
                 capture_output=True,
-                text=True, encoding="utf-8", errors="replace",
                 timeout=GIT_BLAME_TIMEOUT_S,
                 stdin=subprocess.DEVNULL,
             )
@@ -178,22 +185,19 @@ class GitBlameProvider(ContextProvider):
             # blame map stays empty. Say so (review of L-209).
             logger.debug(
                 "GitBlameProvider: git log exited %d in %s: %s",
-                result.returncode, folder_path, (result.stderr or "").strip()[:200],
+                result.returncode, folder_path, (result.stderr or b"").decode("utf-8", errors="replace").strip()[:200],
             )
 
-        current_author = ""
-        current_date = ""
-        for line in result.stdout.splitlines():
-            line = line.rstrip()
-            if line.startswith("COMMIT "):
-                rest = line[7:]
-                parts = rest.split("|", 1)
-                current_author = parts[0].strip()
-                current_date = parts[1][:10] if len(parts) > 1 else ""
-            elif line and current_author:
+        for meta, paths in parse_commits_with_meta(result.stdout or b""):
+            parts = meta.split("|", 1)
+            author = parts[0].strip()
+            date = parts[1][:10] if len(parts) > 1 else ""
+            if not author:
+                continue
+            for path in paths:
                 # Only record the first (most recent) entry per file
-                if line not in self._blame:
-                    self._blame[line] = (current_author, current_date)
+                if path not in self._blame:
+                    self._blame[path] = (author, date)
 
         logger.debug("GitBlameProvider: loaded blame for %d files", len(self._blame))
 
