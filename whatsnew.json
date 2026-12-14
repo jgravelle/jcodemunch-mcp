@@ -1,6 +1,12 @@
 {
-  "current": "1.108.539",
+  "current": "1.108.540",
   "entries": [
+    {
+      "version": "1.108.540",
+      "date": "2026-12-13",
+      "title": "an impact preview on a hub symbol returns what fits instead of an error",
+      "summary": "An impact preview on a symbol many functions call no longer fails with a reply-too-large error. A reply that would pass the size limit keeps the first affected symbols that fit and says how many there were in all; a reply within the limit is unchanged."
+    },
     {
       "version": "1.108.539",
       "date": "2026-12-13",
