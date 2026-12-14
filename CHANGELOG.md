@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - assemble_task_context and find_implementations say what their budget cut
+
+`assemble_task_context` packs each stage's result into the reply until `token_budget` is spent. When an entry did not fit it was dropped, and nothing in the reply said so: `stages_run` still listed the stage, so a cut reply claimed its callers and callees stages had run. The first entry was also admitted even when it alone exceeded the budget. On this repository's own source, a debugging task kept 4 entries at a budget of 8,000, 2 at 600 and 1 at 300, and listed all five stages as run at each. The reply now carries `entries_truncated` and `stages_cut`, the stages the budget cut, in order. A stage the budget cut before it added anything is no longer listed in `stages_run`, while a stage that ran and found nothing still is. No entry, the first included, takes `total_tokens` past the budget, so a budget smaller than any entry returns no entries and says why. `find_implementations` dropped implementations past its `token_budget` or `max_results` the same way, and its `relationship_counts` counts only what is returned, so nothing showed the cut: on this repository's own source, `ContextProvider`'s 10 implementations at a budget of 300 came back as 6. Its reply now carries `implementations_total` and `implementations_truncated`.
+
 ### Fixed - a savings file that cannot be written says why
 
 When the savings meter could not write `_savings.json`, its warning said so and then printed `NoneType: None` where the reason belonged. The failure is logged after the meter releases its lock, outside the `except` that caught it, and a bare `exc_info=True` there finds no active exception. A benchmark replay hit exactly this on Windows: the counts were kept for the next write, as designed, but the log could not say whether the cause was a held file, a permission or a full disk. The failure now keeps the exception it caught and logs it, so the warning names the OS error. The same applies to the meter's other deferred failures (a directory it could not create, a ledger it could not merge). Nothing about what is written, or when, has changed.

@@ -291,8 +291,17 @@ def assemble_task_context(
     # ── Run stages ──────────────────────────────────────────────────────
     entries: list[dict] = []
     stages_run: list[str] = []
+    # Stages the budget cut, in order: one whose entry did not fit, or one
+    # that never ran because the budget was already spent. The reply names
+    # them, so a cut capsule cannot read as a complete one.
+    stages_cut: list[str] = []
+    current_stage: list[Optional[str]] = [None]
     total_tokens = 0
     repo_id = f"{owner}/{name}"
+
+    def _mark_cut(stage: str) -> None:
+        if stage not in stages_cut:
+            stages_cut.append(stage)
 
     def _add_entry(stage: str, tool: str, payload: dict, label: str = "",
                    tokens_est: Optional[int] = None) -> bool:
@@ -308,7 +317,9 @@ def assemble_task_context(
                 serialized = str(payload)
             text_blob = serialized + (f" {label}" if label else "")
             tokens_est = _count_tokens(text_blob) or max(1, len(text_blob) // 4)
-        if total_tokens + tokens_est > token_budget and entries:
+        if total_tokens + tokens_est > token_budget:
+            # No entry, the first included, takes the total past the budget.
+            _mark_cut(current_stage[0] or stage)
             return False
         entry = {
             "stage": stage,
@@ -737,8 +748,16 @@ def assemble_task_context(
         if handler is None:
             continue
         if total_tokens >= token_budget:
-            break
+            _mark_cut(stage)
+            continue
+        current_stage[0] = stage
+        before = len(entries)
         handler()
+        current_stage[0] = None
+        # A stage the budget cut before it added anything did not run as far
+        # as the reply is concerned; one that ran and found nothing did.
+        if stage in stages_cut and len(entries) == before:
+            continue
         stages_run.append(stage)
 
     # ── Optional cross-repo layer ──────────────────────────────────────
@@ -748,12 +767,13 @@ def assemble_task_context(
             xr_out = get_cross_repo_map(repo=repo_id, storage_path=storage_path)
             if isinstance(xr_out, dict) and "error" not in xr_out:
                 repos = xr_out.get("repos", []) or []
-                if repos and total_tokens < token_budget:
-                    _add_entry("cross_repo", "get_cross_repo_map", {
+                if repos and total_tokens >= token_budget:
+                    _mark_cut("cross_repo")
+                elif repos and _add_entry("cross_repo", "get_cross_repo_map", {
                         "depends_on": [r for r in repos if r.get("repo") == repo_id][:1]
                         + [{"repo": e.get("to_repo", ""), "package": e.get("package_name", "")}
                            for e in (xr_out.get("cross_repo_edges", []) or [])[:5]],
-                    })
+                    }):
                     stages_run.append("cross_repo")
         except Exception as exc:  # noqa: BLE001
             logger.debug("assemble_task_context: cross_repo skipped: %s", exc, exc_info=True)
@@ -778,6 +798,8 @@ def assemble_task_context(
         "total_tokens": total_tokens,
         "budget_tokens": token_budget,
         "entry_count": len(entries),
+        "entries_truncated": bool(stages_cut),
+        "stages_cut": stages_cut,
         "_meta": {
             "timing_ms": round(elapsed, 1),
             "tokens_saved": tokens_saved,
