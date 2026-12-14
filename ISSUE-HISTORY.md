@@ -3842,3 +3842,9 @@ The 1.108.535 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.536 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.536):** **a summary cut off at the output limit is retried, never kept** (#1721, @BaGRoS): a cut-off answer is retried once with twice the budget, thinking off on Anthropic endpoints; a run still cut off logs it. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-13, release 1.108.540)
+
+The 1.108.537 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.537):** **a renamed file keeps a single-file refresh from advancing the head** (#1731, @HeyImBG): `index_file` reads the head-advance diff with `--no-renames`, so a renamed indexed file is listed under both names. Full text: `CHANGELOG.md`.

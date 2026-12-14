@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.540] - 2026-12-13 - an impact preview on a hub symbol returns what fits instead of an error
+
 ### Fixed - an impact preview on a hub symbol returns what fits instead of an error
 
 `get_impact_preview` had no limit on its reply. It follows callers up to five levels and lists every affected symbol three times: in `affected_symbols` with its full `call_chain`, in `affected_by_file`, and again in `call_chains`. On a symbol many functions call, that passed the 1 MiB single-response limit, and the limit refuses a reply whole, so the caller got an error and no impact at all, after waiting for the whole walk.
