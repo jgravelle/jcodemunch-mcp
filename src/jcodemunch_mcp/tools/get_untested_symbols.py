@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import logging
+import re
 import time
+import tokenize
 from typing import Optional
 
 from .. import path_glob
+from ..parser import get_language_for_path
 from ..storage import IndexStore
 from ..parser.imports import resolve_specifier
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -39,6 +43,80 @@ def _test_files_that_import(file_path: str, rev: dict[str, list[str]]) -> list[s
     return [f for f in rev.get(file_path, []) if _is_test_file(f)]
 
 
+# A line that only brings a name into scope. Naming a function there is not
+# using it (L-397), whatever the language.
+_IMPORT_LINE_RE = re.compile(
+    r"^\s*(?:import\b|from\s+\S+\s+import\b|use\b|using\b|#\s*include\b|require\b|"
+    r"(?:const|let|var)\s+.*=\s*require\s*\(|export\s+(?:\*|\{)[^;]*\bfrom\b)"
+)
+
+# Languages read by their own tokenizer: a name counts only as a code token
+# outside an import statement, so a comment, a string or a docstring that
+# names a function is not a reference to it. A property read, a function put
+# in a list or saved for later is still a reference, which a call-only reading
+# would miss.
+_TOKEN_READ_LANGUAGES = frozenset({"python"})
+
+
+def _python_code_names(content: str) -> Optional[set[str]]:
+    """Every NAME token outside an import statement, or None if it cannot be tokenized."""
+    names: set[str] = set()
+    in_import = False
+    at_line_start = True
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(content).readline):
+            if tok.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                in_import, at_line_start = False, True
+                continue
+            if tok.type in (tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
+                continue
+            if at_line_start:
+                at_line_start = False
+                in_import = tok.type == tokenize.NAME and tok.string in ("import", "from")
+            if tok.type == tokenize.NAME and not in_import:
+                names.add(tok.string)
+    except (tokenize.TokenError, SyntaxError):
+        return None
+    return names
+
+
+def _named_outside_imports(content: str, names: set[str]) -> bool:
+    """Whether any of *names* appears as a word on a line that is not an import."""
+    return any(
+        _word_match(line, name)
+        for line in content.splitlines()
+        if not _IMPORT_LINE_RE.match(line)
+        for name in names
+    )
+
+
+def _test_file_uses(
+    tf: str, names: set[str], index, store: IndexStore, owner: str, repo_name: str,
+    calls_cache: dict,
+) -> bool:
+    """Whether test file *tf* refers to any of *names* (the symbol and its import aliases).
+
+    A Python test file is tokenized: a name counts only as a code token
+    outside an import statement. Any other file, or one that cannot be
+    tokenized, is matched as text on every line except its imports. Each file
+    is read once per call; ``calls_cache`` records which route answered it,
+    for ``reached_basis``.
+    """
+    if tf not in calls_cache:
+        content = store.get_file_content(owner, repo_name, tf)
+        language = (getattr(index, "file_languages", {}) or {}).get(tf) or get_language_for_path(tf) or ""
+        code_names: Optional[set[str]] = None
+        if content is not None and language in _TOKEN_READ_LANGUAGES:
+            code_names = _python_code_names(content)
+            if code_names is None:
+                logger.debug("could not tokenize %s; reading it as text", tf)
+        calls_cache[tf] = (code_names, content)
+    code_names, content = calls_cache[tf]
+    if code_names is not None:
+        return bool(code_names & names)
+    return bool(content) and _named_outside_imports(content, names)
+
+
 def _symbol_reached_by_tests(
     sym: dict,
     test_importers: list[str],
@@ -46,8 +124,14 @@ def _symbol_reached_by_tests(
     store: IndexStore,
     owner: str,
     repo_name: str,
+    calls_cache: Optional[dict] = None,
+    aliases: Optional[dict] = None,
 ) -> tuple[bool, float, str]:
-    """Check whether any test file references *sym* by name.
+    """Check whether any test file that imports *sym*'s file uses it.
+
+    *aliases* maps a test file to ``{local_name: imported_name}`` for its
+    imports of *sym*'s file, so ``from m import helper as h`` then ``h()``
+    reaches ``helper``.
 
     Returns (reached: bool, confidence: float, reason: str).
     """
@@ -59,20 +143,26 @@ def _symbol_reached_by_tests(
     if not test_importers:
         return False, 1.0, "unreached"
 
+    def _names_in(tf: str) -> set[str]:
+        bound = (aliases or {}).get(tf) or {}
+        return {sym_name} | {local for local, imported in bound.items() if imported == sym_name}
+
     # --- AST path: check call_references on test symbols ---
     get_callers = getattr(index, "get_callers_by_name", None)
     callers_by_name = get_callers() if get_callers else None
 
     if callers_by_name:
-        test_importer_set = frozenset(test_importers)
-        for tf in test_importer_set:
-            if callers_by_name.get((tf, sym_name)):
+        for tf in dict.fromkeys(test_importers):
+            if any(callers_by_name.get((tf, n)) for n in _names_in(tf)):
                 return True, 0.0, "reached"
 
-    # --- Text heuristic fallback: word-boundary match in test file content ---
+    # --- Fallback: a reference outside any stored call (module level, a
+    # callable passed along, a property read, a rendered component). A name on
+    # an import line, in a comment or in a string is not one (L-397).
+    if calls_cache is None:
+        calls_cache = {}
     for tf in test_importers:
-        content = store.get_file_content(owner, repo_name, tf)
-        if content and _word_match(content, sym_name):
+        if _test_file_uses(tf, _names_in(tf), index, store, owner, repo_name, calls_cache):
             return True, 0.0, "reached"
 
     # Test file imports the module but no test references this specific symbol
@@ -93,7 +183,9 @@ def get_untested_symbols(
     """Find symbols with no evidence of being exercised by any test file.
 
     Uses import-graph reachability + name matching (AST call_references when
-    available, word-boundary text heuristic as fallback).  This is heuristic
+    available; then code tokens outside imports for a Python test file, or a
+    word match outside import lines for any other; `reached_basis` counts each
+    route, L-397).  This is heuristic
     reachability, NOT runtime coverage — it answers "does any test reference
     this symbol?" rather than "what % of lines are covered."
 
@@ -136,12 +228,28 @@ def get_untested_symbols(
         index.imports, source_files, index.alias_map,
         getattr(index, "psr4_map", None),
     )
+    # (L-397) {target file: {test file: {local name: imported name}}}, the
+    # import aliases a test binds, as get_extraction_candidates reads them.
+    aliases_by_target: dict[str, dict[str, dict[str, str]]] = {}
+    for src_file, file_imports in index.imports.items():
+        if not _is_test_file(src_file):
+            continue
+        for imp in file_imports:
+            bound = imp.get("aliases") or {}
+            if not bound:
+                continue
+            target = resolve_specifier(
+                imp["specifier"], src_file, source_files, index.alias_map, getattr(index, "psr4_map", None),
+            )
+            if target and target != src_file:
+                aliases_by_target.setdefault(target, {}).setdefault(src_file, {}).update(bound)
 
     # Partition: which files are tests?
     test_file_set = frozenset(f for f in index.source_files if _is_test_file(f))
 
     # Pre-compute: for each non-test file, which test files import it?
     test_importers_cache: dict[str, list[str]] = {}
+    calls_cache: dict = {}  # test file -> (call names or None, content)
 
     symbols: list[dict] = []
     total_non_test = 0
@@ -168,7 +276,8 @@ def get_untested_symbols(
         test_importers = test_importers_cache[sym_file]
 
         reached, confidence, reason = _symbol_reached_by_tests(
-            sym, test_importers, index, store, owner, name,
+            sym, test_importers, index, store, owner, name, calls_cache,
+            aliases_by_target.get(sym_file),
         )
 
         if reached:
@@ -220,6 +329,14 @@ def get_untested_symbols(
         "returned_count": len(symbols),
         "total_non_test_symbols": total_non_test,
         "reached_pct": reached_pct,
+        # (L-397) How the test files consulted after the call graph were read:
+        # as code tokens outside imports (a comment or a string is not a
+        # reference) or as text outside import lines, where one still is.
+        "reached_basis": {
+            "code_token_files": sum(1 for called, _ in calls_cache.values() if called is not None),
+            "text_files": sum(1 for called, content in calls_cache.values() if called is None and content),
+            "unreadable_files": sum(1 for _, content in calls_cache.values() if content is None),
+        },
         "symbols": symbols,
         "_meta": {"timing_ms": round(elapsed, 1)},
     }
