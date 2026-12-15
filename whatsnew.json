@@ -1,6 +1,12 @@
 {
-  "current": "1.108.541",
+  "current": "1.108.542",
   "entries": [
+    {
+      "version": "1.108.542",
+      "date": "2026-12-15",
+      "title": "a savings file that cannot be written says why",
+      "summary": "When the savings meter cannot write its file, the warning now names the OS error (a held file, a permission, a full disk) instead of printing NoneType: None. What is written, and when, is unchanged."
+    },
     {
       "version": "1.108.541",
       "date": "2026-12-13",
