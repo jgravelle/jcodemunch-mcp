@@ -571,6 +571,10 @@ def find_implementations(
         return (-conf, -pr, -bl, rec.get("symbol_id", ""))
 
     impls.sort(key=_impl_rank)
+    # Counted before either cut, so a reply cut by `max_results` or
+    # `token_budget` says so: `relationship_counts` counts only what is
+    # returned and cannot show it.
+    implementations_total = len(impls)
     impls = impls[:max_results]
 
     # Token-pack — each record is ~50 tokens
@@ -598,6 +602,8 @@ def find_implementations(
     result = {
         "implementations": out,
         "implementations_returned": len(out),
+        "implementations_total": implementations_total,
+        "implementations_truncated": len(out) < implementations_total,
         "target": {
             "symbol_id": target_id,
             "name": target_name,
