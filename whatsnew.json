@@ -1,6 +1,12 @@
 {
-  "current": "1.108.542",
+  "current": "1.108.543",
   "entries": [
+    {
+      "version": "1.108.543",
+      "date": "2026-12-15",
+      "title": "a test that only imports a function no longer counts as testing it",
+      "summary": "get_untested_symbols no longer counts a test as reaching a function when the test only imports it or names it in a comment, a docstring or a string. The published reach is lower and correct, and the call is much faster on large repositories."
+    },
     {
       "version": "1.108.542",
       "date": "2026-12-15",
