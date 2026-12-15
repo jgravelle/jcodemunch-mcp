@@ -206,7 +206,8 @@ def assemble_task_context(
             the task when omitted.
         intent: Optional override; auto-detected from the task when omitted.
             Recognised: explore, debug, refactor, extend, audit, review.
-        token_budget: End-to-end hard cap on returned tokens (default 8000).
+        token_budget: Token budget for the capsule's entries (default 8000);
+            intent, stage lists and totals come on top.
         include: Optional whitelist of stages to run, intersected with the
             intent strategy (e.g. ["anchor", "blast", "runtime"]). When omitted,
             the full intent strategy runs.

@@ -2840,7 +2840,7 @@ def _build_tools_list(
             description=(
                 "Get full source + imports for one or more symbols in one call. "
                 "Multi-symbol bundles deduplicate shared imports. "
-                "Set token_budget to cap response size; use budget_strategy to control what's kept. "
+                "Set token_budget to pack the symbols that fit; use budget_strategy to control what's kept. "
                 "Supports fqn (PHP FQN via PSR-4) as alternative to symbol_id."
             
             ),
@@ -2873,7 +2873,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Max tokens to return. When set, symbols are ranked and trimmed to fit. Uses budget_strategy to prioritize."
+                        "description": "Token budget for the returned symbols' source, signatures and imports. Symbols are ranked and added whole while they fit; one that doesn't fit is left out. Names, paths, docstrings and each file's import list come on top. budget_strategy sets the ranking; 'compact' returns every symbol without source, whatever the budget."
                     },
                     "budget_strategy": {
                         "type": "string",
@@ -3898,7 +3898,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on response payload (default 4000).",
+                        "description": "Token budget, counted at a flat 50 tokens per implementation (default 4000). Full replies measured about 2x that count.",
                         "default": 4000,
                     },
                 },
@@ -4353,8 +4353,10 @@ def _build_tools_list(
             name="get_untested_symbols",
             description=(
                 "Find functions and methods with no evidence of being exercised by any test file. "
-                "Uses import-graph reachability + name matching (AST call_references when available, "
-                "word-boundary text heuristic as fallback). Returns symbols classified as 'unreached' "
+                "Uses import-graph reachability + name matching (AST call_references first, "
+                "then a read of the test file that skips imports, and in Python comments and strings "
+                "too; where a file's imports cannot be read, every mention counts). "
+                "Returns symbols classified as 'unreached' "
                 "(no test file imports the source file) or 'imported_not_called' (test imports the "
                 "module but no test references this specific function). "
                 "This is heuristic reachability, NOT runtime coverage — it answers 'does any test "
@@ -4519,7 +4521,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on the response's payload (default 4000).",
+                        "description": "Token budget for each cluster's signature and member ids (default 4000). Verdicts, scores and locations come on top; full replies measured about 4x to 5x the counted tokens.",
                         "default": 4000,
                     },
                 },
@@ -4542,7 +4544,7 @@ def _build_tools_list(
                     "repo": {"type": "string", "description": "Repository identifier (owner/repo or just repo name)"},
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on returned tokens (default 2048).",
+                        "description": "Token budget for the signatures in the map (default 2048). Names, paths and ranks come on top; full replies measured about 3x to 5x the budget.",
                         "default": 2048,
                     },
                     "scope": {
@@ -4630,7 +4632,7 @@ def _build_tools_list(
                     "query": {"type": "string", "description": "Natural language or identifier describing the task (max 500 chars)"},
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on returned tokens (default 4000).",
+                        "description": "Token budget for the source text of the returned symbols (default 4000). Names, paths and scores come on top; full replies measured about 2x to 3x the budget.",
                         "default": 4000,
                     },
                     "strategy": {
@@ -4676,9 +4678,8 @@ def _build_tools_list(
             description=(
                 "Gather the context for a task in one call. Classifies it as "
                 "explore/debug/refactor/extend/audit/review intent, runs the right sub-tools, "
-                "returns one source-attributed capsule under token_budget."
-            
-                " Bounded by token_budget; see intent_detected."
+                "returns one source-attributed capsule, its entries packed to fit token_budget; "
+                "see intent_detected."
             ),
             inputSchema={
                 "type": "object",
@@ -4700,7 +4701,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "End-to-end hard cap on returned tokens (default 8000).",
+                        "description": "Token budget for the capsule's entries (default 8000). Intent, stage lists and totals come on top; full replies measured about 1.2x to 1.7x the counted tokens.",
                         "default": 8000,
                     },
                     "include": {
@@ -4860,7 +4861,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on response payload (default 4000).",
+                        "description": "Token budget, counted at a flat 70 tokens per contract (default 4000). Full replies measured about 1.2x to 2.4x that count.",
                         "default": 4000,
                     },
                 },

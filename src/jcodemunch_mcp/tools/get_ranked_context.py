@@ -249,7 +249,8 @@ def get_ranked_context(
     Args:
         repo: Repository identifier (owner/repo or just repo name).
         query: Natural language or identifier describing the task.
-        token_budget: Hard cap on returned tokens (default 4000).
+        token_budget: Token budget for the source text of the returned symbols
+            (default 4000); names, paths and scores come on top.
         strategy: Ranking strategy.
             'combined' (default) = BM25 + PageRank weighted sum.
             'bm25' = pure BM25 text relevance.
