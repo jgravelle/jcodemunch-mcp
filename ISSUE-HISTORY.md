@@ -3860,3 +3860,9 @@ The 1.108.538 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.539 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.539):** **a group contract whose churn was never measured is no longer scored stable** (L-398): `get_group_contracts` sets `stability_score` to `null` and names the reason in `churn_unmeasured` when churn could not be measured, instead of scoring a refusal as zero commits. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-15, release 1.108.543)
+
+The 1.108.540 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.540):** **an impact preview on a hub symbol returns what fits instead of an error** (L-412): `get_impact_preview` keeps the first rows that fit, with `affected_symbols_total`/`_truncated`. Full text: `CHANGELOG.md`.
