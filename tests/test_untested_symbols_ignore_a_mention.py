@@ -408,3 +408,12 @@ def test_only_the_module_name_of_a_path_counts_for_a_used_binding():
     # Disclosed in LEDGER L-413: the record cannot tell a default import from
     # a named one, so a used sibling export still reaches the module's name.
     assert _uses("import { other } from './helper'\ntest('x', () => other())\n", "javascript", {"helper"})
+
+
+def test_a_mod_file_and_a_python_relative_module_name_their_module():
+    """Review round 11: `mod` is import syntax the probe leaves alone, and a
+    Python relative specifier (text route) has no path separator."""
+    assert _uses("import foo from './helper/mod'\ntest('x', () => foo())\n", "javascript", {"helper"})
+    assert _uses("from .helper import foo\n\nfoo()\n", "python", {"helper"})
+    assert _uses("from ..pkg.helper import foo\n\nfoo()\n", "python", {"helper"})
+    assert not _uses("from ..pkg.helper import foo\n\nfoo()\n", "python", {"pkg"})

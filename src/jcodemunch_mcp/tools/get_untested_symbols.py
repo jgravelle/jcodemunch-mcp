@@ -174,11 +174,18 @@ def _module_name_ids(spec: str, word_of: dict[int, str]) -> set[int]:
         return {int(n) for n in _PROBE_RE.findall(text)}
 
     def _word(text: str) -> Optional[str]:
+        # A word the probe left alone (`mod` spells Rust import syntax) is
+        # still written in the specifier as itself.
         ids = _ids(text)
-        return word_of.get(min(ids)) if ids else None
+        return word_of.get(min(ids)) if ids else text
 
+    if "/" not in spec and "\\" not in spec:
+        # A qualified name; a Python relative one (`.helper`, `..pkg.helper`)
+        # names its module by the last component too.
+        components = [c for c in re.split(r"::|\.", spec) if c]
+        return _ids(components[-1]) if components else set()
     segments = [s for s in re.split(r"[/\\]", spec) if s]
-    if len(segments) > 1 or spec.startswith((".", "/")):
+    if segments:
         stems = [s.split(".")[0] if not s.startswith(".") else "" for s in segments]
         stems = [s for s in stems if s]
         if not stems:
@@ -186,8 +193,7 @@ def _module_name_ids(spec: str, word_of: dict[int, str]) -> set[int]:
         if len(stems) > 1 and _word(stems[-1]) in _DIRECTORY_MODULE_FILES:
             return _ids(stems[-2])
         return _ids(stems[-1])
-    components = [c for c in re.split(r"::|\.", spec) if c]
-    return _ids(components[-1]) if components else set()
+    return set()
 
 
 class _TextTestFile:
