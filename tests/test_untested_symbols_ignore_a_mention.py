@@ -360,8 +360,8 @@ def test_a_default_or_whole_module_binding_reaches_the_function_its_path_names(t
     """Review round 9: `import foo from './helper'` records `foo` exactly as
     `import { foo }` would, so the module path is the only place `helper` is
     written. A used binding reaches it, as main did; an unused one does not.
-    `const u = require('./util')` records no local name, so it stays a gap
-    (LEDGER L-413)."""
+    `const u = require('./util')` records no local name; it is covered by
+    the round-12 arm below."""
     repo, store = _repo(tmp_path, {
         "src/helper.js": "export default function helper() { return 1 }\n",
         "src/lonely.js": "export default function lonely() { return 3 }\n",
@@ -417,3 +417,16 @@ def test_a_mod_file_and_a_python_relative_module_name_their_module():
     assert _uses("from .helper import foo\n\nfoo()\n", "python", {"helper"})
     assert _uses("from ..pkg.helper import foo\n\nfoo()\n", "python", {"helper"})
     assert not _uses("from ..pkg.helper import foo\n\nfoo()\n", "python", {"pkg"})
+
+
+def test_a_nameless_js_import_reaches_its_module_as_main_did():
+    """Review round 12: the extractor records no local name for
+    `const h = require('./helper')`, so the binding cannot be checked and the
+    module's name counts as a use, as main's whole-file match read it. A
+    re-export, a C include and a Ruby require stay imports."""
+    assert _uses("const h = require('./helper')\ntest('x', () => h())\n", "javascript", {"helper"})
+    assert _uses("const h = require('./lib/helper.js')\ntest('x', () => h())\n", "typescript", {"helper"})
+    assert not _uses("const h = require('./helper')\n", "javascript", {"lib"})
+    assert not _uses("export * from './helper'\n", "javascript", {"helper"})
+    assert not _uses('#include "../lib/helper.h"\n', "c", {"helper"})
+    assert not _uses("require 'helper'\n", "ruby", {"helper"})

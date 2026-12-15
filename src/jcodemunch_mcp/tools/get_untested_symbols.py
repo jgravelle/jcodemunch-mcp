@@ -157,6 +157,11 @@ def _record_strings(edges) -> list[str]:
     return out
 
 
+# Languages whose extractor records no local name for some bindings
+# (`const h = require(...)`), so a nameless, non-re-export import is read as
+# main read it: its module's name counts as a use.
+_UNRECORDED_BINDING_LANGUAGES = frozenset({"javascript", "typescript", "tsx", "jsx"})
+
 # A file that stands for its directory: `./helper/index` is the module `helper`.
 _DIRECTORY_MODULE_FILES = frozenset({"index", "mod", "__init__"})
 
@@ -263,9 +268,9 @@ class _TextTestFile:
             self._occurrences.clear()
             self._import_occ = set()
             return
-        self._bound_path_occ = self._path_words_of_used_bindings(after)
+        self._bound_path_occ = self._path_words_of_used_bindings(after, language)
 
-    def _path_words_of_used_bindings(self, edges) -> set[int]:
+    def _path_words_of_used_bindings(self, edges, language: str = "") -> set[int]:
         """Module-path occurrences that may name what a used binding calls.
 
         `import helper from './helper'` and `const h = require('./helper')`
@@ -278,10 +283,15 @@ class _TextTestFile:
         one, so `import { other } from './helper'` with `other` used also
         reaches `helper`, toward reached as main did (LEDGER L-413).
         `import { slugify } from './slugify'` with `slugify` never used still
-        reaches nothing (L-397 review round 9). An import whose record binds
-        no name (`export * from`, `#include`, and `const h = require(...)`,
-        whose local name the extractor does not record) is left an import:
-        the last is a known gap (LEDGER L-413).
+        reaches nothing (L-397 review round 9).
+
+        A JS/TS import whose record binds no name and re-exports nothing
+        (`const h = require('./helper')`, whose local name the extractor
+        does not record, a bare `require(...)`, `import './helper'`,
+        `import * as h from ...`) counts its module's name as a use, the
+        reading main gave it, because the binding cannot be checked (L-397
+        review round 12; the extractor fix is LEDGER L-413). A re-export, a
+        C `#include` and a Ruby `require` stay imports.
         """
         word_of = {i: w for w, occ in self._occurrences.items() for i in occ}
 
@@ -300,6 +310,13 @@ class _TextTestFile:
             aliases = edge.get("aliases")
             if isinstance(aliases, dict):
                 binding_text += [k for k in aliases if isinstance(k, str)]
+            if (
+                language in _UNRECORDED_BINDING_LANGUAGES
+                and not binding_text
+                and not edge.get("is_re_export")
+            ):
+                out |= path_ids
+                continue
             bound = {
                 word_of[int(n)]
                 for text in binding_text for n in _PROBE_RE.findall(text)
