@@ -1,6 +1,12 @@
 {
-  "current": "1.108.543",
+  "current": "1.108.544",
   "entries": [
+    {
+      "version": "1.108.544",
+      "date": "2026-12-15",
+      "title": "assemble_task_context and find_implementations say what their budget cut",
+      "summary": "assemble_task_context and find_implementations now say when their token budget cut something: which stages lost entries, and how many implementations there were in all. No entry takes the counted total past the budget."
+    },
     {
       "version": "1.108.543",
       "date": "2026-12-15",
