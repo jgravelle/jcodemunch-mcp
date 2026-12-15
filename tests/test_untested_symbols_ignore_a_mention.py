@@ -393,3 +393,18 @@ def test_a_call_in_a_field_with_a_nested_format_spec_reaches():
     # pinned directly: it must see the outer field's call through a nested spec.
     assert "helper" in gus._fstring_field_text("{helper(2):>{w}}")
     assert "helper" in gus._fstring_field_text("{d['k']:{helper()}}")
+
+
+def test_only_the_module_name_of_a_path_counts_for_a_used_binding():
+    """Review round 10: the module's own name, not every word of its path."""
+    # An index file stands for its directory.
+    assert _uses("import foo from './helper/index'\ntest('x', () => foo())\n", "javascript", {"helper"})
+    # A file extension is not the module's name.
+    assert _uses("import foo from '../lib/helper.js'\ntest('x', () => foo())\n", "javascript", {"helper"})
+    # The package words before a qualified module name are not it.
+    java = "import com.acme.util.Other;\n\nclass T { void t() { new Other(); } }\n"
+    assert not _uses(java, "java", {"util"})
+    assert not _uses(java, "java", {"acme"})
+    # Disclosed in LEDGER L-413: the record cannot tell a default import from
+    # a named one, so a used sibling export still reaches the module's name.
+    assert _uses("import { other } from './helper'\ntest('x', () => other())\n", "javascript", {"helper"})

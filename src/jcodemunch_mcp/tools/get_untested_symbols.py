@@ -157,6 +157,39 @@ def _record_strings(edges) -> list[str]:
     return out
 
 
+# A file that stands for its directory: `./helper/index` is the module `helper`.
+_DIRECTORY_MODULE_FILES = frozenset({"index", "mod", "__init__"})
+
+
+def _module_name_ids(spec: str, word_of: dict[int, str]) -> set[int]:
+    """The placeholder ids of the word that names the module in a probed specifier.
+
+    A file path names its module by the last segment without its extension
+    (`./lib/helper.js` -> `helper`), or by the directory when that segment is
+    an index file (`./helper/index` -> `helper`). A qualified name
+    (`com.acme.Util`, `crate::util::helper`) names it by its last component.
+    Only that word is returned, never the package words before it.
+    """
+    def _ids(text: str) -> set[int]:
+        return {int(n) for n in _PROBE_RE.findall(text)}
+
+    def _word(text: str) -> Optional[str]:
+        ids = _ids(text)
+        return word_of.get(min(ids)) if ids else None
+
+    segments = [s for s in re.split(r"[/\\]", spec) if s]
+    if len(segments) > 1 or spec.startswith((".", "/")):
+        stems = [s.split(".")[0] if not s.startswith(".") else "" for s in segments]
+        stems = [s for s in stems if s]
+        if not stems:
+            return set()
+        if len(stems) > 1 and _word(stems[-1]) in _DIRECTORY_MODULE_FILES:
+            return _ids(stems[-2])
+        return _ids(stems[-1])
+    components = [c for c in re.split(r"::|\.", spec) if c]
+    return _ids(components[-1]) if components else set()
+
+
 class _TextTestFile:
     """A test file read as text, knowing which occurrences of a name are imports.
 
@@ -233,8 +266,11 @@ class _TextTestFile:
         bind the module's default export, or the whole module, under a local
         name, and the extractor records a default import exactly as it records
         `import { helper }`: the module path is then the only place the
-        function's name is written. So a word of the path's last segment
-        counts as a use when its import binds a name the file uses.
+        function's name is written. So the module's own name (see
+        ``_module_name_ids``) counts as a use when its import binds a name
+        the file uses. The record cannot tell a default import from a named
+        one, so `import { other } from './helper'` with `other` used also
+        reaches `helper`, toward reached as main did (LEDGER L-413).
         `import { slugify } from './slugify'` with `slugify` never used still
         reaches nothing (L-397 review round 9). An import whose record binds
         no name (`export * from`, `#include`, and `const h = require(...)`,
@@ -251,7 +287,7 @@ class _TextTestFile:
             spec = edge.get("specifier")
             if edge.get("dynamic_unresolved") or not isinstance(spec, str):
                 continue
-            path_ids = {int(n) for n in _PROBE_RE.findall(re.split(r"[/\\]", spec)[-1])}
+            path_ids = _module_name_ids(spec, word_of)
             if not path_ids:
                 continue
             binding_text = _string_values(edge.get("names"))
