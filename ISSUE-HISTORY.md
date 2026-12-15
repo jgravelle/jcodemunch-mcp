@@ -3854,3 +3854,9 @@ The 1.108.537 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.538 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.538):** **a dirty non-ASCII file the index already re-read no longer refuses absence** (#1732, @HeyImBG): `subject_state` reads `git status` with `-z`, so an edited non-ASCII file the watcher already re-indexed no longer blocks an absence claim. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-15, release 1.108.542)
+
+The 1.108.539 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.539):** **a group contract whose churn was never measured is no longer scored stable** (L-398): `get_group_contracts` sets `stability_score` to `null` and names the reason in `churn_unmeasured` when churn could not be measured, instead of scoring a refusal as zero commits. Full text: `CHANGELOG.md`.
