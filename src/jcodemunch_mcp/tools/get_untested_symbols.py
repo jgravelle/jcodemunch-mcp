@@ -380,9 +380,10 @@ def _symbol_reached_by_tests(
 ) -> tuple[bool, float, str]:
     """Check whether any test file that imports *sym*'s file uses it.
 
-    *aliases* maps a test file to ``{local_name: imported_name}`` for its
-    imports of *sym*'s file, so ``from m import helper as h`` then ``h()``
-    reaches ``helper``.
+    *aliases* maps a test file to ``{local_name: {imported names}}`` for
+    every alias it binds, so ``from m import helper as h`` then ``h()``
+    reaches ``helper``, and a local name reused for two imports (``as sut``
+    in two tests) reaches both.
 
     Returns (reached: bool, confidence: float, reason: str).
     """
@@ -396,7 +397,7 @@ def _symbol_reached_by_tests(
 
     def _names_in(tf: str) -> set[str]:
         bound = (aliases or {}).get(tf) or {}
-        return {sym_name} | {local for local, imported in bound.items() if imported == sym_name}
+        return {sym_name} | {local for local, imported in bound.items() if sym_name in imported}
 
     # --- AST path: check call_references on test symbols ---
     get_callers = getattr(index, "get_callers_by_name", None)
@@ -480,21 +481,26 @@ def get_untested_symbols(
         index.imports, source_files, index.alias_map,
         getattr(index, "psr4_map", None),
     )
-    # (L-397) {test file: {local name: imported name}}, every import alias a
-    # test binds. Keyed by the test file, not by the file the alias's import
+    # (L-397) {test file: {local name: {imported names}}}, every import alias
+    # a test binds. Keyed by the test file, not by the file the alias's import
     # resolves to: `from pkg import helper as h` resolves to `pkg/__init__.py`
     # while the test reaches `pkg/helper.py` through the re-export, so a map
     # keyed by target filed `h` where the symbol's own file never looked
-    # (review round 13). An alias of the same name from another module can
-    # only err toward reached, which main's whole-file match already did.
-    aliases_by_test: dict[str, dict[str, str]] = {}
+    # (review round 13). A set, because one local name can be bound to
+    # several imports in one file (`as sut` in two tests, review round 14);
+    # a plain dict kept only the last. Every name a local was bound to is
+    # read as used where the local is, so a reuse errs toward reached, which
+    # main's whole-file match already did.
+    aliases_by_test: dict[str, dict[str, set[str]]] = {}
     for src_file, file_imports in index.imports.items():
         if not _is_test_file(src_file):
             continue
         for imp in file_imports:
             bound = imp.get("aliases") or {}
             if bound:
-                aliases_by_test.setdefault(src_file, {}).update(bound)
+                held = aliases_by_test.setdefault(src_file, {})
+                for local, imported in bound.items():
+                    held.setdefault(local, set()).add(imported)
 
     # Partition: which files are tests?
     test_file_set = frozenset(f for f in index.source_files if _is_test_file(f))

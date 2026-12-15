@@ -444,3 +444,20 @@ def test_a_python_alias_through_a_package_reexport_reaches(tmp_path):
     untested = _untested(repo, store)
     assert "helper" not in untested, untested
     assert untested.get("other") == "imported_not_called", untested
+
+
+def test_a_local_alias_reused_for_two_imports_reaches_both(tmp_path):
+    """Review round 14: one dict per test file kept only the last binding of
+    a reused local name, the per-test `as sut` pattern."""
+    repo, store = _repo(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/parse.py": "def parse():\n    return 1\n",
+        "pkg/render.py": "def render():\n    return 2\n",
+        "tests/test_sut.py": (
+            "def test_parse():\n    from pkg.parse import parse as sut\n    assert sut() == 1\n\n\n"
+            "def test_render():\n    from pkg.render import render as sut\n    assert sut() == 2\n"
+        ),
+    })
+    untested = _untested(repo, store)
+    assert "parse" not in untested, untested
+    assert "render" not in untested, untested
