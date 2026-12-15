@@ -217,7 +217,11 @@ def assemble_task_context(
     Returns:
         Dict with ``entries`` list (each attributed to a ``source_tool``),
         ``intent_detected``, ``intent_confidence``, ``strategy_applied``,
-        ``stages_run`` list, ``anchors``, and ``_meta``.
+        ``stages_run`` list, ``anchors``, and ``_meta``. When the budget
+        cut anything, ``entries_truncated`` is true and ``stages_cut`` names
+        each stage that lost an entry or never ran because the budget was
+        spent. A stage cut before it added anything is not in ``stages_run``;
+        a stage that added some entries and lost others is in both.
     """
     start = time.perf_counter()
 
@@ -335,6 +339,13 @@ def assemble_task_context(
 
     def _budget_remaining() -> int:
         return max(0, token_budget - total_tokens)
+
+    def _note_similar_cut(stage: str, out: dict) -> None:
+        # find_similar_symbols packs its clusters under the budget this call
+        # hands it; a cluster it left out for that budget is this budget's cut.
+        limits = out.get("output_limits") or {}
+        if int(limits.get("clusters_omitted_by_token_budget") or 0) > 0:
+            _mark_cut(stage)
 
     # Helpers to invoke each stage. Each stage handles its own errors and
     # contributes 0..N entries.
@@ -547,7 +558,8 @@ def assemble_task_context(
                     if impls:
                         _add_entry("implementations", "find_implementations", {
                             "of_symbol": sym["id"],
-                            "count": len(impls),
+                            # Every implementation found, not the page of 8.
+                            "count": out.get("implementations_total", len(impls)),
                             "top": [
                                 {"id": i.get("symbol_id", ""), "kind": i.get("relationship", ""),
                                  "confidence": i.get("confidence", 0)}
@@ -566,6 +578,7 @@ def assemble_task_context(
                 storage_path=storage_path,
             )
             if isinstance(out, dict) and "error" not in out:
+                _note_similar_cut("similar", out)
                 clusters = out.get("clusters", []) or []
                 if clusters:
                     _add_entry("similar", "find_similar_symbols", {
@@ -708,6 +721,7 @@ def assemble_task_context(
                 storage_path=storage_path,
             )
             if isinstance(out, dict) and "error" not in out:
+                _note_similar_cut("similar_changed", out)
                 clusters = out.get("clusters", []) or []
                 if clusters:
                     _add_entry("similar_changed", "find_similar_symbols", {

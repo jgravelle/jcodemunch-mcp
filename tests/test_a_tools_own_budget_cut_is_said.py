@@ -70,7 +70,7 @@ def test_a_cut_names_the_stage_and_drops_it_from_stages_run(tmp_path):
     assert "callers" in out["stages_cut"]
     assert "callers" not in out["stages_run"]
     assert "anchor" in out["stages_run"]
-    assert not set(out["stages_cut"]) & set(out["stages_run"])
+    assert "anchor" not in out["stages_cut"]
 
 
 def test_no_entry_takes_the_total_past_the_budget(tmp_path):
@@ -81,9 +81,29 @@ def test_no_entry_takes_the_total_past_the_budget(tmp_path):
     assert out["entries_truncated"] is True
     assert "anchor" in out["stages_cut"]
     assert "anchor" not in out["stages_run"]
-    # A stage that ran and found nothing to add (no runtime traces here)
-    # still ran; only the stages the budget cut leave `stages_run`.
-    assert not set(out["stages_cut"]) & set(out["stages_run"])
+    # A stage the budget cut before it added anything is not in stages_run.
+    for stage in out["stages_cut"]:
+        assert stage not in out["stages_run"] or any(e["stage"] == stage for e in out["entries"]), stage
+
+
+def test_a_stage_that_lost_some_entries_is_in_both_lists(tmp_path):
+    """Review: with two anchors and room for one, the anchor stage ran and was cut."""
+    repo, store = _repo(tmp_path)
+
+    def call(budget):
+        out = assemble_task_context(repo=repo, task=TASK, intent="debug", symbols=["parse", "load"],
+                                    token_budget=budget, storage_path=store)
+        assert "error" not in out, out
+        return out
+
+    full = call(8000)
+    anchors = [e["tokens"] for e in full["entries"] if e["stage"] == "anchor"]
+    assert len(anchors) == 2, full["entries"]
+    out = call(anchors[0])
+    assert [e["stage"] for e in out["entries"]] == ["anchor"]
+    assert "anchor" in out["stages_run"]
+    assert "anchor" in out["stages_cut"]
+    assert out["entries_truncated"] is True
 
 
 # --- find_implementations: the same silent cut ------------------------------
@@ -131,3 +151,45 @@ def test_find_implementations_says_when_its_own_limit_cut_the_list(tmp_path):
     assert by_count["implementations_returned"] == 2
     assert by_count["implementations_total"] == n
     assert by_count["implementations_truncated"] is True
+
+
+def test_the_implementations_stage_counts_every_implementation(tmp_path):
+    """Review: the stage asks for a page of 8 and published its length as `count`."""
+    files = dict(_IMPL_REPO)
+    files.update({
+        f"impl_{i}.py": f"from base import Base\n\n\nclass Impl{i}(Base):\n    def run(self):\n        return {i}\n"
+        for i in range(6, 11)
+    })
+    for rel, text in files.items():
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    store = str(tmp_path / ".index")
+    res = index_folder(str(tmp_path), use_ai_summaries=False, storage_path=store)
+    out = assemble_task_context(repo=res["repo"], task="refactor Base", intent="refactor", symbols=["Base"],
+                                token_budget=8000, storage_path=store)
+    entry = next(e for e in out["entries"] if e["stage"] == "implementations")
+    assert entry["count"] == 11, entry
+
+
+def test_a_cluster_find_similar_symbols_left_out_for_the_budget_is_a_cut(tmp_path, monkeypatch):
+    """Review: the similar stages hand find_similar_symbols part of the budget,
+    and the clusters it left out for that budget never reached the reply."""
+    from jcodemunch_mcp.tools import find_similar_symbols as fss
+
+    repo, store = _repo(tmp_path)
+    # The key read below is the real producer's, not one the stub invents.
+    real = fss.find_similar_symbols(repo, storage_path=store)
+    assert "clusters_omitted_by_token_budget" in real["output_limits"], real
+
+    def stub(*args, omitted, **kwargs):
+        return {
+            "clusters": [{"verdict": "dup", "size": 2, "canonical": {"symbol_id": "x"}, "avg_similarity": 0.9}],
+            "output_limits": {"clusters_omitted_by_token_budget": omitted},
+        }
+
+    for omitted, cut in ((2, True), (0, False)):
+        monkeypatch.setattr(fss, "find_similar_symbols", lambda *a, _o=omitted, **k: stub(*a, omitted=_o, **k))
+        out = assemble_task_context(repo=repo, task="refactor parse", intent="refactor", symbols=["parse"],
+                                    include=["similar"], token_budget=8000, storage_path=store)
+        assert any(e["stage"] == "similar" for e in out["entries"]), out["entries"]
+        assert ("similar" in out["stages_cut"]) is cut, out
+        assert out["entries_truncated"] is cut, out
