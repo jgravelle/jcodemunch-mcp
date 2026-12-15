@@ -480,21 +480,21 @@ def get_untested_symbols(
         index.imports, source_files, index.alias_map,
         getattr(index, "psr4_map", None),
     )
-    # (L-397) {target file: {test file: {local name: imported name}}}, the
-    # import aliases a test binds, as get_extraction_candidates reads them.
-    aliases_by_target: dict[str, dict[str, dict[str, str]]] = {}
+    # (L-397) {test file: {local name: imported name}}, every import alias a
+    # test binds. Keyed by the test file, not by the file the alias's import
+    # resolves to: `from pkg import helper as h` resolves to `pkg/__init__.py`
+    # while the test reaches `pkg/helper.py` through the re-export, so a map
+    # keyed by target filed `h` where the symbol's own file never looked
+    # (review round 13). An alias of the same name from another module can
+    # only err toward reached, which main's whole-file match already did.
+    aliases_by_test: dict[str, dict[str, str]] = {}
     for src_file, file_imports in index.imports.items():
         if not _is_test_file(src_file):
             continue
         for imp in file_imports:
             bound = imp.get("aliases") or {}
-            if not bound:
-                continue
-            target = resolve_specifier(
-                imp["specifier"], src_file, source_files, index.alias_map, getattr(index, "psr4_map", None),
-            )
-            if target and target != src_file:
-                aliases_by_target.setdefault(target, {}).setdefault(src_file, {}).update(bound)
+            if bound:
+                aliases_by_test.setdefault(src_file, {}).update(bound)
 
     # Partition: which files are tests?
     test_file_set = frozenset(f for f in index.source_files if _is_test_file(f))
@@ -529,7 +529,7 @@ def get_untested_symbols(
 
         reached, confidence, reason = _symbol_reached_by_tests(
             sym, test_importers, index, store, owner, name, calls_cache,
-            aliases_by_target.get(sym_file),
+            aliases_by_test,
         )
 
         if reached:

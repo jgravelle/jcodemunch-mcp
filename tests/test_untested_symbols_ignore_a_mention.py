@@ -430,3 +430,17 @@ def test_a_nameless_js_import_reaches_its_module_as_main_did():
     assert not _uses("export * from './helper'\n", "javascript", {"helper"})
     assert not _uses('#include "../lib/helper.h"\n', "c", {"helper"})
     assert not _uses("require 'helper'\n", "ruby", {"helper"})
+
+
+def test_a_python_alias_through_a_package_reexport_reaches(tmp_path):
+    """Review round 13: `from pkg import helper as h` resolves to
+    `pkg/__init__.py`, while the test reaches `pkg/helper.py` through its
+    re-export, so an alias map keyed by the resolved file never met it."""
+    repo, store = _repo(tmp_path, {
+        "pkg/__init__.py": "from .helper import helper, other\n",
+        "pkg/helper.py": "def helper():\n    return 1\n\n\ndef other():\n    return 2\n",
+        "tests/test_h.py": "from pkg import helper as h, other\n\n\ndef test_h():\n    assert h() == 1\n",
+    })
+    untested = _untested(repo, store)
+    assert "helper" not in untested, untested
+    assert untested.get("other") == "imported_not_called", untested
