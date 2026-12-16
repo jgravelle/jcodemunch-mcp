@@ -69,7 +69,7 @@
     "schema_baseline": {
       "path": "benchmarks/schema_baseline.json",
       "pattern": null,
-      "sha256": "83eb5f270c51973d24aba6739bc00a578366fe1e00b21587a66d82bcab2bdb8f"
+      "sha256": "254108a3c7e72a89c39f3f292f2a5854cd7b7a7d621591eb3f7dc951bf8c35c5"
     },
     "token_tasks": {
       "path": "benchmarks/tasks.json",
