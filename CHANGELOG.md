@@ -8,6 +8,16 @@
 
 The walk is breadth first now, so every symbol is reached by a shortest path and expanded while it is inside the limit, and callers are sorted, so the reply is the same in every process. When a reply is cut to fit the response limit (L-412), the rows it keeps are the nearest callers. The caller lookup `get_call_hierarchy` shares now reads files in sorted order too, so its callers can come back in a different order than before; which callers it lists does not change. On this repository's own index, `compute_content_hash` went from 334 affected symbols to 670, `record_savings` from 1,620 to 1,625 and `checkpoint` from 6,632 to 7,118. Found by the jcm-v2 review (L-428).
 
+## [1.108.546] - 2026-12-16 - the packages we ship no longer serve the network without a token
+
+### Fixed - the packages we ship no longer serve the network without a token
+
+The HTTP transports answer anyone who can reach them unless `JCODEMUNCH_HTTP_TOKEN` is set; bound off loopback without one, the server prints a warning and serves. Three defaults we ship bound off loopback without one. The `.deb` that `packaging/debian/build_deb.sh` builds listened on `0.0.0.0:8901`, so enabling its service opened it to the whole network. `docker-compose.yml` published port 8901 on every host interface with the token defaulting to empty, and its Caddy service published 80 and 443 in front of the same server. The Odysseus recipe in `CLIENTS.md` and `USER_GUIDE.md` told users to run `--host 0.0.0.0` with the token unset. Two texts also said the opposite of what happens: `examples/otel-collector/README.md` and a docstring in `runtime/http_routes.py` said the transport refuses a tokenless request off loopback.
+
+Now the `.deb` listens on `127.0.0.1`, and its build script shows how to open it with a token. `docker compose up` stops with an error when `JCODEMUNCH_HTTP_TOKEN` is unset or empty, and publishes 8901 on `127.0.0.1` only. The Dockerfile shows `-p 127.0.0.1:8901:8901` with a token. The Odysseus recipe binds the one address the container reaches the host on, with a check from both sides, and the two texts say what the server does. The server itself is unchanged: a host you bind yourself still serves without a token, with the same warning. A test reads the `.deb` script and the compose file as shipped, and every code block in the instruction docs, and fails on a bind to every interface (as `--host`, `JCODEMUNCH_HOST` or a `"host"` key) with no non-empty token in the same block (L-427).
+
+If you upgrade: a `.deb` service that served other machines listens on `127.0.0.1` after the upgrade, because the package replaces its unit file; open it again with the token file and override shown at the top of `build_deb.sh`. Compose reads the token for every command, so `docker compose down`, `ps` and `logs` also stop with an error until `JCODEMUNCH_HTTP_TOKEN` is set.
+
 ## [1.108.545] - 2026-12-16 - the source tools redact a secret, and a token budget says what it counts
 
 ### Fixed - the source tools redact a secret like every other tool

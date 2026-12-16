@@ -553,6 +553,8 @@ Everything jCodeMunch does beyond answering a tool call is listed here. All of i
 
   With the token unset these routes return **503 rather than running unauthenticated** — a missing token disables the endpoint instead of opening it. A default install accepts nothing, listens for nothing, and needs no action from you to keep it that way.
 
+  The MCP tools on the same HTTP transport are not gated that way: bound to a non-loopback host with no token, the server prints a warning and serves them to anyone who can reach the port. So set `JCODEMUNCH_HTTP_TOKEN`, or bind `127.0.0.1` or one address that only the machines you mean can reach (a Docker bridge address is reachable from every container on that host). The `.deb` binds `127.0.0.1`, `docker-compose.yml` will not start without a token, and no recipe in these docs binds every interface without one (L-427).
+
   ⚠ Until v1.108.274 this list named `POST /org/report` and described it as the sole remote-write route. That was true when written and was not revisited when the runtime-ingest routes were added. Reported by [@elfrost](https://github.com/elfrost) ([#449](https://github.com/jgravelle/jcodemunch-mcp/issues/449)). The count is now pinned by `tests/test_security_disclosure.py`, because the promise this section makes is that the enumeration is *complete*, and a sentence cannot keep that promise on its own.
 
 Beyond the token-counting file and the user-invoked calls listed above, the base package makes no other network calls and leaves no other persistent processes. AI-summary extras call their configured provider's API only when you enable them — see the [extras matrix below](#optional-extras--system-surfaces-each-pulls-in).

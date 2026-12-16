@@ -1,0 +1,34 @@
+# jcodemunch-mcp's declared scope for AgentAvow.
+# Spec: https://github.com/AgentAvow/AgentAvow/blob/main/docs/standards/agentavow-manifest-v0.md
+# Every host below is listed, with what reaches it, in SECURITY.md.
+version: agentavow-manifest-v0
+
+egress:
+  # Anonymous savings counter, on by default (share_savings: false turns it off),
+  # and license validation, only when a license key is set.
+  - j.gravelle.us
+  # One-time download of the token-counting file (tokenizer_download: false turns it off).
+  - openaipublic.blob.core.windows.net
+  # index_repo, only when a tool call asks for a GitHub repository.
+  - api.github.com
+  # The optional local embedding model, only when embeddings are turned on.
+  - huggingface.co
+  - .huggingface.co
+  - .hf.co
+  # install-pack, a CLI command a user runs.
+  - jcodemunch.com
+
+capabilities:
+  - filesystem:read
+  - filesystem:write
+  - network:egress
+  - process:spawn
+  - env:read
+
+note: >-
+  Reads the repositories you point it at and writes its index under ~/.code-index.
+  Spawns git and its own index-file command, and a language server or a diagram
+  viewer only when you configure one; list argv, never a shell. AI summaries
+  call a provider only when you configure one, at the endpoint you set. The login
+  service (watch-install) and the .deb systemd unit are opt-in install steps a user
+  runs; nothing registers them otherwise.
