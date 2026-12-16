@@ -4,8 +4,13 @@
 #   DOMAIN=mcp.example.com JCODEMUNCH_HTTP_TOKEN=mysecret docker compose up -d
 #
 # For local testing (no TLS):
-#   docker compose up -d jcodemunch
-#   # Access at http://localhost:8901/sse
+#   JCODEMUNCH_HTTP_TOKEN=mysecret docker compose up -d jcodemunch
+#   # Access at http://localhost:8901/sse with `Authorization: Bearer mysecret`
+#
+# JCODEMUNCH_HTTP_TOKEN is required (L-427). The server serves anyone who can
+# reach it unless a token is set, and Caddy publishes 80/443 to the network,
+# so compose refuses to start without one. Port 8901 is published on
+# 127.0.0.1 only; reach the server from other machines through Caddy.
 
 services:
   jcodemunch:
@@ -16,12 +21,12 @@ services:
       - JCODEMUNCH_TRANSPORT=sse
       - JCODEMUNCH_HOST=0.0.0.0
       - JCODEMUNCH_PORT=8901
-      - JCODEMUNCH_HTTP_TOKEN=${JCODEMUNCH_HTTP_TOKEN:-}
+      - JCODEMUNCH_HTTP_TOKEN=${JCODEMUNCH_HTTP_TOKEN:?set JCODEMUNCH_HTTP_TOKEN to a long random string}
       - JCODEMUNCH_RATE_LIMIT=${JCODEMUNCH_RATE_LIMIT:-60}
     volumes:
       - code-index:/data/code-index
     ports:
-      - "8901:8901"  # Direct access (remove if using Caddy exclusively)
+      - "127.0.0.1:8901:8901"  # Direct access from this machine only (remove if using Caddy exclusively)
 
   caddy:
     image: caddy:2-alpine

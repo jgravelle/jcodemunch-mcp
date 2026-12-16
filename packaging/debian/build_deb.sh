@@ -9,6 +9,21 @@
 # Output: jcodemunch-mcp_<version>_all.deb in the current directory.
 # Install: sudo apt install ./jcodemunch-mcp_<version>_all.deb
 # Enable:  sudo systemctl enable --now jcodemunch-mcp
+#
+# The service listens on 127.0.0.1:8901 only (L-427). The HTTP transport
+# serves anyone who can reach it unless JCODEMUNCH_HTTP_TOKEN is set, so a
+# default of 0.0.0.0 opened an enabled service to the whole network. To serve
+# other machines, set a token and the bind together. Keep the token in a file
+# only root can read (Environment= values are visible to every local user
+# through `systemctl show`):
+#   echo 'JCODEMUNCH_HTTP_TOKEN=<long-random-string>' | sudo tee /etc/jcodemunch-mcp/token.env
+#   sudo chmod 600 /etc/jcodemunch-mcp/token.env
+# then `sudo systemctl edit jcodemunch-mcp`:
+#   [Service]
+#   EnvironmentFile=/etc/jcodemunch-mcp/token.env
+#   ExecStart=
+#   ExecStart=/usr/bin/jcodemunch-mcp serve --transport streamable-http --host 0.0.0.0 --port 8901
+# Clients then send `Authorization: Bearer <token>`.
 
 set -e
 
@@ -60,11 +75,11 @@ python3 -m venv "$BUILD_DIR$INSTALL_PATH"
 BUILD_ABS_PATH=$(realpath "$BUILD_DIR$INSTALL_PATH")
 find "$BUILD_DIR$INSTALL_PATH/bin" -type f -exec sed -i "s|$BUILD_ABS_PATH|/opt/$PACKAGE_NAME|g" {} +
 
-# 5. Default configuration (Standard SSE for network access)
+# 5. Default configuration (loopback only; see the header for network access)
 cat <<EOF > "$BUILD_DIR$CONFIG_PATH/config.jsonc"
 {
   "transport": "streamable-http",
-  "host": "0.0.0.0",
+  "host": "127.0.0.1",
   "port": 8901,
   "log_level": "INFO",
   "share_savings": true,
@@ -97,7 +112,7 @@ User=$SERVICE_USER
 Group=$SERVICE_USER
 Environment=CODE_INDEX_PATH=$DATA_PATH
 # Start in Streamable HTTP mode (modern MCP protocol, Antigravity-compatible)
-ExecStart=/usr/bin/$PACKAGE_NAME serve --transport streamable-http --host 0.0.0.0 --port 8901
+ExecStart=/usr/bin/$PACKAGE_NAME serve --transport streamable-http --host 127.0.0.1 --port 8901
 Restart=always
 RestartSec=5
 # Security: filesystem restrictions
