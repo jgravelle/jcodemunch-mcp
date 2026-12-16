@@ -36,7 +36,8 @@ def systemd(monkeypatch, tmp_path: Path):
     """A systemctl that answers what the test says, and a unit file the test owns."""
     unit = tmp_path / "jcodemunch-watch.service"
     monkeypatch.setattr(si, "_systemd_unit_path", lambda: unit)
-    monkeypatch.setattr(si.shutil, "which", lambda name: "/usr/bin/systemctl")
+    monkeypatch.setattr(si, "exe_which", lambda name: "/usr/bin/systemctl")
+    monkeypatch.setattr(si, "resolve_program", lambda name: "/usr/bin/" + name)  # L-431
     answer: dict = {}
 
     def run(args, **kw):
@@ -152,7 +153,7 @@ def test_a_nonzero_exit_alone_is_not_inactive(systemd):
 
 def test_no_systemctl_means_no_systemd_service(monkeypatch, tmp_path):
     monkeypatch.setattr(si, "_systemd_unit_path", lambda: tmp_path / "x.service")
-    monkeypatch.setattr(si.shutil, "which", lambda name: None)
+    monkeypatch.setattr(si, "exe_which", lambda name: None)
     s = si._status_systemd()
     assert s["active"] is False and s["status"] == "not_installed", s
 
@@ -174,6 +175,7 @@ def test_get_watch_status_reports_a_raising_probe_as_unknown(monkeypatch, tmp_pa
 def launchd(monkeypatch, tmp_path: Path):
     plist = tmp_path / "com.jcodemunch.watch.plist"
     monkeypatch.setattr(si, "_launchd_plist_path", lambda: plist)
+    monkeypatch.setattr(si, "resolve_program", lambda name: "/bin/" + name)  # L-431
     answer: dict = {}
 
     def run(args, **kw):

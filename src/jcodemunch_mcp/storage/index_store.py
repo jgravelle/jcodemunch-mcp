@@ -22,6 +22,7 @@ from .sqlite_store import (
     _default_base_path,
     _meta_names_other_repo,
 )
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -824,7 +825,7 @@ def _get_git_head(repo_path: Path) -> Optional[str]:
     """Get current HEAD commit hash for a git repo, or None."""
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            [resolve_program("git"), "rev-parse", "HEAD"],
             cwd=str(repo_path),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             stdin=subprocess.DEVNULL,
@@ -845,7 +846,7 @@ def _get_git_branch(repo_path: Path) -> Optional[str]:
     """
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            [resolve_program("git"), "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=str(repo_path),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             stdin=subprocess.DEVNULL,

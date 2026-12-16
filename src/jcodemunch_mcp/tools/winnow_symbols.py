@@ -41,6 +41,7 @@ from ..path_glob import matches as _glob_match
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from .pagerank import compute_pagerank
 from ._git_history import GitHistoryQueryError, history_query_succeeded
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ _RANK_AXES = frozenset({"importance", "complexity", "churn", "name"})
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes]:
     try:
         r = subprocess.run(
-            ["git"] + args,
+            [resolve_program("git")] + args,
             cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )

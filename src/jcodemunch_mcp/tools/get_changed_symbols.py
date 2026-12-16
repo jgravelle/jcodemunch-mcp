@@ -16,6 +16,7 @@ from ..parser.symbols import compute_content_hash
 from ..word_rule import word_pattern
 from ._utils import index_status_to_tool_error, resolve_repo
 from .get_blast_radius import _build_reverse_adjacency, _bfs_importers, blast_verdict
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ def _run_git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str, st
     """Run a git command; return (returncode, stdout, stderr)."""
     try:
         r = subprocess.run(
-            ["git"] + args,
+            [resolve_program("git")] + args,
             cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, stdin=subprocess.DEVNULL,
         )

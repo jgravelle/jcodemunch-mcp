@@ -35,6 +35,7 @@ from ._git_history import history_coverage, history_coverage_is_complete
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from ._utils import resolve_repo
 from .get_dependency_graph import _build_adjacency
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +138,7 @@ def _temporal_edges(
     try:
         # Signature diagnostics are unrelated stdout, not pathname records.
         r = subprocess.run(
-            ["git", "log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT],
+            [resolve_program("git"), "log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT],
             cwd=source_root, capture_output=True,
             timeout=60, stdin=subprocess.DEVNULL,
         )
@@ -516,7 +517,7 @@ def get_tectonic_map(
     if index.source_root:
         try:
             r = subprocess.run(
-                ["git", "rev-parse", "--git-dir"],
+                [resolve_program("git"), "rev-parse", "--git-dir"],
                 cwd=index.source_root, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=5, stdin=subprocess.DEVNULL,
             )
