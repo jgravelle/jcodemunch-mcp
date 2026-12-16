@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.546] - 2026-12-16 - the packages we ship no longer serve the network without a token
+
 ### Fixed - the packages we ship no longer serve the network without a token
 
 The HTTP transports answer anyone who can reach them unless `JCODEMUNCH_HTTP_TOKEN` is set; bound off loopback without one, the server prints a warning and serves. Three defaults we ship bound off loopback without one. The `.deb` that `packaging/debian/build_deb.sh` builds listened on `0.0.0.0:8901`, so enabling its service opened it to the whole network. `docker-compose.yml` published port 8901 on every host interface with the token defaulting to empty, and its Caddy service published 80 and 443 in front of the same server. The Odysseus recipe in `CLIENTS.md` and `USER_GUIDE.md` told users to run `--host 0.0.0.0` with the token unset. Two texts also said the opposite of what happens: `examples/otel-collector/README.md` and a docstring in `runtime/http_routes.py` said the transport refuses a tokenless request off loopback.

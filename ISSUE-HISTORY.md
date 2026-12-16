@@ -3878,3 +3878,9 @@ The 1.108.541 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.542 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.542):** **a savings file that cannot be written says why** (#1745): the savings meter keeps the exception it caught and logs it after releasing its lock, so the warning names the OS error. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.546)
+
+The 1.108.543 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.543):** **a test that only imports a function no longer counts as testing it** (L-397): `get_untested_symbols`' text fallback reads a Python test as tokens and other languages through the import extractor, so an import line, a comment or a string no longer reaches a symbol; `reached_basis` says which route read each file. Full text: `CHANGELOG.md`.
