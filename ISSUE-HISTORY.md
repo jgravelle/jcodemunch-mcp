@@ -3884,3 +3884,9 @@ The 1.108.542 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.543 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.543):** **a test that only imports a function no longer counts as testing it** (L-397): `get_untested_symbols`' text fallback reads a Python test as tokens and other languages through the import extractor, so an import line, a comment or a string no longer reaches a symbol; `reached_basis` says which route read each file. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.547)
+
+The 1.108.544 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.544):** **assemble_task_context and find_implementations say what their budget cut**: a cut reply names its cut (`stages_cut`, `implementations_truncated`); no entry passes the budget. Full text: `CHANGELOG.md`.
