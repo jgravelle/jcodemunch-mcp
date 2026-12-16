@@ -1,6 +1,12 @@
 {
-  "current": "1.108.546",
+  "current": "1.108.547",
   "entries": [
+    {
+      "version": "1.108.547",
+      "date": "2026-12-16",
+      "title": "a keyring token that does not resolve stops the HTTP server from starting",
+      "summary": "When JCODEMUNCH_HTTP_TOKEN names a keyring entry that cannot be read, serve on an HTTP transport exits with an error naming the entry instead of using the reference text as the token, and config shows the token as unresolved. get_impact_preview now walks callers breadth first, so it lists every caller inside its step limit, in the same order in every process."
+    },
     {
       "version": "1.108.546",
       "date": "2026-12-16",
