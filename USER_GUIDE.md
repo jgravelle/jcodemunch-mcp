@@ -798,7 +798,7 @@ Need to read a function or class?
   → get_file_outline → get_symbol_source
 
 Need symbol + its imports in one shot?
-  → get_context_bundle  (add token_budget= to cap size)
+  → get_context_bundle  (token_budget= limits the symbols' source; names and paths come on top)
 
 What imports this file?
   → find_importers

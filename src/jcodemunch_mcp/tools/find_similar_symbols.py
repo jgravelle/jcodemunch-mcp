@@ -257,7 +257,8 @@ def find_similar_symbols(
         scope: Optional glob to limit to a subdirectory.
         include_kinds: Optional kind whitelist; defaults to function/method/class.
         semantic_weight: Embedding weight when embeddings are available (0–1).
-        token_budget: Hard cap on the response's signature payload (default 4000).
+        token_budget: Token budget for each cluster's signature and member ids
+            (default 4000); verdicts, scores and locations come on top.
         storage_path: Custom storage path.
 
     Returns:
