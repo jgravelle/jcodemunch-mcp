@@ -1033,7 +1033,7 @@ wheels = [
 
 [[package]]
 name = "jcodemunch-mcp"
-version = "1.108.544"
+version = "1.108.545"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
