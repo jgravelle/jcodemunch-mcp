@@ -128,8 +128,9 @@ It runs in the central `call_tool` dispatcher, so it covers every tool by
 construction rather than by each tool remembering. Patterns cover AWS access and
 secret keys, GCP service-account keys, Azure storage keys and client secrets,
 JWTs, bearer tokens, GitHub tokens and fine-grained PATs, Anthropic, OpenAI and
-Slack keys, PEM private keys, generic `api_key`-shaped assignments, and private
-IPv4 addresses.
+Slack keys, PEM private keys, and generic `api_key`-shaped assignments.
+It masks credentials only: an email address or a private IPv4 address is
+not a credential and comes back as written.
 
 **Default: enabled.** Set `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` to disable it.
 
@@ -144,10 +145,8 @@ indexing cap took 64 to 79 ms longer with redaction on than off, and a typical
 symbol read took no measurable extra time.
 
 A masked value comes back as `[REDACTED:<type>]` and `_meta.secrets_redacted`
-counts the masks. The placeholder is not the file's text, so a caller that
-edits from what it read must read such a file from disk instead. Private IPv4
-addresses and email addresses are among the patterns, so an ordinary
-configuration or test file can come back masked.
+counts the masks. The placeholder is not the file's text, so to edit a line
+that holds a masked credential, read the file from disk.
 
 ⚠ **What the redactor cannot do:** it matches credential *shapes*. A secret
 with no recognizable shape (a bare password in a string, an internal token

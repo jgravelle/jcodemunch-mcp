@@ -30,6 +30,11 @@ _FAKE_KEY = "AKIA" + "IOSFODNN7EXAMPLE"
 # largest file these tools can return is covered, not only a small one.
 _NEAR_CAP_BYTES = 500_000
 
+# Not credentials (L-423 ruling: mask credentials only), so they come back as
+# written from every tool.
+_LAB_IP = "192.168.1.10"
+_OWNER_EMAIL = "lab-owner@example.com"
+
 
 def _content(res):
     from mcp.types import CallToolResult
@@ -65,6 +70,15 @@ def repo(tmp_path, monkeypatch):
         "    '''Return the service settings.'''\n"
         f"    access_key = '{_FAKE_KEY}'\n"
         "    return {'key': access_key}\n",
+        encoding="utf-8",
+    )
+    (src / "network.py").write_text(
+        "def connect_lab():\n"
+        "    '''Open the lab connection.'''\n"
+        f"    host = '{_LAB_IP}'\n"
+        f"    owner = '{_OWNER_EMAIL}'\n"
+        f"    key = '{_FAKE_KEY}'\n"
+        "    return host, owner, key\n",
         encoding="utf-8",
     )
     (src / "clean.py").write_text(
@@ -194,3 +208,25 @@ async def test_a_receipt_hashes_the_bytes_the_caller_received(repo):
     served = hashlib.sha256(back["source"].encode("utf-8")).hexdigest()
     assert envelope["integrity"]["served_bytes_sha256"] == served
     assert envelope["integrity"].get("content_hash_matches_served_bytes") is False
+
+
+@pytest.mark.asyncio
+async def test_an_ip_and_an_email_come_back_as_written(repo):
+    """Only credentials are masked. A private IPv4 address and an email
+    address grant nothing, and a masked one would leave a caller holding text
+    that is not the file's; the key on the next line is still masked."""
+    sid = _symbol_id(repo, "connect_lab")
+    back = await _call("get_symbol_source", {"repo": repo, "symbol_id": sid})
+    text = json.dumps(back)
+    assert _LAB_IP in text
+    assert _OWNER_EMAIL in text
+    assert _FAKE_KEY not in text
+    assert back["_meta"]["secrets_redacted"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", [_LAB_IP, _OWNER_EMAIL])
+async def test_search_text_returns_an_ip_and_an_email_as_written(repo, query):
+    back = await _call("search_text", {"repo": repo, "query": query, "max_results": 5})
+    text = json.dumps(back)
+    assert query in text, "the match itself came back masked"
