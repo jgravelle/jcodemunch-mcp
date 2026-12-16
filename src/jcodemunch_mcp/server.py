@@ -2873,7 +2873,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Token budget for the returned symbols' source, signatures and imports. Symbols are ranked and added whole while they fit; one that doesn't fit is left out. Names, paths, docstrings and each file's import list come on top. budget_strategy sets the ranking; 'compact' returns every symbol without source, whatever the budget."
+                        "description": "Token budget for the returned symbols' source, signatures and imports. Symbols are ranked and added whole while they fit; one that doesn't fit is left out. Names, paths and docstrings come on top, and with several symbols each file's import list too. budget_strategy sets the ranking; 'compact' returns every symbol without source, whatever the budget."
                     },
                     "budget_strategy": {
                         "type": "string",
@@ -4521,7 +4521,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Token budget for each cluster's signature and member ids (default 4000). Verdicts, scores and locations come on top; full replies measured about 4x to 5x the counted tokens.",
+                        "description": "Token budget for each cluster's signature and member ids (default 4000). Verdicts, scores and locations come on top and are not counted.",
                         "default": 4000,
                     },
                 },

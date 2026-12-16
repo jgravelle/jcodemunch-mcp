@@ -110,7 +110,7 @@ def _pack_budget(
 
     Args:
         scored_items: List of (score, sym_dict) sorted by descending score.
-        token_budget: Hard cap on total tokens.
+        token_budget: Token budget for the packed items' source.
         get_tokens: Callable(sym) -> (source_str, token_count).
         diversity: Enable file-diversity penalty (default True).
 

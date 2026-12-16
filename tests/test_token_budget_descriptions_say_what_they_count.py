@@ -4,7 +4,7 @@ Every tool's budget counts one part of its reply (source text, signatures, a
 flat per-record estimate, the capsule's entries) and the rest comes on top.
 Seven descriptions called the budget a hard cap on the reply, or said the
 reply was bounded by it, and a caller planning a context window around the
-number got a reply up to five times larger (i2052; CHANGELOG, "a token
+number got a reply several times larger (i2052; CHANGELOG, "a token
 budget's description says what it counts").
 
 The test reads the descriptions the server publishes, so a new tool with a

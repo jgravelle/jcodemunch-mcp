@@ -3,7 +3,7 @@
 Given a task description, auto-classifies into one of six intents
 (explore / debug / refactor / extend / audit / review) and runs the
 appropriate sequence of underlying tools, then greedy-packs the results
-into a single source-attributed capsule under a token budget.
+into a single source-attributed capsule, its entries packed to a token budget.
 
 Key properties of the orchestration:
   - Intent classification is explainable (returns ``intent_detected`` +
