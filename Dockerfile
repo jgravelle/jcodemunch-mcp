@@ -25,7 +25,11 @@ ENV CODE_INDEX_PATH=/data/code-index
 ENV JCODEMUNCH_TRANSPORT=sse
 ENV JCODEMUNCH_HOST=0.0.0.0
 ENV JCODEMUNCH_PORT=8901
-# Set via docker run -e or docker-compose:
+# 0.0.0.0 is the container's own interface; what reaches it is the -p you pass.
+# The server serves anyone who reaches it unless JCODEMUNCH_HTTP_TOKEN is set
+# (L-427), and a bare `-p 8901:8901` publishes on every host interface, so:
+#   docker run -p 127.0.0.1:8901:8901 -e JCODEMUNCH_HTTP_TOKEN=<long-random-string> <image>
+# Set via docker run -e or docker-compose (which requires it):
 # ENV JCODEMUNCH_HTTP_TOKEN=<your-bearer-token>
 # ENV JCODEMUNCH_RATE_LIMIT=60
 
