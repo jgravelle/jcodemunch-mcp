@@ -25,6 +25,7 @@ from typing import Optional
 
 from .config import GcmConfig
 from .voice import TTS_MODEL, TTS_VOICE
+from ..exe_path import resolve_program, which as exe_which
 
 
 # Slide layout constants
@@ -91,7 +92,7 @@ def _check_deps() -> Optional[str]:
     except ImportError:
         missing.append("Pillow")
 
-    if not shutil.which("ffmpeg"):
+    if not exe_which("ffmpeg"):
         missing.append("ffmpeg (system binary, not pip)")
 
     if missing:
@@ -352,7 +353,7 @@ def _composite_video(slides_dir: str, audio_dir: str, segments: list[NarrationSe
     filter_complex = ";".join(filter_parts)
 
     cmd = [
-        "ffmpeg", "-y",
+        resolve_program("ffmpeg"), "-y",
         *input_args,
         "-filter_complex", filter_complex,
         "-map", "[outv]", "-map", "[outa]",

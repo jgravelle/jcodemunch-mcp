@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - the server starts the programs it needs from PATH, never from the folder it runs in
+
+The server starts `git` for many tools, and `schtasks`, `powershell`, `systemctl` or `launchctl` to manage and check the background watch service, by bare name. On Windows a bare name is looked up in the process's working directory before PATH unless `NoDefaultCurrentDirectoryInExePath` is set, and Python's `shutil.which` also answers from there. The server often runs inside the repository it indexes, so a program file with one of those names in that folder could be started instead of the real program. Now every program is started by its full path. `git`, `systemctl`, `launchctl`, `ffmpeg` and the language servers are found on PATH, skipping empty and relative entries and the working directory; `schtasks` and `powershell` come from the Windows system folder; the diagram viewer and the `claude` CLI lookups skip the working directory too. A program that is not on PATH reads as missing, as before. A test fails when `git`, a service tool or `ffmpeg` is started by bare name under `src/`, when a language server or `get_watch_status` starts one, and when the lookup answers from the working directory (L-431).
+
 ## [1.108.547] - 2026-12-16 - a keyring token that does not resolve stops the HTTP server from starting
 
 ### Fixed - a keyring token that does not resolve stops the HTTP server from starting

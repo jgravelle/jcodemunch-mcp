@@ -15,12 +15,12 @@ from __future__ import annotations
 import logging
 import os
 import platform
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Optional
+from .exe_path import resolve_program, which as exe_which, windows_program
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +118,7 @@ def _systemd_env_lines() -> str:
 
 
 def _install_systemd() -> dict:
-    if shutil.which("systemctl") is None:
+    if exe_which("systemctl") is None:
         raise InstallerError("systemctl not found — is this a systemd system?")
     unit_path = _systemd_unit_path()
     unit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -134,16 +134,16 @@ def _install_systemd() -> dict:
         encoding="utf-8",
     )
 
-    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "--user", "enable", "--now", f"{SERVICE_NAME}.service"], check=True)
+    subprocess.run([resolve_program("systemctl"), "--user", "daemon-reload"], check=True)
+    subprocess.run([resolve_program("systemctl"), "--user", "enable", "--now", f"{SERVICE_NAME}.service"], check=True)
     return {"platform": "systemd", "unit": str(unit_path), "status": "enabled"}
 
 
 def _uninstall_systemd() -> dict:
     unit_path = _systemd_unit_path()
-    if shutil.which("systemctl"):
-        subprocess.run(["systemctl", "--user", "disable", "--now", f"{SERVICE_NAME}.service"], check=False)
-        subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
+    if exe_which("systemctl"):
+        subprocess.run([resolve_program("systemctl"), "--user", "disable", "--now", f"{SERVICE_NAME}.service"], check=False)
+        subprocess.run([resolve_program("systemctl"), "--user", "daemon-reload"], check=False)
     removed = False
     if unit_path.exists():
         unit_path.unlink()
@@ -188,7 +188,7 @@ def _status_systemd() -> dict:
     a running watcher was stopped (reported against jdocmunch-mcp#206). The
     state is read from what `is-active` printed, never from its exit code.
     """
-    if shutil.which("systemctl") is None:
+    if exe_which("systemctl") is None:
         # The installer refuses without systemctl, so no unit of ours can run.
         return {
             "platform": "systemd", "active": False, "status": "not_installed",
@@ -196,7 +196,7 @@ def _status_systemd() -> dict:
         }
     try:
         result = subprocess.run(
-            ["systemctl", "--user", "is-active", f"{SERVICE_NAME}.service"],
+            [resolve_program("systemctl"), "--user", "is-active", f"{SERVICE_NAME}.service"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             check=False, timeout=_SYSTEMD_PROBE_TIMEOUT_SECONDS,
         )
@@ -274,14 +274,14 @@ def _install_launchd() -> dict:
         ),
         encoding="utf-8",
     )
-    subprocess.run(["launchctl", "unload", str(plist)], check=False)
-    subprocess.run(["launchctl", "load", str(plist)], check=True)
+    subprocess.run([resolve_program("launchctl"), "unload", str(plist)], check=False)
+    subprocess.run([resolve_program("launchctl"), "load", str(plist)], check=True)
     return {"platform": "launchd", "plist": str(plist), "status": "loaded"}
 
 
 def _uninstall_launchd() -> dict:
     plist = _launchd_plist_path()
-    subprocess.run(["launchctl", "unload", str(plist)], check=False)
+    subprocess.run([resolve_program("launchctl"), "unload", str(plist)], check=False)
     removed = False
     if plist.exists():
         plist.unlink()
@@ -296,7 +296,7 @@ def _status_launchd() -> dict:
     when it does not; any other failure is `unknown`."""
     try:
         result = subprocess.run(
-            ["launchctl", "list", LAUNCHD_LABEL],
+            [resolve_program("launchctl"), "list", LAUNCHD_LABEL],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             check=False, timeout=_SYSTEMD_PROBE_TIMEOUT_SECONDS,
         )
@@ -433,7 +433,7 @@ def _scheduled_task_state() -> Optional[str]:
     )
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [windows_program("powershell"), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, check=False, timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -463,7 +463,7 @@ def _watch_task_registered() -> Optional[bool]:
     )
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [windows_program("powershell"), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, check=False, timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -616,7 +616,7 @@ def _install_windows() -> dict:
         with fh:
             fh.write(_windows_task_xml())
         args = [
-            "schtasks", "/Create", "/F",
+            windows_program("schtasks"), "/Create", "/F",
             "/TN", SERVICE_NAME,
             "/XML", xml_path,
         ]
@@ -631,13 +631,13 @@ def _install_windows() -> dict:
             logger.debug("could not remove %s", xml_path, exc_info=True)
     if returncode != 0:
         raise InstallerError(f"schtasks /Create failed: {stderr.strip() or stdout.strip()}")
-    subprocess.run(["schtasks", "/Run", "/TN", SERVICE_NAME], check=False, capture_output=True)
+    subprocess.run([windows_program("schtasks"), "/Run", "/TN", SERVICE_NAME], check=False, capture_output=True)
     return {"platform": "schtasks", "task": SERVICE_NAME, "status": "registered"}
 
 
 def _uninstall_windows() -> dict:
     returncode, _stdout, _stderr = _run_schtasks(
-        ["schtasks", "/Delete", "/F", "/TN", SERVICE_NAME]
+        [windows_program("schtasks"), "/Delete", "/F", "/TN", SERVICE_NAME]
     )
     return {"platform": "schtasks", "task": SERVICE_NAME, "removed": returncode == 0}
 
@@ -665,7 +665,7 @@ def _scheduled_task_settings() -> Optional[dict]:
     )
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [windows_program("powershell"), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, check=False, timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -704,7 +704,7 @@ def _scheduled_task_action(field: str) -> Optional[str]:
     )
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [windows_program("powershell"), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, check=False, timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -720,7 +720,7 @@ def _scheduled_task_action(field: str) -> Optional[str]:
 
 def _status_windows() -> dict:
     _rc, stdout, _stderr = _run_schtasks(
-        ["schtasks", "/Query", "/TN", SERVICE_NAME, "/FO", "LIST"]
+        [windows_program("schtasks"), "/Query", "/TN", SERVICE_NAME, "/FO", "LIST"]
     )
     state = _scheduled_task_state()
     if state is not None:

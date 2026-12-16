@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
+from ..exe_path import resolve_program, which as exe_which
 import subprocess
 import threading
 import time
@@ -211,7 +211,7 @@ class LSPServer:
 
         try:
             self._process = subprocess.Popen(
-                self.command,
+                [resolve_program(self.command[0]), *self.command[1:]],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -475,7 +475,7 @@ class LSPBridge:
             return None
 
         # Check if the binary exists on PATH
-        if not shutil.which(command[0]):
+        if not exe_which(command[0]):
             logger.debug("LSP: %s not found on PATH", command[0])
             self._failed_languages.add(language)
             return None

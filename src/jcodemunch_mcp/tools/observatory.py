@@ -45,6 +45,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ def repo_slug(url: str) -> str:
 def _run_git(args: list[str], cwd: Path, *, timeout: int = 60) -> tuple[int, str, str]:
     try:
         r = subprocess.run(
-            ["git", *args],
+            [resolve_program("git"), *args],
             cwd=str(cwd),
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",

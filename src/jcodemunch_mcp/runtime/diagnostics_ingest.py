@@ -27,6 +27,7 @@ from ..storage.generation import connect_readonly
 from .diagnostics_log import Diagnostic, parse_diagnostics_file
 from .redact import redact_trace_record
 from .resolve import resolve_to_symbol_id, suffix_candidates
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ def git_head_of(source_root: Optional[str]) -> Optional[str]:
         return None
     try:
         p = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=source_root,
+            [resolve_program("git"), "rev-parse", "HEAD"], cwd=source_root,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=10, stdin=subprocess.DEVNULL,
         )

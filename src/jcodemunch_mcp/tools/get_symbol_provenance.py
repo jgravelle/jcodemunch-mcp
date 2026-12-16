@@ -28,6 +28,7 @@ from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 from ..storage.generation import connect_readonly
 from ._utils import resolve_repo
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, str, str]:
     try:
         r = subprocess.run(
-            ["git"] + args,
+            [resolve_program("git")] + args,
             cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, stdin=subprocess.DEVNULL,
         )

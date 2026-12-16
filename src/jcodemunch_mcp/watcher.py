@@ -38,6 +38,7 @@ from .storage import IndexStore
 from .storage import process_locks
 from .storage.index_store import _get_git_head
 from .path_map import parse_path_map, remap
+from .exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -2074,7 +2075,7 @@ def parse_git_worktrees(repo_path: str) -> set[str]:
     """
     try:
         result = subprocess.run(
-            ["git", "-C", repo_path, "worktree", "list", "--porcelain"],
+            [resolve_program("git"), "-C", repo_path, "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             timeout=10,
