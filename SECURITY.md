@@ -126,11 +126,13 @@ context window.
 
 It runs in the central `call_tool` dispatcher, so it covers every tool by
 construction rather than by each tool remembering. Patterns cover AWS access and
-secret keys, GCP service-account keys, Azure storage keys and client secrets,
+secret keys, GCP service-account addresses, Azure storage keys and client secrets,
 JWTs, bearer tokens, GitHub tokens and fine-grained PATs, Anthropic, OpenAI and
 Slack keys, PEM private keys, and generic `api_key`-shaped assignments.
-It masks credentials only: an email address or a private IPv4 address is
-not a credential and comes back as written.
+It masks credentials only: a private IPv4 address or an ordinary email address
+is not a credential and comes back as written. A GCP service-account address
+(`...@<project>.iam.gserviceaccount.com`) names a credential identity and is
+masked.
 
 **Default: enabled.** Set `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` to disable it.
 
@@ -141,7 +143,7 @@ file's source, so a credential hardcoded in an ordinary source file reaches the
 model through them first. Until L-423 those three were skipped; they are swept
 like every other tool now. The sweep costs most on the largest reply: through
 the dispatcher, a 521 KB `get_file_content` reply of a file near the 500 KB
-indexing cap took 64 to 79 ms longer with redaction on than off, and a typical
+indexing cap took 60 to 64 ms longer with redaction on than off, and a typical
 symbol read took no measurable extra time.
 
 A masked value comes back as `[REDACTED:<type>]` and `_meta.secrets_redacted`
