@@ -1,6 +1,12 @@
 {
-  "current": "1.108.544",
+  "current": "1.108.545",
   "entries": [
+    {
+      "version": "1.108.545",
+      "date": "2026-12-16",
+      "title": "the source tools redact a secret, and a token budget says what it counts",
+      "summary": "get_symbol_source, get_file_content and get_context_bundle now mask credentials in their replies like every other tool; private IPs and ordinary emails come back as written. Seven tools' token_budget descriptions now say what each budget counts instead of calling it a hard cap."
+    },
     {
       "version": "1.108.544",
       "date": "2026-12-15",

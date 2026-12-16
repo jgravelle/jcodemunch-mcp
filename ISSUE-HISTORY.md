@@ -3872,3 +3872,9 @@ The 1.108.540 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.541 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.541):** **a non-ASCII file gets its last author, and two files differing only by a blank stay two** (L-393, L-65): the git-blame provider and `get_delivery_metrics` read git's name list with `-z`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.545)
+
+The 1.108.542 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.542):** **a savings file that cannot be written says why** (#1745): the savings meter keeps the exception it caught and logs it after releasing its lock, so the warning names the OS error. Full text: `CHANGELOG.md`.
