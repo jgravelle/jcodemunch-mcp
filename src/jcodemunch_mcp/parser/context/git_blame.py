@@ -31,6 +31,7 @@ from typing import Optional
 
 from ... import config as _config
 from .base import ContextProvider, FileContext, register_provider
+from ...exe_path import resolve_program
 
 
 def _find_git_root(folder_path: Path) -> Optional[Path]:
@@ -100,7 +101,7 @@ class GitBlameProvider(ContextProvider):
         """The `--since` bound: ``GIT_BLAME_WINDOW_DAYS`` before HEAD's commit time."""
         try:
             result = subprocess.run(
-                ["git", "log", "-1", "--format=%ct"],
+                [resolve_program("git"), "log", "-1", "--format=%ct"],
                 cwd=str(folder_path),
                 capture_output=True,
                 text=True, encoding="utf-8", errors="replace",
@@ -143,7 +144,7 @@ class GitBlameProvider(ContextProvider):
         try:
             result = subprocess.run(
                 [
-                    "git", "log",
+                    resolve_program("git"), "log",
                     # (#685) keyed by index path: `--name-only` alone prints
                     # top-level paths, which miss an index rooted below it.
                     "--relative",

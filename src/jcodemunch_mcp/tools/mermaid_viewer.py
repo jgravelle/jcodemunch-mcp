@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
+from ..exe_path import which as exe_which
 import subprocess
 import time
 from pathlib import Path
@@ -98,9 +98,9 @@ def resolve_viewer_path() -> str | None:
     configured = config_module.get("mermaid_viewer_path", "")
     if configured:
         if _looks_like_bare_name(configured):
-            return shutil.which(configured)
+            return exe_which(configured)
         return configured if _looks_executable(Path(configured)) else None
-    return shutil.which("mmd-viewer")
+    return exe_which("mmd-viewer")
 
 
 def open_diagram(mermaid: str, storage_path: Path | None = None) -> dict:

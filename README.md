@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.548](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.548)** (2026-12-16) — the server starts every program it needs by an absolute path found on PATH
 - **[v1.108.547](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.547)** (2026-12-16) — a keyring token that does not resolve stops the HTTP server from starting
 - **[v1.108.546](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.546)** (2026-12-16) — the packages we ship no longer serve the network without a token
-- **[v1.108.545](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.545)** (2026-12-16) — the source tools redact a secret, and a token budget says what it counts
 <!-- WHATSNEW:END -->
 
 ---

@@ -36,6 +36,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Optional
+from .exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ def _git(source_root: str, deadline: float, *args: str) -> Optional[bytes]:
         raise _BudgetExpired(args[0])
     try:
         out = subprocess.run(
-            ["git", *args],
+            [resolve_program("git"), *args],
             cwd=source_root,
             capture_output=True,
             timeout=left,

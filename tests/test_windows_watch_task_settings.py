@@ -108,7 +108,9 @@ class TestInstallCommandLine:
         calls, seen, result = self._install()
         create = calls[0]
 
-        assert create[:3] == ["schtasks", "/Create", "/F"]
+        # L-431: the program is started by its absolute path, never a bare name.
+        assert create[0].lower().endswith("schtasks.exe")
+        assert create[1:3] == ["/Create", "/F"]
         assert create[create.index("/TN") + 1] == si.SERVICE_NAME
         assert "/XML" in create
         for gone in ("/SC", "/RL", "/TR"):
@@ -121,7 +123,8 @@ class TestInstallCommandLine:
     def test_the_task_is_still_started_immediately(self):
         calls, _seen, _result = self._install()
 
-        assert calls[1] == ["schtasks", "/Run", "/TN", si.SERVICE_NAME]
+        assert calls[1][0].lower().endswith("schtasks.exe")  # L-431: an absolute path
+        assert calls[1][1:] == ["/Run", "/TN", si.SERVICE_NAME]
 
     def test_the_xml_file_is_removed_after_success(self):
         _calls, seen, _result = self._install()

@@ -1,6 +1,12 @@
 {
-  "current": "1.108.547",
+  "current": "1.108.548",
   "entries": [
+    {
+      "version": "1.108.548",
+      "date": "2026-12-16",
+      "title": "the server starts every program it needs by an absolute path found on PATH",
+      "summary": "Every program the server starts, such as git, the watch-service tools, ffmpeg and the language servers, is now started by an absolute path found on PATH; relative or empty PATH entries are skipped."
+    },
     {
       "version": "1.108.547",
       "date": "2026-12-16",

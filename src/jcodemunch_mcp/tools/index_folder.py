@@ -69,6 +69,7 @@ from ..storage.index_store import (
 )
 from ..reindex_state import WatcherChange
 from ..path_map import parse_path_map, remap
+from ..exe_path import resolve_program
 
 SKIP_FILES_REGEX = re.compile("(" + "|".join(re.escape(p) for p in SKIP_FILES) + ")$")
 
@@ -1120,7 +1121,7 @@ def git_tracked_paths(root: Path, timeout: float = 20.0) -> Optional[list]:
 
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
+            [resolve_program("git"), "-C", str(root), "ls-files", "-z"],
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=timeout,

@@ -26,6 +26,7 @@ from .index_folder import (
     profile_ignore_patterns_for,
 )
 from .resolve_repo import _independent_repo_between
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def _paths_changed_between(source_root: Path, old_head: str, new_head: str) -> O
     """
     try:
         result = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", "-z", "--relative", old_head, new_head],
+            [resolve_program("git"), "diff", "--name-only", "--no-renames", "-z", "--relative", old_head, new_head],
             cwd=str(source_root),
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=15, stdin=subprocess.DEVNULL,

@@ -52,7 +52,7 @@ class TestHookEvent:
 
         mock_run.assert_called_once()
         args = mock_run.call_args[0][0]
-        assert args[0] == "git"
+        assert Path(args[0]).stem.lower() == "git" and Path(args[0]).is_absolute()  # L-431
         assert "worktree" in args
         assert "add" in args
         assert "-b" in args
