@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.548] - 2026-12-16 - the server starts every program it needs by an absolute path found on PATH
+
 ### Fixed - the server starts every program it needs by an absolute path found on PATH
 
 The server started some programs by bare name and looked up others with `shutil.which`, leaving the choice of program file to the operating system: `git` for many tools, `schtasks`, `powershell`, `systemctl` or `launchctl` for the background watch service, `ffmpeg`, the language servers, the diagram viewer and the `claude` CLI. Now every program is started by an absolute path. `git`, `systemctl`, `launchctl`, `ffmpeg` and the language servers are found on PATH, and relative or empty PATH entries are skipped; `schtasks` and `powershell` come from the Windows system folder. A program that is not on PATH reads as missing, as before. A test fails when `git`, a service tool or `ffmpeg` is started by bare name under `src/`, and when a language server or `get_watch_status` starts one (L-431).

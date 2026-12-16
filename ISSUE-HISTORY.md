@@ -3890,3 +3890,9 @@ The 1.108.543 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.544 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.544):** **assemble_task_context and find_implementations say what their budget cut**: a cut reply names its cut (`stages_cut`, `implementations_truncated`); no entry passes the budget. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.548)
+
+The 1.108.545 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.545):** **the source tools redact a secret, and a token budget says what it counts**: the source tools mask credentials too, IPs and emails stay as written (L-423); `token_budget` descriptions say what they count (L-420). Full text: `CHANGELOG.md`.
