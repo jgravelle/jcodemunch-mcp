@@ -126,33 +126,39 @@ context window.
 
 It runs in the central `call_tool` dispatcher, so it covers every tool by
 construction rather than by each tool remembering. Patterns cover AWS access and
-secret keys, GCP service-account keys, Azure storage keys and client secrets,
+secret keys, GCP service-account addresses, Azure storage keys and client secrets,
 JWTs, bearer tokens, GitHub tokens and fine-grained PATs, Anthropic, OpenAI and
-Slack keys, PEM private keys, generic `api_key`-shaped assignments, and private
-IPv4 addresses.
+Slack keys, PEM private keys, and generic `api_key`-shaped assignments.
+It masks credentials only: a private IPv4 address or an ordinary email address
+is not a credential and comes back as written. A GCP service-account address
+(`...@<project>.iam.gserviceaccount.com`) names a credential identity and is
+masked. The same list masks the source excerpts sent to a summarizer and the
+error text kept in embedding failure reports, so with a remote summarizer
+enabled, a private IPv4 address in source reaches it as written; credentials
+stay masked there too.
 
 **Default: enabled.** Set `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` to disable it.
 
-### Three tools are exempt, deliberately
+### The source tools are covered too
 
-`get_file_content`, `get_symbol_source` and `get_context_bundle` are **skipped**
-(`server.py`, `_SOURCE_DUMP_TOOLS`). These are the tools whose job is to return
-raw cached source, and the exemption is a considered tradeoff on two grounds: a
-per-byte regex sweep over payloads that can run to hundreds of KB is latency
-spent for no gain, and anything those tools return is the user's own checked-in
-code being read back to them, not a credential crossing a boundary it had not
-already crossed.
+`get_symbol_source`, `get_file_content` and `get_context_bundle` return a
+file's source, so a credential hardcoded in an ordinary source file reaches the
+model through them first. Until L-423 those three were skipped; they are swept
+like every other tool now. The sweep costs most on the largest reply: through
+the dispatcher, a 521 KB `get_file_content` reply of a file near the 500 KB
+indexing cap took 60 to 64 ms longer with redaction on than off, and a typical
+symbol read took no measurable extra time.
 
-⚠ **The consequence, stated plainly, because it is the gap a reader needs:** a
-credential hardcoded inside an ordinary source file is caught by neither control.
-Not by the filename classifier, because the filename is ordinary; not by the
-redactor, because those three paths are exempt. If that matters in your
-environment, the mitigations are the ones you would use anyway — secret scanning
-in CI, and pre-commit hooks — because the credential is in your repository
-regardless of what this server does with it.
+A masked value comes back as `[REDACTED:<type>]` and `_meta.secrets_redacted`
+counts the masks. The placeholder is not the file's text, so to edit a line
+that holds a masked credential, read the file from disk.
 
-This exemption is a performance and scope decision, not a claim that source
-files never contain secrets.
+⚠ **What the redactor cannot do:** it matches credential *shapes*. A secret
+with no recognizable shape (a bare password in a string, an internal token
+format none of the patterns knows) passes through, from any tool. The
+mitigations are the ones you would use anyway, secret scanning in CI and
+pre-commit hooks, because the credential is in your repository regardless of
+what this server does with it.
 
 ## File Size Limits
 
@@ -477,7 +483,7 @@ controls that matter to a reporter or a contributor:
 | Path traversal validation | `security.validate_path()`     | Always enabled              |
 | Symlink escape protection | `security.is_symlink_escape()` | Symlinks skipped by default |
 | Secret file exclusion     | `security.is_secret_file()`    | Always enabled              |
-| Response secret redaction | `redact.redact_dict()` in the `call_tool` dispatcher | Enabled; `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` disables. **Exempt:** `get_file_content`, `get_symbol_source`, `get_context_bundle` |
+| Response secret redaction | `redact.redact_dict()` in the `call_tool` dispatcher | Enabled for every tool; `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` disables |
 | Binary file detection     | `security.is_binary_file()`    | Always enabled              |
 | File size limit           | File discovery pipeline        | 500 KB                      |
 | File count limit          | File discovery pipeline        | 10,000 files per `index_repo` (`max_index_files`), 2,000 per `index_folder` (`max_folder_files`); each has an env override |
