@@ -6,6 +6,12 @@
 
 `JCODEMUNCH_HTTP_TOKEN` can name a keyring entry (`keyring:<name>`), which the server swaps for the stored secret at startup. When that lookup failed (no such entry, no `keyring` package, or a keyring that could not be read), the variable kept the `keyring:<name>` text, and the SSE and streamable-http transports used that text as the bearer token they check requests against; `jcodemunch-mcp config` reported the token as set. Now a `JCODEMUNCH_HTTP_TOKEN` that still reads `keyring:` after startup counts as unresolved, whatever the reason: `serve` on an HTTP transport exits with an error naming the variable and the entry, the auth check and the ingest endpoints refuse it, `org-report` does not send it, and `config` shows the token as `unresolved`. The stdio transport does not use the token and starts as before. Only HTTP setups whose token is a keyring reference that fails to resolve are affected (L-430).
 
+### Fixed - get_impact_preview lists every caller inside its step limit, the same way in every process
+
+`get_impact_preview` walks callers up to five steps from a symbol. It walked depth first and marked a symbol as seen the first time it reached it, so a symbol first reached at step five by a long path was never expanded, even when a shorter path to it existed. Its own callers were then left out of the reply, and nothing in the reply said so. The order the walk took came from iterating a set of file names, so Python's per-process hash seed chose which symbols went missing: the same index could give a different answer in another process.
+
+The walk is breadth first now, so every symbol is reached by a shortest path and expanded while it is inside the limit, and callers are sorted, so the reply is the same in every process. When a reply is cut to fit the response limit (L-412), the rows it keeps are the nearest callers. The caller lookup `get_call_hierarchy` shares now reads files in sorted order too, so its callers can come back in a different order than before; which callers it lists does not change. On this repository's own index, `compute_content_hash` went from 334 affected symbols to 670, `record_savings` from 1,620 to 1,625 and `checkpoint` from 6,632 to 7,118. Found by the jcm-v2 review (L-428).
+
 ## [1.108.546] - 2026-12-16 - the packages we ship no longer serve the network without a token
 
 ### Fixed - the packages we ship no longer serve the network without a token

@@ -561,7 +561,8 @@ def _callers_from_references(
     sym_id = sym.get("id", "")
     results: list[dict] = []
 
-    for candidate_file in search_files:
+    # Sorted, so callers come back in the same order in every process (L-428).
+    for candidate_file in sorted(search_files):
         for cid in callers_by_name.get((candidate_file, sym_name), []):
             if cid == sym_id:
                 continue  # Skip self-reference
