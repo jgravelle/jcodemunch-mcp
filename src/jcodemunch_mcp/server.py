@@ -8085,6 +8085,25 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("Absence-evidence record failed", exc_info=True)
 
+        # Response-level secret redaction: scrub leaked credentials before
+        # they reach the LLM context window. Every tool, the source tools
+        # included (L-423): a key hardcoded in an ordinary source file is
+        # exactly what `get_symbol_source`, `get_file_content` and
+        # `get_context_bundle` return, and exempting them left the control
+        # off on the tools most likely to read it.
+        #
+        # Runs BEFORE the receipt mint: a receipt hashes the source in the
+        # served row, and minted first it attested unmasked bytes the caller
+        # never received. The count is attached after the display filter.
+        _redact_count = 0
+        if isinstance(result, dict):
+            try:
+                from .redact import is_redaction_enabled, redact_dict
+                if is_redaction_enabled():
+                    result, _redact_count = redact_dict(result)
+            except Exception:
+                logger.debug("Secret redaction failed", exc_info=True)
+
         # Evidence receipts (#377 phase 2): opt-in per call. A receipt binds one
         # canonical subject to one snapshot and one effective operation, so a
         # file-level citation stops being indistinguishable from a symbol-level
@@ -8338,24 +8357,10 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("license notice attach failed", exc_info=True)
 
-        # Response-level secret redaction — scrub leaked credentials
-        # before they reach the LLM context window. Skipped for tools that
-        # return raw cached source (any "secret" found is the user's own
-        # checked-in code; the per-byte regex sweep is wasted latency on
-        # tools whose payloads can be hundreds of KB).
-        _SOURCE_DUMP_TOOLS = frozenset({
-            "get_file_content", "get_symbol_source", "get_context_bundle",
-        })
-        if isinstance(result, dict) and name not in _SOURCE_DUMP_TOOLS:
-            try:
-                from .redact import is_redaction_enabled, redact_dict
-                if is_redaction_enabled():
-                    result, _redact_count = redact_dict(result)
-                    if _redact_count > 0:
-                        meta = result.setdefault("_meta", {})
-                        meta["secrets_redacted"] = _redact_count
-            except Exception:
-                logger.debug("Secret redaction failed", exc_info=True)
+        # The redaction count, said after the display filter so a default
+        # install (`meta_fields: []`) still learns its answer was altered.
+        if _redact_count > 0 and isinstance(result, dict):
+            result.setdefault("_meta", {})["secrets_redacted"] = _redact_count
 
         # The tool counters' no-match count: read the marker while the answer
         # is still a dict; after encoding it is text in a format the counter
