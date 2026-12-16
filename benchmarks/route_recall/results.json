@@ -5,7 +5,7 @@
     "menu_recall": {
       "@1": 50.8,
       "@3": 74.6,
-      "@5": 81.4,
+      "@5": 83.1,
       "@10": 86.4
     },
     "route_recall": {
@@ -260,16 +260,16 @@
       "route_path": "fallback",
       "menu_top3": [
         "assemble_task_context",
-        "find_dead_code",
-        "get_dead_code_v2"
+        "get_repo_map",
+        "find_dead_code"
       ],
       "route_proposed": [
         "assemble_task_context",
-        "find_dead_code",
-        "get_dead_code_v2"
+        "get_repo_map",
+        "find_dead_code"
       ],
       "leak_name": 0.333,
-      "leak_desc": 0.538
+      "leak_desc": 0.462
     },
     {
       "query": "I do not know this repo, what should I look at first",
@@ -994,7 +994,7 @@
         "get_architecture_metrics",
         "get_coupling_metrics"
       ],
-      "menu_rank": 6,
+      "menu_rank": 5,
       "route_rank": null,
       "route_path": "fallback",
       "menu_top3": [
@@ -1351,7 +1351,7 @@
         "assemble_task_context"
       ],
       "leak_name": 0.0,
-      "leak_desc": 0.091
+      "leak_desc": 0.182
     }
   ]
 }

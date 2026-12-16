@@ -49,7 +49,8 @@ def get_repo_map(
 
     Args:
         repo: Repository identifier (owner/repo or just repo name).
-        token_budget: Hard cap on returned tokens (default 2048).
+        token_budget: Token budget for the signatures in the map (default 2048);
+            names, paths and ranks come on top.
         scope: Optional subdirectory glob to limit results (e.g. ``src/core/*``).
         max_per_file: Max signatures to include per file (default 5, capped at 50).
         include_kinds: Optional list of symbol kinds to restrict results to

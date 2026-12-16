@@ -190,7 +190,8 @@ def find_implementations(
         cross_repo: When True, also search other indexed repos via the package registry.
         rank_by_importance: When True, sort results by PageRank × byte_length.
         max_results: Cap on returned implementations (default 50).
-        token_budget: Hard cap on response payload (default 4000).
+        token_budget: Token budget, counted at a flat 50 tokens per
+            implementation (default 4000).
         storage_path: Custom storage path.
 
     Returns:

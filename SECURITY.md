@@ -132,7 +132,10 @@ Slack keys, PEM private keys, and generic `api_key`-shaped assignments.
 It masks credentials only: a private IPv4 address or an ordinary email address
 is not a credential and comes back as written. A GCP service-account address
 (`...@<project>.iam.gserviceaccount.com`) names a credential identity and is
-masked.
+masked. The same list masks the source excerpts sent to a summarizer and the
+error text kept in embedding failure reports, so with a remote summarizer
+enabled, a private IPv4 address in source reaches it as written; credentials
+stay masked there too.
 
 **Default: enabled.** Set `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` to disable it.
 
