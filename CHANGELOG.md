@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - a keyring token that does not resolve stops the HTTP server from starting
+
+`JCODEMUNCH_HTTP_TOKEN` can name a keyring entry (`keyring:<name>`), which the server swaps for the stored secret at startup. When that lookup failed (no such entry, no `keyring` package, or a keyring that could not be read), the variable kept the `keyring:<name>` text, and the SSE and streamable-http transports used that text as the bearer token they check requests against; `jcodemunch-mcp config` reported the token as set. Now a `JCODEMUNCH_HTTP_TOKEN` that still reads `keyring:` after startup counts as unresolved, whatever the reason: `serve` on an HTTP transport exits with an error naming the variable and the entry, the auth check and the ingest endpoints refuse it, `org-report` does not send it, and `config` shows the token as `unresolved`. The stdio transport does not use the token and starts as before. Only HTTP setups whose token is a keyring reference that fails to resolve are affected (L-430).
+
 ### Fixed - get_impact_preview lists every caller inside its step limit, the same way in every process
 
 `get_impact_preview` walks callers up to five steps from a symbol. It walked depth first and marked a symbol as seen the first time it reached it, so a symbol first reached at step five by a long path was never expanded, even when a shorter path to it existed. Its own callers were then left out of the reply, and nothing in the reply said so. The order the walk took came from iterating a set of file names, so Python's per-process hash seed chose which symbols went missing: the same index could give a different answer in another process.

@@ -94,6 +94,22 @@ def get_keyring_source_for(env_var: str) -> Optional[str]:
     return _resolution_source.get(env_var)
 
 
+def unresolved_keyring_reference(env_var: str) -> Optional[str]:
+    """Return the ``keyring:NAME`` reference *env_var* still holds, or None (L-430).
+
+    A value that still starts with :data:`KEYRING_PREFIX` (surrounding
+    whitespace ignored) was never replaced by a secret, whatever the reason: no
+    such entry, no ``keyring`` package, a backend error, a bare prefix with no
+    name, a leading space the resolver does not strip, or resolution never
+    having run. It must not be used as a credential. The return value names the
+    entry, never a secret, so it is safe to print.
+    """
+    raw = os.environ.get(env_var, "").strip()
+    if raw.startswith(KEYRING_PREFIX):
+        return raw
+    return None
+
+
 def _import_keyring():
     """Import the keyring library, raising ImportError with an actionable hint."""
     try:
@@ -152,10 +168,11 @@ def resolve_credentials_in_env() -> None:
 
     Soft-fails: if the keyring package isn't installed, or if the named entry
     doesn't exist, or if backend access raises, the env var is left at its
-    original ``keyring:NAME`` value and a warning is logged. Callers downstream
-    will then see the literal ``keyring:NAME`` string and treat it as missing
-    credentials, which is the correct behavior — fail closed, never silently
-    leak the literal prefix to an HTTP request.
+    original ``keyring:NAME`` value and a warning is logged. That text is not a
+    credential: a caller that would use the value as a secret asks
+    :func:`unresolved_keyring_reference` first and refuses (L-430). Reading the
+    variable alone cannot tell a reference from a secret, and the HTTP
+    transports once took the reference text as their bearer token.
 
     Safe to call multiple times: env vars without the prefix are skipped, and
     already-resolved env vars no longer match the prefix.
