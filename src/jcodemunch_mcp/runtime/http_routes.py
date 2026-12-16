@@ -20,9 +20,10 @@ Security model
 The endpoint is **off by default**. Two keys must turn before traffic
 flows:
 
-1. ``JCODEMUNCH_HTTP_TOKEN`` — bearer auth (already required by the
-   existing HTTP MCP transport when bound to a non-loopback host). The
-   route handlers themselves don't enforce auth — that's the job of the
+1. ``JCODEMUNCH_HTTP_TOKEN`` — bearer auth. The MCP transport does NOT
+   require it: on a non-loopback host it warns and serves (L-427), so
+   these routes refuse writes when it is unset (below). The
+   route handlers themselves don't verify the bearer value — that's the job of the
    existing ``_make_auth_middleware()`` Starlette middleware which already
    sits in front of every Starlette route in the transport.
 2. ``JCODEMUNCH_RUNTIME_INGEST_ENABLED=1`` — explicit opt-in to the write

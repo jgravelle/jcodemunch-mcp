@@ -256,15 +256,24 @@ and secure the endpoint by network binding instead.
 > option, switch to `serve --transport streamable-http` and URL
 > `http://host.docker.internal:8848/mcp`.
 
-**1. Start jCodeMunch on the host (no token):**
+**1. Start jCodeMunch on the host (no token), bound to one address:**
 
 ```bash
 jcodemunch-mcp index .
-jcodemunch-mcp serve --transport sse --host 0.0.0.0 --port 8848
+jcodemunch-mcp serve --transport sse --host <address> --port 8848
 ```
 
 Leave `JCODEMUNCH_HTTP_TOKEN` **unset** — Odysseus's SSE client sends no
-`Authorization` header, so a token returns 401 on connect.
+`Authorization` header, so a token returns 401 on connect. With no token the
+server answers anyone who can reach it, so never use `--host 0.0.0.0` here:
+`<address>` is the one address the Odysseus container reaches your host on.
+On Linux, start with the Docker bridge gateway, which
+`docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'`
+prints; every container on that host can reach that address, not only
+Odysseus. On any setup, check the address once Odysseus can resolve
+`host.docker.internal` (step 2): `http://host.docker.internal:8848/sse`
+requested from inside the Odysseus container must connect, and
+`http://<your LAN address>:8848/sse` requested from another machine must not.
 
 **2. In Odysseus → Settings → MCP Registry → Add server:**
 
@@ -274,9 +283,8 @@ Leave `JCODEMUNCH_HTTP_TOKEN` **unset** — Odysseus's SSE client sends no
   Odysseus service in `docker-compose.yml`)
 
 **3. Secure by network, not token.** Because the SSE path is unauthenticated,
-bind jCodeMunch so only the Odysseus container can reach it (host-gateway
-interface / firewall), not a public interface. `JCODEMUNCH_RATE_LIMIT` adds a
-throttle.
+keep the bind from step 1 and add a firewall rule if your host has other
+interfaces on that network. `JCODEMUNCH_RATE_LIMIT` adds a throttle.
 
 **4. Restart Odysseus.** All jCodeMunch tools appear in chat + agents. Keep the
 index fresh with `jcodemunch-mcp watch .`; use Odysseus's per-server
