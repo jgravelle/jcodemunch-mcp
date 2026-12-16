@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed - get_impact_preview lists every caller inside its step limit, the same way in every process
+
+`get_impact_preview` walks callers up to five steps from a symbol. It walked depth first and marked a symbol as seen the first time it reached it, so a symbol first reached at step five by a long path was never expanded, even when a shorter path to it existed. Its own callers were then left out of the reply, and nothing in the reply said so. The order the walk took came from iterating a set of file names, so Python's per-process hash seed chose which symbols went missing: the same index could give a different answer in another process.
+
+The walk is breadth first now, so every symbol is reached by a shortest path and expanded while it is inside the limit, and callers are sorted, so the reply is the same in every process. When a reply is cut to fit the response limit (L-412), the rows it keeps are the nearest callers. The caller lookup `get_call_hierarchy` shares now reads files in sorted order too, so its callers can come back in a different order than before; which callers it lists does not change. On this repository's own index, `compute_content_hash` went from 334 affected symbols to 670, `record_savings` from 1,620 to 1,625 and `checkpoint` from 6,632 to 7,118. Found by the jcm-v2 review (L-428).
+
 ## [1.108.545] - 2026-12-16 - the source tools redact a secret, and a token budget says what it counts
 
 ### Fixed - the source tools redact a secret like every other tool
