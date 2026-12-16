@@ -485,7 +485,11 @@ without having to inspect the actual secret values.
 the keyring backend is unavailable, the env var stays at the literal
 `keyring:<name>` string rather than getting replaced with an empty string.
 Downstream HTTP calls fail with "invalid token" instead of silently sending
-an unauthenticated request.
+an unauthenticated request. `JCODEMUNCH_HTTP_TOKEN` is stricter, because the
+server checks requests against it: if its reference does not resolve,
+`serve` exits with an error instead of starting an SSE or streamable-http
+transport, and `jcodemunch-mcp config` shows it as `unresolved`. The stdio
+transport does not use it and starts as usual.
 
 **Recognised credential env vars:**
 
