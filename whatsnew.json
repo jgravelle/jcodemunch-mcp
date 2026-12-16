@@ -1,6 +1,12 @@
 {
-  "current": "1.108.545",
+  "current": "1.108.546",
   "entries": [
+    {
+      "version": "1.108.546",
+      "date": "2026-12-16",
+      "title": "the packages we ship no longer serve the network without a token",
+      "summary": "The .deb now listens on 127.0.0.1, and docker compose refuses to start without JCODEMUNCH_HTTP_TOKEN and publishes its port on 127.0.0.1 only. A .deb service that served other machines needs the token file and override its build script shows."
+    },
     {
       "version": "1.108.545",
       "date": "2026-12-16",
