@@ -114,14 +114,10 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
         r"(?i)(?:api_?key|apikey|secret_?key|auth_?token|access_?token)"
         r"[\s:=\"'\]\\]+(?P<secret>[A-Za-z0-9_\-]{32,})"
     )),
-    # Private IPv4 ranges (10.x, 172.16-31.x, 192.168.x) with port
-    ("private_ipv4", re.compile(
-        r"(?<![0-9.])(?P<secret>"
-        r"(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3})"
-        r"|(?:172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})"
-        r"|(?:192\.168\.\d{1,3}\.\d{1,3})"
-        r")(?::\d{1,5})?(?![0-9.])"
-    )),
+    # Credentials only (L-423 ruling): a private IPv4 address or an email
+    # address grants nothing, and masking one in returned source leaves a
+    # caller holding text that is not the file's. The runtime trace ingest
+    # strips IPs and emails as PII with its own patterns (runtime/redact.py).
 ]
 
 
