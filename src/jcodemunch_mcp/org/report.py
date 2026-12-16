@@ -23,6 +23,13 @@ def _post_to_endpoint(endpoint: str, payload: dict) -> dict:
     """Ship a seat report to a remote org host's POST /org/report."""
     url = endpoint.rstrip("/") + "/org/report"
     headers = {"Content-Type": "application/json"}
+    from ..credentials import unresolved_keyring_reference
+
+    ref = unresolved_keyring_reference("JCODEMUNCH_HTTP_TOKEN")
+    if ref is not None:
+        # The reference text is not a token; never send it as one (L-430).
+        return {"reported": False, "transport": "http", "endpoint": url,
+                "error": f"JCODEMUNCH_HTTP_TOKEN is the unresolved keyring reference '{ref}'", **payload}
     token = os.environ.get("JCODEMUNCH_HTTP_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"

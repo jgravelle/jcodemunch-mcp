@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - a keyring token that does not resolve stops the HTTP server from starting
+
+`JCODEMUNCH_HTTP_TOKEN` can name a keyring entry (`keyring:<name>`), which the server swaps for the stored secret at startup. When that lookup failed (no such entry, no `keyring` package, or a keyring that could not be read), the variable kept the `keyring:<name>` text, and the SSE and streamable-http transports used that text as the bearer token they check requests against; `jcodemunch-mcp config` reported the token as set. Now a `JCODEMUNCH_HTTP_TOKEN` that still reads `keyring:` after startup counts as unresolved, whatever the reason: `serve` on an HTTP transport exits with an error naming the variable and the entry, the auth check and the ingest endpoints refuse it, `org-report` does not send it, and `config` shows the token as `unresolved`. The stdio transport does not use the token and starts as before. Only HTTP setups whose token is a keyring reference that fails to resolve are affected (L-430).
+
 ## [1.108.546] - 2026-12-16 - the packages we ship no longer serve the network without a token
 
 ### Fixed - the packages we ship no longer serve the network without a token

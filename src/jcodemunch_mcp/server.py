@@ -8798,8 +8798,35 @@ async def run_stdio_server():
         IndexStore(base_path=os.environ.get("CODE_INDEX_PATH")).close()
 
 
+def _unresolved_http_token_message() -> Optional[str]:
+    """The refusal text when JCODEMUNCH_HTTP_TOKEN holds an unresolved keyring reference (L-430)."""
+    from . import credentials as _creds
+
+    ref = _creds.unresolved_keyring_reference("JCODEMUNCH_HTTP_TOKEN")
+    if ref is None:
+        return None
+    return (
+        f"not starting. JCODEMUNCH_HTTP_TOKEN names a keyring entry ({ref}) that could "
+        "not be read, so there is no token to check clients against. The log says why "
+        "the lookup failed.\nStore the entry with `jcodemunch-mcp keyring set <name>`, "
+        "or set JCODEMUNCH_HTTP_TOKEN to the token itself."
+    )
+
+
+def _refuse_unresolved_http_token() -> None:
+    """Exit before an HTTP transport binds if its token is an unresolved keyring reference (L-430)."""
+    message = _unresolved_http_token_message()
+    if message is not None:
+        print(f"ERROR: {message}", file=sys.stderr)
+        sys.exit(1)
+
+
 def _make_auth_middleware():
     """Return a Starlette middleware class that checks JCODEMUNCH_HTTP_TOKEN if set."""
+    message = _unresolved_http_token_message()
+    if message is not None:
+        # Never build a token check around the reference text (L-430).
+        raise RuntimeError(message)
     token = os.environ.get("JCODEMUNCH_HTTP_TOKEN")
     if not token:
         return None
@@ -8893,6 +8920,7 @@ def _make_rate_limit_middleware():
 
 async def run_sse_server(host: str, port: int):
     """Run the MCP server with SSE transport (persistent HTTP mode)."""
+    _refuse_unresolved_http_token()
     import sys
     try:
         import uvicorn
@@ -8975,6 +9003,7 @@ async def run_sse_server(host: str, port: int):
 
 async def run_streamable_http_server(host: str, port: int):
     """Run the MCP server with streamable-http transport (persistent HTTP mode)."""
+    _refuse_unresolved_http_token()
     import sys
     import uuid
     try:
@@ -9925,7 +9954,28 @@ def _run_config(check: bool = False, init: bool = False, upgrade: bool = False) 
         except Exception:
             _kr_source = None
         _kr_label = f"keyring:{_kr_source}" if _kr_source else "env"
-        row("JCODEMUNCH_HTTP_TOKEN", green("set") if token else yellow("not set"), _kr_label)
+        try:
+            _kr_unresolved = _creds.unresolved_keyring_reference("JCODEMUNCH_HTTP_TOKEN")
+        except Exception:
+            _kr_unresolved = None
+        if _kr_unresolved is not None:
+            # L-430: the reference text is not a token, and serve refuses it.
+            row("JCODEMUNCH_HTTP_TOKEN", yellow(f"unresolved ({_kr_unresolved})"), "env")
+            try:
+                import types as _types
+
+                _st, _sh, _ = _resolve_serve_endpoint(
+                    _types.SimpleNamespace(transport=None, host=None, port=None)
+                )
+            except Exception:
+                _st, _sh = transport, _cfg.get("host", "127.0.0.1")
+            if _st in ("sse", "streamable-http"):
+                print(
+                    f"  {yellow('serve will not start')}: {_st} on {_sh} needs a "
+                    "usable JCODEMUNCH_HTTP_TOKEN"
+                )
+        else:
+            row("JCODEMUNCH_HTTP_TOKEN", green("set") if token else yellow("not set"), _kr_label)
         rate = _cfg.get("rate_limit", 0)
         rate_label = f"{rate}/min per IP" if rate != 0 else "disabled"
         row("rate_limit", rate_label, _detect_source("rate_limit", 0))
@@ -12626,6 +12676,9 @@ def main(argv: Optional[list[str]] = None):
         # config.jsonc keys are honored at serve time (V11). Applies to both the
         # watcher and non-watcher dispatch branches below.
         args.transport, args.host, args.port = _resolve_serve_endpoint(args)
+        # L-430: before anything binds, registers or starts a watcher.
+        if args.transport in ("sse", "streamable-http"):
+            _refuse_unresolved_http_token()
         runtime_identity.set_transport(args.transport)
         watcher_enabled = _get_watcher_enabled(args)
         watcher_from_cli = getattr(args, "watcher", None) is not None
