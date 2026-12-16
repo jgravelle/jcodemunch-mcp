@@ -3866,3 +3866,9 @@ The 1.108.539 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.540 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.540):** **an impact preview on a hub symbol returns what fits instead of an error** (L-412): `get_impact_preview` keeps the first rows that fit, with `affected_symbols_total`/`_truncated`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-15, release 1.108.544)
+
+The 1.108.541 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.541):** **a non-ASCII file gets its last author, and two files differing only by a blank stay two** (L-393, L-65): the git-blame provider and `get_delivery_metrics` read git's name list with `-z`. Full text: `CHANGELOG.md`.
