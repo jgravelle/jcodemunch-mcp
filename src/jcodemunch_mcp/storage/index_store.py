@@ -754,7 +754,13 @@ INDEX_VERSION = 17
 # 43: A terminal top-level parameter separator and following slash-style trivia
 #   add no binding. Stored counts change on unchanged source, so indexes and
 #   parse caches refresh through the established generation.
-PARSER_GENERATION = 43
+# 44 (L-448): Java, Kotlin, PHP, Scala and Dart declarations record their
+#   annotations as decorators, read where each grammar puts them (Java and
+#   Kotlin `modifiers`, PHP `attribute_list`, Scala and Dart children); Java
+#   fields and constants too. Every Java symbol recorded none. Stored symbols
+#   change on unchanged source, so indexes and parse caches refresh through
+#   the generation.
+PARSER_GENERATION = 44
 
 
 @dataclass(frozen=True)
