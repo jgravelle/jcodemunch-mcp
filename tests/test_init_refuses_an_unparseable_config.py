@@ -23,6 +23,8 @@ The property:
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -42,6 +44,83 @@ UNPARSEABLE = {
     "mcpServers is a list": '{"mcpServers": [{"command": "other-server"}]}\n',
     "mcpServers is a string": '{"mcpServers": "other"}\n',
 }
+
+
+# The developer's real Claude Code folder, resolved the way
+# `init._settings_json_path` resolves it, read once at import.
+_REAL_CLAUDE = (
+    Path(os.environ.get("USERPROFILE", str(Path.home()))) if sys.platform == "win32" else Path.home()
+) / ".claude"
+
+
+class RealSettingsWrite(RuntimeError):
+    """A test was about to write the developer's real Claude Code settings.
+
+    A ``RuntimeError``, never an ``assert``: ``python -O`` removes asserts, and
+    the guard must hold under any runner and any flag.
+    """
+
+
+def _protected() -> tuple[list[Path], list[Path]]:
+    """The real folder as written and as resolved, and the real settings
+    file's resolved target. Either may be a link: a ``.claude`` folder or a
+    ``settings.json`` linked into a dotfiles checkout is common, and a write
+    through a link lands on its target."""
+    folders = [Path(os.path.abspath(_REAL_CLAUDE)), _REAL_CLAUDE.resolve()]
+    files = [(_REAL_CLAUDE / "settings.json").resolve()]
+    return folders, files
+
+
+def _owned_settings_path() -> Path:
+    """The settings path this module may write, never the real one (L-443).
+
+    ``tests/conftest.py`` redirects ``init._settings_json_path`` to a per-test
+    directory (W-34). Under a runner without that conftest the helper points at
+    the real ``~/.claude/settings.json``, and the tests below would overwrite it:
+    that happened on 2026-12-16. This check holds under any runner.
+
+    The path is checked as written and with every link resolved, against the
+    real folder as written and resolved and the real file's resolved target.
+    Where the real file or folder exists, the path (or the nearest folder of it
+    that exists) is also compared by file identity (``os.path.samefile``),
+    which catches what no spelling comparison can: a hard link to the real
+    file, a ``\\\\?\\`` extended path, an admin share. A path that cannot be
+    resolved is refused.
+    """
+    path = init_mod._settings_json_path()
+    try:
+        folders, files = _protected()
+        candidates = [Path(os.path.abspath(path)), path.resolve()]
+    except OSError as exc:
+        raise RealSettingsWrite(f"refusing to write {path}: could not resolve it ({exc})") from exc
+    for cand in candidates:
+        if any(cand == f for f in files) or any(cand.is_relative_to(d) for d in folders) or _same_as_real(cand, folders, files):
+            raise RealSettingsWrite(
+                f"refusing to write {path}: it is the developer's real Claude Code settings "
+                f"(as {cand}), so conftest's redirect is missing (run these tests with pytest "
+                "from this repo)"
+            )
+    return path
+
+
+def _same_as_real(cand: Path, folders: list[Path], files: list[Path]) -> bool:
+    """File identity, for the spellings a path comparison cannot see."""
+    try:
+        if cand.exists() and any(f.exists() and os.path.samefile(cand, f) for f in files):
+            return True
+        for parent in [cand, *cand.parents]:
+            if parent.exists():
+                return any(d.exists() and os.path.samefile(parent, d) for d in folders) or any(
+                    d.exists() and _is_inside(parent, d) for d in folders
+                )
+    except OSError as exc:
+        raise RealSettingsWrite(f"refusing to write {cand}: could not compare it ({exc})") from exc
+    return False
+
+
+def _is_inside(path: Path, folder: Path) -> bool:
+    """True when an existing ``path`` sits under ``folder`` by identity."""
+    return any(os.path.samefile(p, folder) for p in path.parents if p.exists())
 
 
 def _assert_untouched(path: Path, before: bytes) -> None:
@@ -194,7 +273,7 @@ def test_opencode_broken_config_is_refused(tmp_path, text):
 )
 @pytest.mark.parametrize("installer", ["install_hooks", "install_enforcement_hooks"])
 def test_a_broken_settings_json_is_refused_by_the_hook_installers(text, installer):
-    path = init_mod._settings_json_path()
+    path = _owned_settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     before = path.read_bytes()
@@ -207,7 +286,7 @@ def test_the_read_only_and_uninstall_paths_do_not_crash_on_a_broken_file(tmp_pat
     path = tmp_path / "mcp.json"
     path.write_text(UNPARSEABLE["trailing comma"], encoding="utf-8")
     before = path.read_bytes()
-    settings = init_mod._settings_json_path()
+    settings = _owned_settings_path()
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text('{"hooks": {},}\n', encoding="utf-8")
     settings_before = settings.read_bytes()
@@ -283,7 +362,7 @@ def test_install_status_names_an_unreadable_client_config(tmp_path, monkeypatch,
 
 
 def test_install_status_does_not_read_an_unreadable_settings_json_as_no_hooks(monkeypatch, capsys):
-    settings = init_mod._settings_json_path()
+    settings = _owned_settings_path()
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text('{"hooks": {"PostToolUse": []},}\n', encoding="utf-8")
     monkeypatch.setattr(init_mod, "_detect_clients", lambda: [])
@@ -321,7 +400,7 @@ def test_a_byte_order_mark_is_read_not_refused(tmp_path, method, key):
 )
 @pytest.mark.parametrize("installer", ["install_hooks", "install_enforcement_hooks"])
 def test_a_hook_event_of_the_wrong_shape_is_refused_not_crashed_on(text, installer):
-    path = init_mod._settings_json_path()
+    path = _owned_settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     before = path.read_bytes()
