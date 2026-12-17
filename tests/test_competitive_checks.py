@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -280,11 +281,37 @@ def test_tools_not_called_names_only_the_silent_tool():
 
 # --- the sandbox's timeout -----------------------------------------------
 
+# The same official image from two registries: Docker Hub, then Amazon ECR
+# Public's copy of the Docker Official Images. An anonymous Docker Hub pull can
+# be refused ("incorrect username or password") with nothing wrong here.
+_ALPINE = ("alpine:3.20", "public.ecr.aws/docker/library/alpine:3.20")
+
+
+def _pull_first(refs, run=None):
+    """Pull the first of ``refs`` a registry serves.
+
+    Returns ``(ref, refusals)``: the ref that pulled (``None`` when none did)
+    and one line per ref that did not, naming its exit code or the timeout.
+    ``run`` defaults to ``subprocess.run`` resolved at call time.
+    """
+    run = run or subprocess.run
+    refusals = []
+    for ref in refs:
+        try:
+            proc = run(["docker", "pull", ref], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=180)
+        except subprocess.TimeoutExpired:
+            refusals.append(f"{ref}: timed out after 180 s")
+            continue
+        if proc.returncode == 0:
+            return ref, refusals
+        last = (proc.stderr or "").strip().splitlines()
+        refusals.append(f"{ref}: rc {proc.returncode}: {last[-1] if last else 'no output'}")
+    return None, refusals
+
 def test_sandbox_timeout_kills_the_container(tmp_path):
     """Non-vacuity: a container told to sleep past the timeout is GONE after
     run() returns. Before the fix `docker ps` still listed it."""
-    import subprocess
-
     import sandbox
 
     # ⚠ Ask the sandbox, never a copy: its check requires a LINUX daemon, and
@@ -292,9 +319,14 @@ def test_sandbox_timeout_kills_the_container(tmp_path):
     # windows-latest runner in Windows-container mode (PR #681's gate).
     if not sandbox.docker_available():
         pytest.skip("docker is not available here (the gate's ubuntu legs have a daemon and run this; windows legs and a box with Docker Desktop stopped skip it)")
+    # The pull is its own step (L-440): a registry that refuses it exits 125
+    # before any container exists, which is not the timeout bug checked here.
+    image, refusals = _pull_first(_ALPINE)
+    if image is None:
+        pytest.skip("no registry served the alpine image, so the timeout was not exercised: " + "; ".join(refusals))
     (tmp_path / "c").mkdir()
     before = set(subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True, encoding="utf-8").stdout.split())
-    res = sandbox.run("alpine:3.20", ["sleep", "60"], tmp_path / "c", tmp_path / "out", timeout=3)
+    res = sandbox.run(image, ["sleep", "60"], tmp_path / "c", tmp_path / "out", timeout=3)
     assert res.timed_out and res.rc == 124
     after = set(subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True, encoding="utf-8").stdout.split())
     assert after - before == set(), "the timed-out container is still running"
@@ -405,3 +437,77 @@ def test_kill_container_waits_for_the_exit_only_after_a_delivered_kill(monkeypat
     calls.clear()
     assert sandbox.kill_container("alive-wedged") is True
     assert calls == [["docker", "kill"], ["docker", "wait"]]  # the wait was attempted and its timeout swallowed
+
+
+# --- the sandbox test's image pull (L-440) --------------------------------
+# A registry that refuses the pull is not the timeout bug the test above
+# checks. The pull is its own step, with a second registry for the same
+# image, so a Docker Hub refusal can neither fail nor silently pass that test.
+
+class _Proc:
+    def __init__(self, rc, stderr=""):
+        self.returncode, self.stdout, self.stderr = rc, "", stderr
+
+
+def test_the_sandbox_test_pulls_from_the_mirror_when_docker_hub_refuses():
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[-1] == _ALPINE[0]:
+            return _Proc(1, "Error response from daemon: Head ...: unauthorized: incorrect username or password\n")
+        return _Proc(0)
+
+    ref, errors = _pull_first(_ALPINE, run=fake_run)
+    assert ref == _ALPINE[1] and errors == [f"{_ALPINE[0]}: rc 1: Error response from daemon: Head ...: unauthorized: incorrect username or password"]
+    assert calls == [["docker", "pull", _ALPINE[0]], ["docker", "pull", _ALPINE[1]]]
+
+
+def test_the_sandbox_test_names_every_refusal_when_no_registry_serves_the_image():
+    def fake_run(cmd, **kw):
+        if cmd[-1] == _ALPINE[1]:
+            raise subprocess.TimeoutExpired(cmd, 180)
+        return _Proc(125, "refused\n")
+
+    ref, errors = _pull_first(_ALPINE, run=fake_run)
+    assert ref is None
+    assert errors == [f"{_ALPINE[0]}: rc 125: refused", f"{_ALPINE[1]}: timed out after 180 s"]
+
+
+def test_the_first_registry_that_serves_the_image_is_used():
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return _Proc(0)
+
+    assert _pull_first(_ALPINE, run=fake_run) == (_ALPINE[0], [])
+    assert calls == [["docker", "pull", _ALPINE[0]]]
+
+
+def test_the_timeout_test_runs_the_image_it_pulled():
+    """The helper tests above pass even if the timeout test stops calling it.
+    This one reads that test: it must pull through `_pull_first` before
+    `sandbox.run`, and hand `sandbox.run` the ref the pull returned, never a
+    literal that `docker run` would fetch from Docker Hub itself."""
+    import ast
+    import inspect
+    import textwrap
+
+    fn = ast.parse(textwrap.dedent(inspect.getsource(test_sandbox_timeout_kills_the_container))).body[0]
+    pulled = run_call = None
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) \
+                and getattr(node.value.func, "id", None) == "_pull_first":
+            pulled = node
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr == "run" and getattr(node.func.value, "id", None) == "sandbox":
+            run_call = node
+    assert pulled is not None, "the timeout test no longer pulls through _pull_first"
+    assert run_call is not None, "the timeout test no longer calls sandbox.run"
+    assert pulled.lineno < run_call.lineno, "sandbox.run is called before the pull"
+    target = pulled.targets[0]
+    image_name = target.elts[0].id if isinstance(target, ast.Tuple) else None
+    first = run_call.args[0]
+    assert isinstance(first, ast.Name) and first.id == image_name, \
+        "sandbox.run must get the ref _pull_first returned, not " + ast.unparse(first)
