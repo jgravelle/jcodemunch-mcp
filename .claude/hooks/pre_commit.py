@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 import re
+import shlex
 
 from _common import (
     EVIDENCE,
@@ -167,7 +168,7 @@ def main() -> None:
     if fmt is None:
         skipped.append("the format check (pr-gate.yml `fast: format` step not found)")
     else:
-        rc, out = run_budgeted(fmt, budget, shell=True)
+        rc, out = run_budgeted(shlex.split(fmt), budget)
         if rc is None:
             skipped.append("the format check")
         elif rc != 0:
