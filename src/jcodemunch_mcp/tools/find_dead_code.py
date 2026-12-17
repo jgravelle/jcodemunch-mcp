@@ -646,9 +646,9 @@ def find_dead_code(
     if csharp_unknown_withheld:
         result["csharp_namespace_imports_withheld"] = csharp_unknown_withheld
         analysis_notes.append(
-            f"{csharp_unknown_withheld} C# file(s) with no static importer were withheld: a "
-            "C# `using` names a namespace, not a file, so the index has no C# import "
-            "graph (pass min_confidence=0 to see them)"
+            f"{csharp_unknown_withheld} C# file(s) with no live static importer were "
+            "withheld: the index has no edge for an extension-method call or reflection "
+            "(pass min_confidence=0 to see them)"
         )
     _unseen_why = {
         "build_consumed": "a .NET project file may consume them (EmbeddedResource, Page, "

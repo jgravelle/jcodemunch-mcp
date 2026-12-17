@@ -1,10 +1,11 @@
 """The dead-code tools do not prove a C# file dead from a missing import edge.
 
-A C# `using` names a namespace, not a file, and this index builds no C# file
-edge. So every C# file reads as having no importer, and `find_dead_code`
+A C# `using` names a namespace, not a file, and the index built no C# file
+edge. So every C# file read as having no importer, and `find_dead_code`
 published `Services/PriceCalculator.cs` as `zero_importers` at confidence 1.0
 while `Program.cs` used it; `check_delete_safe` certified a C# symbol with no
-reference anywhere as `safe_to_delete` at 1.0. The same rule as an unmapped Go
+reference anywhere as `safe_to_delete` at 1.0. Type uses are edges
+now, but an extension-method call and reflection are not. The same rule as an unmapped Go
 file (L-59): the absence is unknown, so the file is capped and names
 `csharp_namespace_imports`, the delete preflight refuses, and
 `get_dead_code_v2` leaves `unreachable_file` undecided.

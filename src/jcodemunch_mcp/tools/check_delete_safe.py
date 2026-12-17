@@ -34,8 +34,8 @@ Verdict tiers (most-permissive first):
                              an edge the index does not carry
                              (`unseen_consumer`), or a Go file no `go.mod` the index read
                              covers (`go_module_unknown`, LEDGER L-59), or
-                             any C# file, whose `using` names a namespace and
-                             gives the index no file edge
+                             any C# file, which an extension-method call or
+                             reflection reaches with no edge in the index
                              (`csharp_namespace_imports`, LEDGER L-456), so no
                              C# symbol grades `safe_to_delete`.
 
@@ -643,8 +643,8 @@ def check_delete_safe(
             "severity": _SEVERITY_INTERNAL_REF,
         })
 
-    # The C# counterpart: a `using` names a namespace, so the index builds no
-    # C# file edge, and finding no importer is not evidence for a C# file.
+    # The C# counterpart: an extension-method call and reflection leave no
+    # edge, so finding no importer is not evidence for a C# file.
     if (
         dynamic_gap is None
         and csharp_file_without_import_graph(target.get("file", ""))
@@ -657,9 +657,9 @@ def check_delete_safe(
             "action": "search the project for the type and member names by hand, "
             "including views and reflection",
             "why": (
-                f"{target.get('file', '')} is a C# file: a C# `using` names a namespace, "
-                "not a file, so the index has no C# import graph and finding no "
-                "importer is not evidence that nothing uses it"
+                f"{target.get('file', '')} is a C# file: the index has no edge for an "
+                "extension-method call or reflection, so finding no importer is not "
+                "evidence that nothing uses it"
             ),
         }
         blockers.append({
