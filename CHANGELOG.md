@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.555] - 2026-12-17 - the delete check no longer certifies what Spring calls itself
+
 ### Fixed - the delete check no longer certifies a class that holds a route handler
 
 `check_delete_safe` graded a class from its own decorators alone. A Java class with no annotation of its own that holds a `@GetMapping("/bare")` method read `safe_to_delete`, while the method itself read `entry_point`, so the verdict on the class certified deleting a live handler with it. Deleting a class deletes its members, so the check now also reads the decorators of every symbol the class contains, nested classes included, and names the one it found as `member:<name> decorator:<annotation>`. The deletion investigator asks the same function. A member counts only through the entry-point rule the dead-code tools share: neither a member's name (a `run` method) nor a data annotation whose argument is a common word (`@JsonProperty("on")`, `@Value("${app.name}")`) roots the class that holds it. Reported by the v2 team (L-468).
