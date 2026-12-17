@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.557] - 2026-12-17 - the delete check no longer certifies what the Swift, Groovy or Apex runtime calls
+
 ### Fixed - the delete check no longer certifies Swift, Groovy and Apex code the runtime calls
 
 A SwiftUI `@main` app, a UIKit `@IBAction` handler, a Groovy Spring `@RestController` or `@Scheduled` job and a Salesforce `@AuraEnabled` method are each called by a runtime that never writes the call in source. The delete check graded every one `safe_to_delete` at confidence 1.0. Swift attributes, Apex annotations and Groovy annotations were not recorded at all, and Groovy was worse: an annotation with arguments (`@GetMapping("/x")`) broke the declaration after it, so the method was missing from the index. All three now record their annotations as decorators; Groovy blanks an annotation's arguments to parse, keeps every offset, and reads the text back from the file. The entry rules name Swift's `@main`, `@IBAction`, `@IBOutlet`, `@IBSegueAction` and `@objc`, and Apex's `@AuraEnabled`, `@RemoteAction`, `@InvocableMethod`, `@InvocableVariable`, `@RestResource` and `@HttpGet`/`@HttpPost`/`@HttpPut`/`@HttpPatch`/`@HttpDelete`, each for its own language only, so the delete check reads these symbols as entry points and `find_dead_code` at symbol granularity drops them to 0.5. `find_dead_code`'s file-level listing and the blast radius still come from import edges, which none of these calls makes, so a file with no importer is still listed, as a Java or Kotlin file outside a detected framework is. Existing indexes re-parse once (parser generation 46). (L-453, L-471)
