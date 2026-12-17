@@ -22,8 +22,8 @@ import unicodedata
 from pathlib import Path
 
 # Characters an author can hide text with. Removed BEFORE matching so
-# "cred​ential" still reads as "credential".
-_ZERO_WIDTH = re.compile("[​‌‍⁠﻿­͏᠎]")
+# "cred\u200bential" still reads as "credential".
+_ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad\u034f\u180e]")
 
 # A credential NOUN, for the exposure patterns below only.
 _CRED = (
