@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
+from ._csharp_imports import csharp_file_without_import_graph
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 from ..parser.imports import resolve_specifier
@@ -86,8 +87,10 @@ def check_rename_safe(
     # No importer found: ask the authority whether the graph could have found
     # one. A Go package import lands on no member file (#415), and `safe: True`
     # from that walk was a claim about files nobody looked at (#879).
+    # (L-457) A C# file is asked even when markup imports it: the files the
+    # graph found are not every C# file that uses it.
     unresolvable = None
-    if files_to_check == {sym_file}:
+    if files_to_check == {sym_file} or csharp_file_without_import_graph(sym_file):
         from .get_blast_radius import blast_verdict  # noqa: PLC0415
 
         _, unresolvable = blast_verdict(index, frozenset(index.source_files), sym_file, 0)

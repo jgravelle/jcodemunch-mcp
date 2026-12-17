@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - the blast radius of a C# symbol is no longer reported as nothing
+
+`get_blast_radius` walks the import graph to find what depends on a symbol, and the index has no edge from one C# file to another, because a C# `using` names a namespace and not a file. So for a method `Program.cs` calls, it returned no dependents, an `overall_risk_score` of 0.0 and a verdict of `absent`, described as strong evidence that nothing depends on it; and for a codebehind that its `.aspx` page imports, it counted the page and reported a complete-looking answer while missing the C# files that call the class. The walk's verdict now names `csharp_namespace_imports` for every C# file, with `lower_bound: true`, as it already names a Go package import it cannot map, so `overall_risk_score` is withheld (`null`) for every C# symbol instead of being computed from importers the graph cannot see. The tools that ask the same verdict change with it: `check_rename_safe` answers `safe: null` with the reason instead of `safe: true` for a C# symbol; `get_pr_risk_profile` returns `risk_score: null` and `risk_level: null` with `unmeasurable_axes: ["blast_radius"]` for a change that touches only C# files nothing else imports, and marks the score a lower bound when a changed C# file has a markup importer; `get_changed_symbols` gives a changed C# file's `blast_verdict` the reason; and `plan_refactoring`'s rename and move plans for a C# symbol carry `affected_files_unresolvable`, with its rename check answering `safe: null`. The rule is the one the dead-code tools and the delete check read (L-456). Python files and other languages keep their verdicts. Tests index a small C# project and an ASP.NET page with its codebehind, and check `get_blast_radius`, the verdict itself, `check_rename_safe`, `get_pr_risk_profile` and `get_changed_symbols` (L-457).
+
 ## [1.108.552] - 2026-12-17 - the dead-code tools no longer prove a C# file dead from a missing import edge
 
 ### Fixed - the dead-code tools no longer prove a C# file dead from a missing import edge

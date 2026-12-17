@@ -6,6 +6,7 @@ import time
 from collections import deque
 from typing import Optional
 
+from ._csharp_imports import csharp_file_without_import_graph
 from ..storage import IndexStore, result_cache_get, result_cache_put
 from ..parser.imports import resolve_specifier
 from ..retrieval.verdict import (
@@ -271,8 +272,12 @@ def importers_with_verdict(index, sym_file: str, depth: int) -> tuple[list, Opti
     )
     importer_files, _ = _bfs_importers(sym_file, rev, depth)
     unresolvable = None
-    if not importer_files:
-        _, unresolvable = blast_verdict(index, source_files, sym_file, 0)
+    # (L-457) A C# file is asked even when the walk found importers: markup
+    # that imports it says nothing about the C# files that use it.
+    if not importer_files or csharp_file_without_import_graph(sym_file):
+        _, unresolvable = blast_verdict(
+            index, source_files, sym_file, len(importer_files), probe=not importer_files
+        )
     return importer_files, unresolvable
 
 
@@ -337,6 +342,12 @@ def blast_verdict(
             )
             if unresolvable is None:
                 unresolvable = _dynamic_import_boundary(index.imports, sym_file)
+    if unresolvable is None:
+        # (L-457) Not only when the walk came back empty: a markup or
+        # cross-repo importer is evidence about that importer and says nothing
+        # about the C# files the graph cannot see, so what the walk found is a
+        # lower bound for a C# file.
+        unresolvable = _csharp_import_gap(sym_file)
     verdict = build_verdict(
         result_count=result_count,
         scanned_files=len(source_files),
@@ -352,6 +363,28 @@ def blast_verdict(
         if disclosed:
             verdict["dynamic_imports_unfollowed"] = disclosed
     return verdict, unresolvable
+
+
+def _csharp_import_gap(sym_file: str) -> Optional[dict]:
+    """(LEDGER L-457) A C# file's importers are not in the graph at all.
+
+    A `using` names a namespace, not a file, so the index builds no C# file
+    edge and an empty walk says nothing about who uses the file. The predicate
+    is the one the dead-code tools and the delete check read (L-456).
+    """
+    if not csharp_file_without_import_graph(sym_file):
+        return None
+    return {
+        "reason": "csharp_namespace_imports",
+        "file": sym_file,
+        "lower_bound": True,
+        "note": (
+            f"'{sym_file}' is C#. A C# `using` names a namespace, not a file, so "
+            "the index has no C# import edges: the importers found here are a "
+            "lower bound, and an empty result is NOT evidence that nothing "
+            "depends on it. Search for the type and member names instead."
+        ),
+    }
 
 
 def _dynamic_import_boundary(imports, sym_file: str) -> Optional[dict]:

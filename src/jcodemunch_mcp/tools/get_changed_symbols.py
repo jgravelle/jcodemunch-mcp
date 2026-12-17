@@ -10,6 +10,7 @@ import warnings
 from pathlib import Path
 from typing import Optional
 
+from ._csharp_imports import csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..parser import parse_file, get_language_for_path
 from ..parser.symbols import compute_content_hash
@@ -426,9 +427,12 @@ def get_changed_symbols(
                 if flat:
                     _graph_sha_by_file[file_path] = graph_sha
             _blast_by_file[file_path] = flat
-            if not flat:
+            # (L-457) A C# file is asked even when markup imports it: the list
+            # is a lower bound there, and the verdict says why.
+            if not flat or csharp_file_without_import_graph(file_path):
                 verdict = blast_verdict(
-                    index, source_files, file_path, 0, graph_gap=_graph_gap(file_path)
+                    index, source_files, file_path, len(flat), probe=not flat,
+                    graph_gap=_graph_gap(file_path),
                 )[0]
                 cov = verdict.pop("coverage", None)
                 if cov is not None:
