@@ -16,7 +16,7 @@ Verdict tiers (most-permissive first):
   - scip_referenced        — compiler-verified references (SCIP) the import graph + text search missed
   - cross_repo_blocking    — used by other indexed repos (highest static severity)
   - runtime_observed       — Phase 7 traces show this code runs (red flag regardless of static refs)
-  - entry_point            — decorator/main pattern suggests external invocation
+  - entry_point            — decorator/main pattern, or a file the framework profile, package.json or a Go main declares, suggests external invocation
   - corpus_inadequate      — nothing references it, and this index cannot support
                              that as proof (stale, withheld files, or an import
                              edge that only exists at runtime). #566/#569
@@ -58,7 +58,12 @@ from ._corpus_adequacy import UNPROVEN_CEILING, assess_corpus
 # the same function.
 from ._importer_reads import content_search_read_every as _content_search_read_every
 from ._dynamic_boundary import FILES_CAP as DYNAMIC_FILES_CAP, DynamicBoundary
-from ._entry_points import has_dotnet_evidence, unseen_consumer
+from ._entry_points import (
+    declared_entry_point,
+    excluded_source_tree_pattern,
+    has_dotnet_evidence,
+    unseen_consumer,
+)
 from ._stop_rule import build_stop_rule
 from ._test_paths import is_test_file as _is_test_file  # noqa: F401  (the one rule, LEDGER L-101)
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -117,6 +122,23 @@ def _detect_entry_point(target: dict) -> Optional[str]:
     if name in {"main", "__main__", "run", "serve", "cli", "app"}:
         return f"name:{name}"
     return None
+
+
+def _entry_point_signal(target: dict, index, store, owner: str, name: str) -> Optional[str]:
+    """The symbol's own entry-point indicator, else its file's declaration (L-445).
+
+    ``_detect_entry_point`` reads only the symbol (decorators, a few names). A
+    Next.js ``route.ts`` handler, a package.json entry or a Go ``main`` program
+    is declared by its FILE, which ``find_dead_code`` and ``get_dead_code_v2``
+    already read; without it the "no refs at all" path graded a live handler
+    ``safe_to_delete``. Both delete paths (this tool and the deletion
+    investigator) ask here.
+    """
+    own = _detect_entry_point(target)
+    if own:
+        return own
+    declared = declared_entry_point(index, store, owner, name, target.get("file") or "")
+    return f"declared:{declared}" if declared else None
 
 
 def _runtime_hits(store: IndexStore, owner: str, name: str, symbol_id: str) -> Optional[int]:
@@ -221,7 +243,7 @@ def check_delete_safe(
     blockers: list[dict] = []
 
     # ── Signal 1: entry-point indicator ─────────────────────────────────
-    entry_signal = _detect_entry_point(target)
+    entry_signal = _entry_point_signal(target, index, store, owner, name)
     if entry_signal:
         blockers.append({
             "kind": "entry_point",
@@ -393,14 +415,21 @@ def check_delete_safe(
     total_external_signals = external_import_count
     total_internal_signals = internal_ref_count
 
+    # (L-445) A symbol's own indicator keeps its place. An entry point declared
+    # by the symbol's FILE ranks below positive evidence of use: a file other
+    # repos import, or one the compiler proves referenced, keeps that verdict,
+    # its confidence and its action.
+    _declared_by_file = bool(entry_signal) and entry_signal.startswith("declared:")
     if runtime_hits and runtime_hits > 0:
         verdict = "runtime_observed"
-    elif entry_signal:
+    elif entry_signal and not _declared_by_file:
         verdict = "entry_point"
     elif cross_repo_count > 0:
         verdict = "cross_repo_blocking"
     elif scip_external_count > 0:
         verdict = "scip_referenced"
+    elif _declared_by_file:
+        verdict = "entry_point"
     elif (
         total_external_signals > 0
         and refs_outside_target_file == 0
@@ -775,6 +804,21 @@ def check_delete_safe(
 
     elapsed = (time.perf_counter() - start) * 1000
 
+    # L-445: a profile pattern that covers a whole source tree is not read as
+    # an entry point here. Say so where it applied, so the verdict is not read
+    # as the framework's word that nothing invokes this file.
+    excluded_pattern = (
+        None if entry_signal else excluded_source_tree_pattern(index, target_file)
+    )
+    recommended_action = actions.get(verdict, "Review blockers before deletion.")
+    if excluded_pattern:
+        recommended_action += (
+            f" The {excluded_pattern['profile']} profile declares this file through "
+            f"`{excluded_pattern['pattern']}`, which covers a whole source tree and is "
+            "not read as an entry point here; check whether the framework invokes "
+            "this symbol before deleting it."
+        )
+
     result = {
         "verdict": verdict,
         "confidence": round(confidence, 2),
@@ -786,7 +830,7 @@ def check_delete_safe(
             "line": target.get("line", 0),
         },
         "blockers": blockers_out,
-        "recommended_action": actions.get(verdict, "Review blockers before deletion."),
+        "recommended_action": recommended_action,
         # Executable stop rule beside the certainty language. `terminal` means
         # no further jcodemunch call moves this verdict; it does NOT mean safe.
         # See tools/_stop_rule.py for why this ships by default.
@@ -824,6 +868,8 @@ def check_delete_safe(
         result["signal_warning"] = corpus_adequacy.warning()
     if scip_block is not None:
         result["_meta"]["scip"] = scip_block
+    if excluded_pattern:
+        result["signals"]["entry_point_pattern_excluded"] = excluded_pattern
     if runtime_hits is not None:
         result["signals"]["runtime_hits"] = runtime_hits
     if include_runtime:

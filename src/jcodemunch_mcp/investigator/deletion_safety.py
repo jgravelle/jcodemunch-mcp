@@ -209,7 +209,7 @@ def investigate_deletion_safety(
     from ..storage import IndexStore  # noqa: PLC0415
     from ..tools._utils import resolve_repo  # noqa: PLC0415
     from ..tools.check_delete_safe import (  # noqa: PLC0415
-        _detect_entry_point,
+        _entry_point_signal,
         _resolve_target,
         _runtime_data_present,
         _runtime_hits,
@@ -423,7 +423,7 @@ def investigate_deletion_safety(
         question="Is the symbol reachable as a framework or runtime entry point?",
         calls=1,
     )
-    entry_signal = _detect_entry_point(target)
+    entry_signal = _entry_point_signal(target, index, store, owner, name_part)
     if entry_signal:
         entry_ob.status = REFUTED
         entry_ob.evidence.append(f"Entry-point indicator: {entry_signal}")
