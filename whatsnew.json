@@ -1,6 +1,12 @@
 {
-  "current": "1.108.555",
+  "current": "1.108.556",
   "entries": [
+    {
+      "version": "1.108.556",
+      "date": "2026-12-17",
+      "title": "a Razor page is no longer reported dead, and a large JS declaration is no longer dropped",
+      "summary": "Razor components, pages and views are no longer proved unused by the dead-code tools or the delete check, a JS or TS declaration binding thousands of names keeps every name, and a Kotlin annotation misread as an expression stays on its function."
+    },
     {
       "version": "1.108.555",
       "date": "2026-12-17",

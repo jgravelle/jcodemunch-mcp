@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.556] - 2026-12-17 - a Razor page is no longer reported dead, and a large JS declaration is no longer dropped
+
 ### Fixed - a JS or TS declaration of thousands of names is no longer dropped from the index
 
 One `const`, `let` or `var` declaration binding many names parsed in time that grew with the square of the count, because each name listed every declarator of its declaration to check whether it was the only one. An 8,000-name `const a0 = 0, a1 = 1, ...` ran past the per-file parse budget, and the file was skipped with every symbol in it. The check now asks the declarator's neighbors, skipping comments and parse-error nodes, so the same declaration keeps every name and the span each name records is unchanged, including when a broken declarator sits between two names. Mostly generated and bundled files have this shape. Reported by the v2 team (L-467).
