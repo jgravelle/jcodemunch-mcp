@@ -1,6 +1,12 @@
 {
-  "current": "1.108.548",
+  "current": "1.108.549",
   "entries": [
+    {
+      "version": "1.108.549",
+      "date": "2026-12-17",
+      "title": "an edit no longer makes a framework's routes and pages read as dead code",
+      "summary": "An edit no longer removes the framework profile a full index stores, so a framework's routes and pages are no longer reported as dead code after an edit, and call hierarchies keep their language-server edges."
+    },
     {
       "version": "1.108.548",
       "date": "2026-12-16",

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.549] - 2026-12-17 - an edit no longer makes a framework's routes and pages read as dead code
+
 ### Fixed - an edit no longer makes a framework's routes and pages read as dead code
 
 A full index stores the framework profile, which names a framework's entry points: for Next.js, `route.ts`, `page.tsx`, `layout.tsx` and `middleware.ts`. Every save after an edit (the reindex hook and `register_edit` through `index_file`, and `index_folder`'s incremental passes) wrote metadata built from the context providers that ran on the changed files, and the save replaced the stored metadata whole. So one edit removed the profile, `find_dead_code` and the other tools that read entry points found none, and a Next.js repository's routes and pages were reported dead. The same save dropped the language-server call-graph edges (`lsp_edges`, `dispatch_edges`) a full pass stored, so call hierarchies lost them after an edit. The save now carries every key only a full pass computes (the profile, those edges, the provider cut list) when the caller does not send it, so every writer keeps them, the ones written next included; provider output is still replaced, so a provider that finds nothing still clears its stale data. An incremental `index_folder` also stores a profile it detects. Tests edit one file of a Next.js repository and re-index through `index_folder` and through `index_file`, with and without provider metadata, and check that the profile and the stored edges survive and no route or page is reported dead. Found by the jcm-v2 review (L-442).

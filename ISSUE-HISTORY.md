@@ -3896,3 +3896,9 @@ The 1.108.544 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.545 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.545):** **the source tools redact a secret, and a token budget says what it counts**: the source tools mask credentials too, IPs and emails stay as written (L-423); `token_budget` descriptions say what they count (L-420). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.549)
+
+The 1.108.546 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.546):** **the packages we ship no longer serve the network without a token**: the `.deb` binds `127.0.0.1`; `docker compose` needs `JCODEMUNCH_HTTP_TOKEN` and publishes on `127.0.0.1` only (L-427). Full text: `CHANGELOG.md`.
