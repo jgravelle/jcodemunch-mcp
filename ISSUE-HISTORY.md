@@ -3938,3 +3938,9 @@ The 1.108.551 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.552 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.552):** **the dead-code tools no longer prove a C# file dead from a missing import edge**: a C# file with no importer in the graph is capped, never proven dead (L-456, #1773). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.556)
+
+The 1.108.553 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.553):** **the blast radius of a C# symbol is no longer reported as nothing**: every importer walk names the missing C# file edge and marks its count a lower bound instead of publishing absence (L-457, #1775). Full text: `CHANGELOG.md`.
