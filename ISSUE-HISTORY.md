@@ -3944,3 +3944,9 @@ The 1.108.552 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.553 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.553):** **the blast radius of a C# symbol is no longer reported as nothing**: every importer walk names the missing C# file edge and marks its count a lower bound instead of publishing absence (L-457, #1775). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.557)
+
+The 1.108.554 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.554):** **the impact preview of a C# symbol says its count is a lower bound**: the impact preview names the missing C# file edge and marks its counts a lower bound (L-458, #1776). Full text: `CHANGELOG.md`.
