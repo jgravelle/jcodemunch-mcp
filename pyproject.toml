@@ -156,6 +156,7 @@ only-include = [
     "INSTALL_FROM_SOURCE.md",
     "ISSUE-HISTORY.md",
     "KEY-FILES.md",
+    "KNOWN-LIMITATIONS.md",
     "LANGUAGE_SUPPORT.md",
     "LICENSE",
     "QUICKSTART.md",

@@ -382,6 +382,7 @@ Both keys change what the parser emits for *unchanged* files, so a change to eit
 | [HEADLESS.md](HEADLESS.md) | Using jCodeMunch with `claude -p` |
 | [AGENT_HOOKS.md](AGENT_HOOKS.md) | Agent hooks and prompt policies |
 | [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md) | Supported languages and parsing details |
+| [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) | v1 limitations: known parser gaps we decided not to fix in v1 |
 | [SECURITY.md](SECURITY.md) | Security controls, data movement, background behavior |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common issues and fixes |
 | [CHANGELOG.md](CHANGELOG.md) · [ROADMAP.md](ROADMAP.md) | Release history and what's next |
