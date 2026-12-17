@@ -507,7 +507,7 @@ class Budget:
 
 
 def run_budgeted(
-    cmd: list[str] | str, budget: Budget, *, shell: bool = False, env=None
+    cmd: list[str], budget: Budget, *, env=None
 ):
     """Run under what is left of the budget. Returns (rc, output) or (None, '') on timeout."""
     left = budget.left()
@@ -521,18 +521,23 @@ def run_budgeted(
     popen_kw: dict = {}
     if os.name != "nt":
         popen_kw["start_new_session"] = True
-    p = subprocess.Popen(
-        cmd,
-        cwd=REPO,
-        shell=shell,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env or {**os.environ, "PYTHONIOENCODING": "utf-8"},
-        **popen_kw,
-    )
+    try:
+        p = subprocess.Popen(
+            cmd,
+            cwd=REPO,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env or {**os.environ, "PYTHONIOENCODING": "utf-8"},
+            **popen_kw,
+        )
+    except OSError as e:
+        # A program that cannot start is a failed check, as it was when a
+        # shell ran the command: an exception here would end the hook with
+        # exit 1, which lets the commit through.
+        return 127, f"{cmd[0]}: could not start: {e}"
     try:
         out, err = p.communicate(timeout=left)
     except subprocess.TimeoutExpired:
