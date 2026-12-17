@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.554] - 2026-12-17 - the impact preview of a C# symbol says its count is a lower bound
+
 ### Fixed - the impact preview of a C# symbol says its count is a lower bound
 
 `get_impact_preview` walks callers outward from a symbol, and it looks for callers only in files that import the symbol's file. The index has no edge from one C# file to another, because a C# `using` names a namespace and not a file, so for a method `Program.cs` calls the preview returned `affected_files: 0` with nothing saying why, which reads as nothing breaking. The preview now adds `affected_files_unresolvable` whenever the walk reaches a C# file: it names `csharp_namespace_imports`, marks the counts `lower_bound: true` and lists the C# files whose callers in other C# files may be missing (at most 20, with `files_total` and `files_truncated`). Python and the other languages answer as before. The dead-code tools and the delete check read the same rule (L-456). Tests index a small C# project beside a Python pair (L-458).

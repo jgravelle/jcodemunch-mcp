@@ -1,6 +1,12 @@
 {
-  "current": "1.108.553",
+  "current": "1.108.554",
   "entries": [
+    {
+      "version": "1.108.554",
+      "date": "2026-12-17",
+      "title": "the impact preview of a C# symbol says its count is a lower bound",
+      "summary": "get_impact_preview no longer reports zero affected files for a C# symbol with nothing saying why: it names the missing C# import edge, marks its counts a lower bound and lists the C# files whose callers may be missing."
+    },
     {
       "version": "1.108.553",
       "date": "2026-12-17",
