@@ -44,7 +44,9 @@ def test_an_import_in_an_object_class_and_method_is_recorded():
         "  }\n"
         "}\n"
     )
-    edges = extract_imports(src, "src/main/scala/a/Main.scala", "scala")
+    # (L-387) The same-package edges (`a.Unit`, marked `wildcard`) are the
+    # wildcard test's subject; this one is about the written lines.
+    edges = [e for e in extract_imports(src, "src/main/scala/a/Main.scala", "scala") if not e.get("wildcard")]
     assert [e["specifier"] for e in edges] == [
         "shop.pricing",
         "shop.Cart",

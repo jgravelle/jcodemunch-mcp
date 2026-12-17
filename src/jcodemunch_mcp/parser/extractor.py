@@ -15079,6 +15079,86 @@ def _parse_julia_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
     return symbols
 
 
+def _groovy_blank_annotation_args(source_bytes: bytes) -> tuple[bytes, dict[int, int]]:
+    """Blank the argument list of each leading Groovy annotation (L-453).
+
+    tree-sitter-groovy reads a bare `@Name` as its own `decorate` node, but
+    `@Name(args)` breaks the declaration after it into ERROR, so a Spring
+    `@GetMapping("/x")` method was not indexed at all. The arguments are
+    replaced by spaces (newlines kept) so every offset in the parsed tree is
+    the file's own; the returned map takes the end of an annotation's name to
+    the end of its argument list, so the decorator text is read back from the
+    ORIGINAL bytes.
+
+    Only annotations that open a line, or follow another such annotation on
+    it, are touched: an `@x(` later in a line is left alone. A line inside a
+    `'''` string that starts with `@x(` is blanked too; only the parse copy
+    changes, and the string's own text is read from the source.
+    """
+    out = bytearray(source_bytes)
+    ends: dict[int, int] = {}
+    n = len(source_bytes)
+    pos = 0
+    while pos < n:
+        parse_budget.checkpoint()
+        # Line start: skip indentation, then read a run of annotations.
+        while pos < n and source_bytes[pos] in (32, 9):
+            parse_budget.checkpoint()
+            pos += 1
+        while pos < n and source_bytes[pos] == 64:  # "@"
+            parse_budget.checkpoint()
+            name_end = pos + 1
+            while name_end < n and (chr(source_bytes[name_end]).isalnum() or source_bytes[name_end] in (95, 46, 36)):
+                parse_budget.checkpoint()
+                name_end += 1
+            if name_end == pos + 1 or source_bytes[pos + 1:name_end] == b"interface":
+                break
+            k = name_end
+            while k < n and source_bytes[k] in (32, 9):
+                parse_budget.checkpoint()
+                k += 1
+            if k < n and source_bytes[k] == 40:  # "("
+                depth = 0
+                j = k
+                quote = 0
+                while j < n:
+                    parse_budget.checkpoint()
+                    c = source_bytes[j]
+                    if quote:
+                        if c == 92:  # backslash escape
+                            j += 2
+                            continue
+                        if c == quote:
+                            quote = 0
+                    elif c in (34, 39):
+                        quote = c
+                    elif c == 40:
+                        depth += 1
+                    elif c == 41:
+                        depth -= 1
+                        if depth == 0:
+                            j += 1
+                            break
+                    j += 1
+                if depth != 0:
+                    break  # unbalanced: leave the file as written
+                for m in range(k, j):
+                    parse_budget.checkpoint()
+                    if out[m] not in (10, 13):
+                        out[m] = 32
+                ends[name_end] = j
+                k = j
+            pos = k
+            while pos < n and source_bytes[pos] in (32, 9):
+                parse_budget.checkpoint()
+                pos += 1
+        nl = source_bytes.find(b"\n", pos)
+        if nl < 0:
+            break
+        pos = nl + 1
+    return bytes(out), ends
+
+
 def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
     """Parse Groovy source and extract classes, interfaces, and methods.
 
@@ -15095,11 +15175,24 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
     except Exception:
         return []
 
-    tree = parser.parse(source_bytes)
+    # L-453: annotation arguments are blanked to parse; every text read below
+    # comes from the ORIGINAL bytes at the same offsets.
+    parse_bytes, annotation_ends = _groovy_blank_annotation_args(source_bytes)
+    tree = parser.parse(parse_bytes)
     source = ByteSlicedSource(source_bytes)
     symbols: list[Symbol] = []
 
     CONTAINER_KEYWORDS = {"class", "interface", "enum", "trait", "record"}
+
+    def _decorations(node) -> list[str]:
+        """The annotations a `command` carries, as written (L-453)."""
+        found: list[str] = []
+        for child in node.children:
+            parse_budget.checkpoint()
+            if child.type == "decorate":
+                end = annotation_ends.get(child.end_byte, child.end_byte)
+                found.append(source[child.start_byte:end])
+        return found
 
     def _id_text(node) -> Optional[str]:
         """Return text if node is an identifier, else None."""
@@ -15187,6 +15280,9 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
 
     def _walk_commands(nodes, parent: Optional[Symbol] = None) -> None:
         """Walk a list of sibling nodes looking for command patterns."""
+        # L-453: an annotation on its own line is its own `command`, so it is
+        # held until the declaration that follows it.
+        pending: list[str] = []
         for node in nodes:
             parse_budget.checkpoint()
             if node.type != "command":
@@ -15195,8 +15291,12 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
             units = [c for c in node.children if c.type == "unit"]
             block = next((c for c in node.children if c.type == "block"), None)
 
+            own = _decorations(node)
             if not units:
+                pending = pending + own if own and block is None else []
                 continue
+            decorators = pending + own
+            pending = []
 
             first_kw = _first_id_in_unit(units[0])
 
@@ -15229,6 +15329,7 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                         byte_length=node.end_byte - node.start_byte,
                         content_hash=compute_content_hash(source_bytes[node.start_byte:node.end_byte]),
                         parent=owner_id,
+                        decorators=decorators,
                     )
                     symbols.append(sym)
                     # Recurse into class body
@@ -15268,6 +15369,7 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                         byte_length=node.end_byte - node.start_byte,
                         content_hash=compute_content_hash(source_bytes[node.start_byte:node.end_byte]),
                         parent=owner_id,
+                        decorators=decorators,
                     )
                     symbols.append(sym)
                     found_method = True
@@ -15318,6 +15420,7 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                     byte_length=node.end_byte - node.start_byte,
                     content_hash=compute_content_hash(source_bytes[node.start_byte:node.end_byte]),
                     parent=owner_id,
+                    decorators=decorators,
                 ))
 
     _walk_commands(tree.root_node.children)
@@ -18468,6 +18571,19 @@ def _parse_apex_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
 
     _CLASS_TYPES = {"class_declaration": "class", "interface_declaration": "type", "enum_declaration": "type"}
 
+    def _annotations(node) -> list[str]:
+        """(L-453) `@AuraEnabled(cacheable=true)`: the `annotation` nodes in
+        the declaration's own `modifiers`, as the grammar spells them."""
+        mods = _first_child_of_type(node, "modifiers")
+        if mods is None:
+            return []
+        out = []
+        for child in mods.children:
+            parse_budget.checkpoint()
+            if child.type == "annotation":
+                out.append(_text(child).strip())
+        return out
+
     def _walk(node, parent: Optional[Symbol] = None) -> None:
         if node.type in _CLASS_TYPES:
             ident = _first_child_of_type(node, "identifier")
@@ -18487,6 +18603,7 @@ def _parse_apex_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                     byte_length=node.end_byte - node.start_byte,
                     content_hash=compute_content_hash(source_bytes[node.start_byte:node.end_byte]),
                     parent=owner_id,
+                    decorators=_annotations(node),
                 )
                 symbols.append(container)
                 body = _first_child_of_type(node, "class_body", "interface_body", "enum_body")
@@ -18507,6 +18624,7 @@ def _parse_apex_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                     file=filename, name=name, qualified_name=qualified,
                     kind="method", language="apex",
                     parent=owner_id,
+                    decorators=_annotations(node),
                     signature=sig,
                     docstring="",
                     line=node.start_point[0] + 1,
@@ -18535,6 +18653,7 @@ def _parse_apex_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                     id=make_symbol_id(filename, qualified, kind),
                     file=filename, name=name, qualified_name=qualified,
                     kind=kind, language="apex",
+                    decorators=_annotations(node),
                     signature=_text(node).split("{")[0].split(";")[0].strip()[:120],
                     docstring="",
                     line=node.start_point[0] + 1,

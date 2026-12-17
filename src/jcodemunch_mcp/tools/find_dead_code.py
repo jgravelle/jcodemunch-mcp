@@ -18,6 +18,7 @@ from ._entry_points import (
     entry_point_spec,
     has_dotnet_evidence,
     is_host_invoked,
+    is_rust_crate_root,
     go_main_entries,
     package_json_entries as _package_json_entries,
     unseen_consumer,
@@ -264,8 +265,12 @@ def find_dead_code(
     fw_spec = entry_point_spec(index)
     live_roots: set[str] = set()
     host_invoked_count = 0
+    all_files = set(index.source_files)
     for f in index.source_files:
         if _is_entry_point_filename(f):
+            live_roots.add(f)
+        elif is_rust_crate_root(f, all_files):
+            # (L-472) Cargo builds it; nothing imports it.
             live_roots.add(f)
         elif is_host_invoked(f):
             live_roots.add(f)

@@ -39,6 +39,7 @@ from ._entry_points import (
     entry_point_spec,
     has_dotnet_evidence,
     is_host_invoked,
+    is_rust_crate_root,
     go_main_entries,
     package_json_entries as _package_json_entries,
     unseen_consumer,
@@ -1259,6 +1260,9 @@ def get_dead_code_v2(
     fw_entries = {f for f in index.source_files if fw_spec.matches(f)}
     declared_entries |= fw_entries
     declared_entries |= {f for f in index.source_files if is_host_invoked(f)}
+    # (L-472) A Rust crate root is built by Cargo; nothing imports it.
+    _all_files = set(index.source_files)
+    declared_entries |= {f for f in index.source_files if is_rust_crate_root(f, _all_files)}
 
     # (e) runtime-discovered packages (#569). Fixed at BOTH call sites rather
     # than only the reported one: signal 1 here is `unreachable_file`, computed

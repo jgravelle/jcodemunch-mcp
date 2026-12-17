@@ -1177,12 +1177,12 @@ def _literals_reachable_outside(language):
 # does not, and the measurement that says it is not an inflated gap.
 _HELPER_LITERAL_EXCEPTIONS = {
     "apex": (
-        {"accessor_list", "modifiers", "modifier", "static", "final"},
+        {"accessor_list", "modifier", "static", "final"},
         "reached through `apex_member_kind` and the SHARED `has_modifier_keyword`, "
         "which decide a recognised member's KIND rather than whether it is a "
         "symbol: `_parse_apex_symbols` recognises `field_declaration` itself "
-        "(#774). MEASURED against the inventory fixture, not reasoned from the "
-        "node names: none of these five appears in any language's rows (193 "
+        "(#774; `modifiers` left this list when the parse function began reading annotations from it, L-453). MEASURED against the inventory fixture, not reasoned from the "
+        "node names: none of these four appears in any language's rows (193 "
         "distinct nodes, zero hits), so none of them can inflate a gap in "
         "either direction. ⚠ An earlier wording here justified that by saying "
         "the rows hold `*_declaration`-shaped nodes only, which is false -- 90 "
