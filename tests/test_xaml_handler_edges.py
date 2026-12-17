@@ -223,10 +223,14 @@ def test_a_property_value_keeps_nothing_in_another_file_alive(wpf_repo):
     """`Center` is in the markup's names; the decoy of that name in another file
     keeps every signal it fires. Its CONFIDENCE is not asserted: v2 stops
     counting a signal that fires on nearly every symbol, and in a repo this
-    small, two live symbols move that line for everyone."""
+    small, two live symbols move that line for everyone. `unreachable_file` is
+    undecided for a C# file, because the index has no C# import graph (L-456),
+    so it is checked among the undecided signals: the markup value did not
+    make the file reached."""
     row = _v2_rows(*wpf_repo).get("Center")
     assert row is not None
-    assert {"unreachable_file", "no_callers"} <= set(row["signals"]), row
+    assert "no_callers" in row["signals"], row
+    assert "unreachable_file" in row.get("undecided_signals", []), row
 
 
 def test_find_dead_code_no_longer_calls_the_handler_provably_dead(wpf_repo):
