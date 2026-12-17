@@ -3908,3 +3908,9 @@ The 1.108.546 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.547 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.547):** **a keyring token that does not resolve stops the HTTP server from starting**: an unresolved `keyring:` token stops `serve` and is refused wherever it is read (L-430). `get_impact_preview` walks breadth first (L-428). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.551)
+
+The 1.108.548 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.548):** **the server starts every program it needs by an absolute path found on PATH**: every program is started by an absolute path found on PATH, and relative or empty PATH entries are skipped (L-431). Full text: `CHANGELOG.md`.
