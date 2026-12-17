@@ -3932,3 +3932,9 @@ The 1.108.550 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.551 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.551):** **Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators**: annotations the grammars keep inside `modifiers` and attribute lists are found (L-448, #1771). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.555)
+
+The 1.108.552 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.552):** **the dead-code tools no longer prove a C# file dead from a missing import edge**: a C# file with no importer in the graph is capped, never proven dead (L-456, #1773). Full text: `CHANGELOG.md`.
