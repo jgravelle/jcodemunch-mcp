@@ -760,7 +760,12 @@ INDEX_VERSION = 17
 #   fields and constants too. Every Java symbol recorded none. Stored symbols
 #   change on unchanged source, so indexes and parse caches refresh through
 #   the generation.
-PARSER_GENERATION = 44
+# 45 (L-462): a Kotlin annotation that tree-sitter-kotlin reads as an
+#   expression before an expression-bodied `fun` (`@GetMapping("/x")` above
+#   `fun f() = g(this)` and another declaration) is recorded on that `fun`;
+#   it recorded none. Stored symbols change on unchanged source, so indexes
+#   and parse caches refresh through the generation.
+PARSER_GENERATION = 45
 
 
 @dataclass(frozen=True)

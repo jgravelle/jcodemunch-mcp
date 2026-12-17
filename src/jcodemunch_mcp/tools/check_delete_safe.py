@@ -672,7 +672,10 @@ def check_delete_safe(
     # could not be mapped to directories, so finding no importer is not
     # evidence. `find_dead_code` caps the same file through the same rule;
     # capping the report alone would leave this tool certifying the delete.
-    from ._csharp_imports import csharp_file_without_import_graph  # noqa: PLC0415
+    from ._csharp_imports import (  # noqa: PLC0415
+        csharp_file_without_import_graph,
+        why_no_import_graph,
+    )
     from .find_dead_code import go_file_outside_module_map  # noqa: PLC0415
 
     if (
@@ -711,8 +714,8 @@ def check_delete_safe(
             "action": "search the project for the type and member names by hand, "
             "including views and reflection",
             "why": (
-                f"{target.get('file', '')} is a C# file: a C# `using` names a namespace, "
-                "not a file, so the index has no C# import graph and finding no "
+                f"{target.get('file', '')}: "
+                f"{why_no_import_graph(target.get('file', ''))}, and finding no "
                 "importer is not evidence that nothing uses it"
             ),
         }

@@ -4574,6 +4574,48 @@ def _clean_comment_markers(text: str) -> str:
     return "\n".join(cleaned).strip()
 
 
+def _kotlin_misread_annotations(node, source_bytes: bytes) -> list[str]:
+    """Annotations tree-sitter-kotlin read as an expression BEFORE `node` (L-462).
+
+    `@B("x")` above an expression-bodied `fun f() = g(this)` followed by
+    another declaration parses as a `prefix_expression`: the annotation `@B`
+    applied to the parenthesised expression `("x")`, which is really the
+    annotation's own argument list. Annotations stacked above it nest as
+    further `prefix_expression`s. The result is the declaration's previous
+    sibling, so the annotations never reach its `modifiers`.
+
+    Only that exact shape is read back: a chain of annotation-led
+    `prefix_expression`s whose innermost operand is a parenthesised
+    expression starting at the byte where its annotation's name ends, on the
+    line before the declaration. A real annotated expression statement (in a
+    function body or a `.kts` script, e.g. `@Suppress("X")` over `legacy()`)
+    has an operand that is not glued to the annotation, so it is left alone.
+    Each annotation keeps its source text.
+    """
+    prev = node.prev_named_sibling
+    if prev is None or prev.type != "prefix_expression":
+        return []
+    between = source_bytes[prev.end_byte:node.start_byte].decode("utf-8", "replace")
+    if between.strip() or between.count("\n") != 1:
+        return []
+    out: list[str] = []
+    cur = prev
+    while True:
+        parse_budget.checkpoint()
+        kids = cur.named_children
+        if cur.type != "prefix_expression" or len(kids) != 2 or kids[0].type != "annotation":
+            return []
+        ann, operand = kids
+        if operand.type == "prefix_expression":
+            out.append(source_bytes[ann.start_byte:ann.end_byte].decode("utf-8", "replace").strip())
+            cur = operand
+            continue
+        if operand.type != "parenthesized_expression" or operand.start_byte != ann.end_byte:
+            return []
+        out.append(source_bytes[ann.start_byte:operand.end_byte].decode("utf-8", "replace").strip())
+        return out
+
+
 def _extract_decorators(node, spec: LanguageSpec, source_bytes: bytes) -> list[str]:
     """Extract decorators/attributes from a node."""
     if not spec.decorator_node_type:
@@ -4595,6 +4637,8 @@ def _extract_decorators(node, spec: LanguageSpec, source_bytes: bytes) -> list[s
                 if inner.type in kinds:
                     decorator_text = source_bytes[inner.start_byte:inner.end_byte].decode("utf-8")
                     decorators.append(decorator_text.strip())
+        if spec.ts_language == "kotlin":
+            decorators = _kotlin_misread_annotations(node, source_bytes) + decorators
     elif spec.decorator_from_children:
         # C#: attribute_list nodes are direct children of the declaration
         for child in node.children:
@@ -5889,10 +5933,6 @@ def _js_declarator_bindings(node, source_bytes: bytes) -> list[tuple[str, Any]]:
     return pairs
 
 
-def _js_declaration_declarators(decl) -> list:
-    return [c for c in decl.children if c.type == "variable_declarator"]
-
-
 def _js_binding_span_node(declarator):
     """The widest node that addresses this JS/TS binding's name ALONE (#837).
 
@@ -5917,7 +5957,28 @@ def _js_binding_span_node(declarator):
     decl = declarator.parent
     if decl is None or decl.type not in ("lexical_declaration", "variable_declaration"):
         return declarator
-    return decl if len(_js_declaration_declarators(decl)) == 1 else declarator
+    # "Is this the declaration's ONLY declarator?" asked of the declarator's
+    # named neighbours, never by listing the declaration's children: that list
+    # is built once per name, so a declaration binding N names cost N^2 and an
+    # 8,000-name one ran past the parse budget and dropped the file (L-467).
+    return decl if not (_js_sibling_declarator(declarator, "prev")
+                        or _js_sibling_declarator(declarator, "next")) else declarator
+
+
+def _js_sibling_declarator(node, direction: str) -> bool:
+    """Any `variable_declarator` before or after `node` in its declaration.
+
+    Every other named sibling (a comment, an ERROR node from a parse error)
+    is skipped, so a broken declarator between two names cannot make each
+    look like the only one. On well-formed input the first named sibling is
+    already a declarator or the end, so this stays constant time per name.
+    """
+    forward = direction != "prev"
+    sib = node.next_named_sibling if forward else node.prev_named_sibling
+    while sib is not None and sib.type != "variable_declarator":
+        parse_budget.checkpoint()
+        sib = sib.next_named_sibling if forward else sib.prev_named_sibling
+    return sib is not None
 
 
 def _extract_js_bindings(

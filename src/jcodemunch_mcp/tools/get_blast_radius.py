@@ -6,7 +6,7 @@ import time
 from collections import deque
 from typing import Optional
 
-from ._csharp_imports import csharp_file_without_import_graph
+from ._csharp_imports import csharp_file_without_import_graph, why_no_import_graph
 from ..storage import IndexStore, result_cache_get, result_cache_put
 from ..parser.imports import resolve_specifier
 from ..retrieval.verdict import (
@@ -379,9 +379,8 @@ def _csharp_import_gap(sym_file: str) -> Optional[dict]:
         "file": sym_file,
         "lower_bound": True,
         "note": (
-            f"'{sym_file}' is C#. A C# `using` names a namespace, not a file, so "
-            "the index has no C# import edges: the importers found here are a "
-            "lower bound, and an empty result is NOT evidence that nothing "
+            f"'{sym_file}': {why_no_import_graph(sym_file)}. The importers "
+            "found here are a lower bound, and an empty result is NOT evidence that nothing "
             "depends on it. Search for the type and member names instead."
         ),
     }
