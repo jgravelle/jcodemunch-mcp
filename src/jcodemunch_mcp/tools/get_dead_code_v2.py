@@ -43,6 +43,7 @@ from ._entry_points import (
     package_json_entries as _package_json_entries,
     unseen_consumer,
 )
+from ._csharp_imports import csharp_file_without_import_graph
 from .find_dead_code import _matches_any_pattern, go_file_outside_module_map, unmatched_patterns
 from .get_blast_radius import with_same_package_peers
 from ._runtime_discovery import discover_dynamic_packages
@@ -1326,7 +1327,11 @@ def get_dead_code_v2(
     # (`augment_go_module_edges` adds that edge for any importer).
     go_unmapped = {f for f in source_files if go_file_outside_module_map(index, f)}
     go_loaded = _with_what_they_import(go_unmapped)
-    maybe_loaded = dynamic_loaded | unseen_loaded | go_loaded
+    # The C# counterpart: a `using` names a namespace, so the index builds no
+    # C# file edge and "no entry point reaches it" is unknown for a C# file.
+    csharp_unknown = {f for f in source_files if csharp_file_without_import_graph(f)}
+    csharp_loaded = _with_what_they_import(csharp_unknown)
+    maybe_loaded = dynamic_loaded | unseen_loaded | go_loaded | csharp_loaded
 
     # Pre-compute barrel exports (Signal 3 input). Recursively follows CJS
     # ``module.exports = require(...)`` / ESM ``export * from`` so that
@@ -1553,7 +1558,8 @@ def get_dead_code_v2(
         result["callers_read_as_text"] = _text_reading_disclosure(index, text_callers.files_read)
     by_dynamic_import = undecided_files & dynamic_loaded
     by_go_module = (undecided_files & go_loaded) - dynamic_loaded - unseen_loaded
-    by_unseen_consumer = undecided_files - dynamic_loaded - by_go_module
+    by_csharp = (undecided_files & csharp_loaded) - dynamic_loaded - unseen_loaded - by_go_module
+    by_unseen_consumer = undecided_files - dynamic_loaded - by_go_module - by_csharp
     if by_unseen_consumer:
         kinds: dict[str, int] = {}
         for f in by_unseen_consumer:
@@ -1583,6 +1589,17 @@ def get_dead_code_v2(
                 "go.mod the index read maps, and the files they import, so "
                 "whether an entry point reaches them is unknown. Their other "
                 "signals still vote."
+            ),
+        }
+    if by_csharp:
+        result["csharp_namespace_imports"] = {
+            "files": len(by_csharp),
+            "symbols": sum(undecided_symbols_in[f] for f in by_csharp),
+            "note": (
+                "unreachable_file was not decided for these files: C# files, whose "
+                "`using` names a namespace and not a file, so the index has no C# "
+                "import graph and whether an entry point reaches them is unknown. "
+                "Their other signals still vote."
             ),
         }
     if by_dynamic_import:

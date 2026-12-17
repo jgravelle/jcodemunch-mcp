@@ -92,5 +92,7 @@ def test_control_an_adequate_corpus_and_no_loader_add_nothing(csharp):
     r, sp = csharp
     got = cds.check_delete_safe(r, OP, storage_path=sp)
     assert got["verdict"] == "name_not_searchable"
-    assert _kinds(got) == ["name_not_searchable"], _kinds(got)
+    # A C# file adds its own gap (no C# import graph, L-456); the corpus and
+    # loader gates add nothing here.
+    assert _kinds(got) == ["name_not_searchable", "csharp_namespace_imports"], _kinds(got)
     assert "re-index this repo" not in _actions(got)

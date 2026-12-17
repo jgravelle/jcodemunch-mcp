@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - the dead-code tools no longer prove a C# file dead from a missing import edge
+
+A C# `using` names a namespace, not a file, and the index builds no edge from one C# file to another. So every C# file read as having no importer: `find_dead_code` reported a class `Program.cs` creates as `zero_importers` at confidence 1.0, the score it gives a file it has proven unreachable, and `check_delete_safe` graded a C# method with no reference anywhere `safe_to_delete` at 1.0. C# files now follow the rule an unmapped Go file follows: `find_dead_code` caps a C# file it found no importer for below the default threshold and names `csharp_namespace_imports` in `confidence_capped_by` (the default call withholds them and counts them in `csharp_namespace_imports_withheld`), `check_delete_safe` answers `dynamic_import_boundary` with a `csharp_namespace_imports` blocker instead of certifying the delete, and `get_dead_code_v2` leaves `unreachable_file` undecided for C# files and what they import, with a `csharp_namespace_imports` block counting them; its other signals still vote. So no C# symbol grades `safe_to_delete` now, even one no search finds a reference to. A C# symbol with a recorded caller is still blocked as before, a C# file that markup or a declared root reaches keeps its decided signals, and no file in another language is capped. F# and Visual Basic files were not checked. Tests index a small C# project and check all three tools, a Python file beside it and a used C# class (L-456).
+
 ## [1.108.551] - 2026-12-17 - Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators
 
 ### Fixed - Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators
