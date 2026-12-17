@@ -89,10 +89,16 @@ def _class_outline(source: str, symbol: dict, members: list) -> tuple[Optional[s
         out.extend(lines[cursor - start: m["line"] - start])
         first = lines[m["line"] - start] if m["line"] - start < len(lines) else ""
         indent = first[: len(first) - len(first.lstrip())]
-        if first.lstrip().startswith("@"):
-            # The span starts at a decorator; keep the decorators it removes.
-            out.extend(indent + d.strip() for d in (m.get("decorators") or []))
         signature = (m.get("signature") or m.get("name") or "").strip()
+        if first.lstrip().startswith("@"):
+            # The span starts at a decorator; keep the decorators it removes,
+            # except those the signature already carries (Java and Kotlin put
+            # annotations in the signature, so re-emitting them printed each
+            # one twice, L-448).
+            out.extend(
+                indent + d.strip() for d in (m.get("decorators") or [])
+                if d.strip() not in signature
+            )
         out.extend(indent + ln.strip() if i == 0 else ln for i, ln in enumerate(signature.split("\n")))
         cursor = m["end_line"] + 1
         collapsed += 1

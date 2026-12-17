@@ -64,6 +64,7 @@ from ._entry_points import (
     has_dotnet_evidence,
     unseen_consumer,
 )
+from ..parser.context._route_utils import ENTRY_POINT_DECORATOR_RE
 from ._stop_rule import build_stop_rule
 from ._test_paths import is_test_file as _is_test_file  # noqa: F401  (the one rule, LEDGER L-101)
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -115,7 +116,10 @@ def _detect_entry_point(target: dict) -> Optional[str]:
         decorators = [decorators]
     for dec in decorators:
         dec_str = str(dec) if not isinstance(dec, dict) else (dec.get("name") or "")
-        if dec_str and _ENTRY_DECORATOR_RE.search(dec_str):
+        # The shared rule the dead-code tools root on (Spring's `@GetMapping`,
+        # `@RestController`) as well as this tool's own word list, so a
+        # decorator one tool roots is never deletable by the other (L-448).
+        if dec_str and (_ENTRY_DECORATOR_RE.search(dec_str) or ENTRY_POINT_DECORATOR_RE.search(dec_str)):
             return f"decorator:{dec_str}"
     # __main__ / main heuristics
     name = (target.get("name") or "").lower()

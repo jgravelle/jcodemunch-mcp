@@ -38,11 +38,13 @@ def _normalize_decorator(raw: str) -> str:
 
     ``@app.route('/x')`` -> ``app.route``; ``@dataclass(frozen=True)`` ->
     ``dataclass``; ``@Override`` -> ``Override``; ``[Serializable]`` ->
-    ``Serializable``. Keeps the dotted path (the useful discriminator); drops the
+    ``Serializable``; ``#[Route('/x')]`` -> ``Route``. Keeps the dotted path (the useful discriminator); drops the
     leading ``@``, any call arguments, and C#-style brackets.
     """
     s = (raw or "").strip()
     s = s.lstrip("@").strip()
+    if s.startswith("#[") and s.endswith("]"):  # PHP 8 `#[Route('/x')]` (L-448)
+        s = s[1:]
     if s.startswith("[") and s.endswith("]"):
         s = s[1:-1].strip()
     paren = s.find("(")

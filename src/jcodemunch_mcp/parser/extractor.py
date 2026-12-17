@@ -4580,18 +4580,37 @@ def _extract_decorators(node, spec: LanguageSpec, source_bytes: bytes) -> list[s
         return []
 
     decorators = []
+    kinds = {spec.decorator_node_type, *spec.decorator_alt_node_types}
 
-    if spec.decorator_from_children:
+    if spec.decorator_container_node_type:
+        # Java (L-448): annotations are children of the declaration's own
+        # `modifiers` node. Only the declaration's direct container counts, so
+        # a parameter's or a record component's annotation stays its own.
+        for child in node.children:
+            parse_budget.checkpoint()
+            if child.type != spec.decorator_container_node_type:
+                continue
+            for inner in child.children:
+                parse_budget.checkpoint()
+                if inner.type in kinds:
+                    decorator_text = source_bytes[inner.start_byte:inner.end_byte].decode("utf-8")
+                    decorators.append(decorator_text.strip())
+    elif spec.decorator_from_children:
         # C#: attribute_list nodes are direct children of the declaration
         for child in node.children:
             parse_budget.checkpoint()
-            if child.type == spec.decorator_node_type:
+            if child.type in kinds:
                 decorator_text = source_bytes[child.start_byte:child.end_byte].decode("utf-8")
                 decorators.append(decorator_text.strip())
-    else:
-        # Other languages: decorators are preceding siblings
+    if not decorators and not spec.decorator_container_node_type:
+        # (L-448) A grammar can put a declaration's decorators in its children
+        # or before it, depending on the declaration: a Dart class annotation
+        # is a child, a Dart method's precedes it. With none among the
+        # children, read the preceding siblings. For every spec without
+        # `decorator_from_children` (Python, Rust, TypeScript) this is the
+        # only walk, as before.
         prev = node.prev_named_sibling
-        while prev and prev.type == spec.decorator_node_type:
+        while prev and prev.type in kinds:
             parse_budget.checkpoint()
             decorator_text = source_bytes[prev.start_byte:prev.end_byte].decode("utf-8")
             decorators.insert(0, decorator_text.strip())
@@ -6105,10 +6124,24 @@ def _extract_java_constants(
     """Java constants are `static final` fields, N declarators per node (#428)."""
     if not java_field_is_constant(node):
         return []
-    return [
+    return _with_java_field_annotations([
         _constant_symbol(name, node, source_bytes, filename, language)
         for name in _java_declarator_names(node, source_bytes)
-    ]
+    ], node, source_bytes)
+
+
+def _with_java_field_annotations(symbols: list, node, source_bytes: bytes) -> list:
+    """Give every name a field declaration binds the declaration's annotations
+    (L-448). `@Id @Column(name="x") private long id, other;` annotates both
+    names; the field channels build their symbols without the decorator walk
+    the symbol channel runs, so without this a Spring `@Autowired` or a JPA
+    `@Column` field recorded none."""
+    decorators = _extract_decorators(node, LANGUAGE_REGISTRY["java"], source_bytes)
+    if decorators:
+        for sym in symbols:
+            parse_budget.checkpoint()
+            sym.decorators = list(decorators)
+    return symbols
 
 
 def _extract_java_fields(
@@ -6132,10 +6165,10 @@ def _extract_java_fields(
     """
     if java_field_is_constant(node):
         return []
-    return [
+    return _with_java_field_annotations([
         _field_symbol(name, node, source_bytes, filename, language)
         for name in _java_declarator_names(node, source_bytes)
-    ]
+    ], node, source_bytes)
 
 
 #: The `attr_*` family. ⚠ All three, because a guard written against

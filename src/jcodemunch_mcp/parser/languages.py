@@ -43,6 +43,17 @@ class LanguageSpec:
     # If False (default), decorators are preceding siblings (e.g. Python, Java)
     decorator_from_children: bool = False
 
+    # (L-448) When set, decorators are the children of the declaration's child
+    # of THIS type, not siblings and not direct children. Java keeps every
+    # annotation inside the declaration's `modifiers` node, so the sibling walk
+    # found none and every Java symbol indexed `decorators=[]`.
+    decorator_container_node_type: Optional[str] = None
+    # (L-448) Further node types that are decorators, beside
+    # `decorator_node_type`: Java spells `@Deprecated` `marker_annotation` and
+    # `@GetMapping("/x")` `annotation`, and naming only one of them is the
+    # #698 shape (one concept, two node types, a spec that names one).
+    decorator_alt_node_types: tuple[str, ...] = ()
+
     # Node types for declarations that bind N names and are not symbols in their
     # own right -- a Java `field_declaration` holding `int a, b, c` (#735).
     #
@@ -594,6 +605,8 @@ JAVA_SPEC = LanguageSpec(
     },
     docstring_strategy="preceding_comment",
     decorator_node_type="marker_annotation",
+    decorator_alt_node_types=("annotation",),
+    decorator_container_node_type="modifiers",
     # ⚠⚠ Ownership comes from HERE, not from the name maps, and it is the half
     # a name-only audit misses: before #713 the method inside a record
     # extracted fine and reported no parent at all.
@@ -654,7 +667,12 @@ PHP_SPEC = LanguageSpec(
         "enum_case": "name",
     },
     docstring_strategy="preceding_comment",
-    decorator_node_type="attribute",  # PHP 8 #[Attribute] syntax
+    # PHP 8 `#[Attribute]`: the declaration's `attribute_list` child holds one
+    # `attribute_group` per `#[...]`; `attribute` sits a level further down, so
+    # naming it found none (L-448). One decorator per group, so stacked
+    # attributes stay separate. A comma group `#[A, B]` is one decorator.
+    decorator_node_type="attribute_group",
+    decorator_container_node_type="attribute_list",
     container_node_types=["class_declaration", "trait_declaration", "interface_declaration", "enum_declaration"],
     constant_patterns=["const_declaration"],
     # #743. One `property_declaration` binds N names and `_extract_symbol`
@@ -692,7 +710,11 @@ DART_SPEC = LanguageSpec(
         # mixin_declaration, method_signature, type_alias: special-cased in extractor
     },
     docstring_strategy="preceding_comment",
+    # A Dart class annotation is a direct child of `class_definition`; a
+    # method's precedes it in the class body. Children first, then siblings
+    # (L-448).
     decorator_node_type="annotation",
+    decorator_from_children=True,
     # ⚠⚠ #820. `enum_declaration` was a symbol and NOT a container, so an enum
     # body's methods were owned (the walk's parent chain) while its `static
     # const` was absent (#818's gate asks THIS list): two answers to "who owns
@@ -1182,7 +1204,10 @@ KOTLIN_SPEC = LanguageSpec(
     },
     name_fields={},     # Names extracted via special-case in extractor.py
     docstring_strategy="preceding_comment",
-    decorator_node_type=None,  # Annotations live inside modifiers node; captured in signature
+    # Annotations live inside the declaration's `modifiers` node, as in Java;
+    # they stay in the signature too (L-448).
+    decorator_node_type="annotation",
+    decorator_container_node_type="modifiers",
     container_node_types=["class_declaration", "object_declaration"],
     # ⚠⚠ `property_declaration` is in BOTH maps deliberately (#732): the
     # constant channel keeps `const val` and SCREAMING_CASE `val` (#428), and
@@ -1459,7 +1484,9 @@ SCALA_SPEC = LanguageSpec(
         "given_definition": "name",
     },
     docstring_strategy="preceding_comment",
+    # A Scala annotation is a direct child of the definition (L-448).
     decorator_node_type="annotation",
+    decorator_from_children=True,
     # ⚠⚠ `given_definition` is a CONTAINER as well as a symbol (#734). A
     # structural given -- `given ordering: Ordering[Int] with { def compare ... }`
     # -- holds members, and naming the given without naming the container
