@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.557](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.557)** (2026-12-17) — the delete check no longer certifies what the Swift, Groovy or Apex runtime calls
 - **[v1.108.556](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.556)** (2026-12-17) — a Razor page is no longer reported dead, and a large JS declaration is no longer dropped
 - **[v1.108.555](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.555)** (2026-12-17) — the delete check no longer certifies what Spring calls itself
-- **[v1.108.554](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.554)** (2026-12-17) — the impact preview of a C# symbol says its count is a lower bound
 <!-- WHATSNEW:END -->
 
 ---
