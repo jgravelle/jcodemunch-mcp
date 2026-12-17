@@ -3902,3 +3902,9 @@ The 1.108.545 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.546 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.546):** **the packages we ship no longer serve the network without a token**: the `.deb` binds `127.0.0.1`; `docker compose` needs `JCODEMUNCH_HTTP_TOKEN` and publishes on `127.0.0.1` only (L-427). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.550)
+
+The 1.108.547 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.547):** **a keyring token that does not resolve stops the HTTP server from starting**: an unresolved `keyring:` token stops `serve` and is refused wherever it is read (L-430). `get_impact_preview` walks breadth first (L-428). Full text: `CHANGELOG.md`.
