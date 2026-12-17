@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed - the delete check no longer certifies a class that holds a route handler
+
+`check_delete_safe` graded a class from its own decorators alone. A Java class with no annotation of its own that holds a `@GetMapping("/bare")` method read `safe_to_delete`, while the method itself read `entry_point`, so the verdict on the class certified deleting a live handler with it. Deleting a class deletes its members, so the check now also reads the decorators of every symbol the class contains, nested classes included, and names the one it found as `member:<name> decorator:<annotation>`. The deletion investigator asks the same function. A member counts only through the entry-point rule the dead-code tools share: neither a member's name (a `run` method) nor a data annotation whose argument is a common word (`@JsonProperty("on")`, `@Value("${app.name}")`) roots the class that holds it. Reported by the v2 team (L-468).
+
+### Fixed - the delete check no longer certifies a method or class that Spring calls itself
+
+In a Spring Boot project, `check_delete_safe` graded a `@Scheduled` job, a `@KafkaListener` method, an `@EventListener`, a `@PostConstruct` hook, a `@Bean` factory and a `@Component` class `safe_to_delete` when nothing in the code called them, while a `@GetMapping` handler read `entry_point`. Spring calls all of them itself, so deleting one removes live behavior. The annotations were already recorded (1.108.551); the entry-point rule that the delete check and both dead-code tools read listed only the web mapping and controller annotations. On a Java, Kotlin, Scala or Groovy symbol it now also counts `@Scheduled`, `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@EventListener`, `@PostConstruct`, `@PreDestroy`, `@Bean` and `@ExceptionHandler` on a method, and `@Component`, `@Service`, `@Repository`, `@Configuration`, `@ControllerAdvice`, `@RestControllerAdvice` and `@SpringBootApplication` on a class, written bare or with their package. The names match with their exact capitalization (`@BeanParam` and `@ComponentScan` do not count), and only for those four languages: the same names elsewhere mean something else, and an Angular `@Component` that nothing references is still deletable. A method or class with none of these annotations is graded as before. Reported by the v2 team (L-465).
+
 ## [1.108.554] - 2026-12-17 - the impact preview of a C# symbol says its count is a lower bound
 
 ### Fixed - the impact preview of a C# symbol says its count is a lower bound

@@ -49,7 +49,7 @@ from .get_blast_radius import with_same_package_peers
 from ._runtime_discovery import discover_dynamic_packages
 from ._dynamic_boundary import FILES_CAP, DynamicBoundary
 from ._test_paths import is_test_file as _is_test_file  # noqa: F401  (the one rule, LEDGER L-101)
-from ..parser.context._route_utils import ENTRY_POINT_DECORATOR_RE
+from ..parser.context._route_utils import is_entry_point_decorator
 
 
 # ---------------------------------------------------------------------------
@@ -1451,7 +1451,7 @@ def get_dead_code_v2(
         # applied in pass 2, on what gets returned.
 
         # Skip symbols with entry-point decorators
-        if any(ENTRY_POINT_DECORATOR_RE.search(str(d)) for d in (sym.get("decorators") or [])):
+        if any(is_entry_point_decorator(d, sym.get("language")) for d in (sym.get("decorators") or [])):
             continue
 
         signals: list[str] = []
@@ -1786,7 +1786,7 @@ def _call_graph_only_dead_code(
         if file_pattern and not path_glob.matches(sym_file, file_pattern):
             continue
         # Skip entry-point decorated symbols (Flask routes, click commands etc.)
-        if any(ENTRY_POINT_DECORATOR_RE.search(str(d))
+        if any(is_entry_point_decorator(d, sym.get("language"))
                for d in (sym.get("decorators") or [])):
             continue
         total_analysed += 1

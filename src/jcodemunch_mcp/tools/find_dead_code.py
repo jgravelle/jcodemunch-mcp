@@ -13,7 +13,7 @@ from ._csharp_imports import csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..parser.imports import resolve_specifier
 from ._utils import index_status_to_tool_error, resolve_repo
-from ..parser.context._route_utils import ENTRY_POINT_DECORATOR_RE
+from ..parser.context._route_utils import is_entry_point_decorator
 from ._entry_points import (
     entry_point_spec,
     has_dotnet_evidence,
@@ -181,10 +181,8 @@ def _live_go_packages(index, rev: dict[str, list[str]], live_roots: set[str]) ->
 
 
 def _has_entry_point_decorator(sym: dict) -> bool:
-    for dec in sym.get("decorators") or []:
-        if ENTRY_POINT_DECORATOR_RE.search(str(dec)):
-            return True
-    return False
+    lang = sym.get("language")
+    return any(is_entry_point_decorator(dec, lang) for dec in sym.get("decorators") or [])
 
 
 def _build_reverse_adjacency(

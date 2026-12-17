@@ -430,7 +430,7 @@ def investigate_deletion_safety(
         entry_ob.detail = {"indicator": entry_signal}
     else:
         entry_ob.status = SATISFIED
-        entry_ob.evidence.append("No route/command/task/signal indicator on the symbol")
+        entry_ob.evidence.append("No route/command/task/signal indicator on the symbol or the symbols it contains")
     obligations.append(entry_ob)
 
     # ── Obligation 4b: no dynamic import can load the file (LEDGER L-70) ─
