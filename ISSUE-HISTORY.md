@@ -3926,3 +3926,9 @@ The 1.108.549 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.550 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.550):** **the delete check no longer calls a framework's route handler safe to delete**: a live Next.js route handler reads `entry_point`, from the roots the dead-code tools use (L-445, #1768). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.554)
+
+The 1.108.551 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.551):** **Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators**: annotations the grammars keep inside `modifiers` and attribute lists are found (L-448, #1771). Full text: `CHANGELOG.md`.
