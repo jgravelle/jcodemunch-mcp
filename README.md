@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.554](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.554)** (2026-12-17) — the impact preview of a C# symbol says its count is a lower bound
+- **[v1.108.553](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.553)** (2026-12-17) — the blast radius of a C# symbol is no longer reported as nothing
 - **[v1.108.552](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.552)** (2026-12-17) — the dead-code tools no longer prove a C# file dead from a missing import edge
-- **[v1.108.551](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.551)** (2026-12-17) — Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators
-- **[v1.108.550](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.550)** (2026-12-17) — the delete check no longer calls a framework's route handler safe to delete
 <!-- WHATSNEW:END -->
 
 ---

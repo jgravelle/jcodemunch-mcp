@@ -13,13 +13,13 @@
       ]
     }
   ],
-  "version": "1.108.552",
+  "version": "1.108.554",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "jcodemunch-mcp",
       "runtimeHint": "uvx",
-      "version": "1.108.552",
+      "version": "1.108.554",
       "transport": {
         "type": "stdio"
       }
