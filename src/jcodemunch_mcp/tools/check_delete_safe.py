@@ -33,7 +33,11 @@ Verdict tiers (most-permissive first):
                              rendered by name or by convention, reached by
                              an edge the index does not carry
                              (`unseen_consumer`), or a Go file no `go.mod` the index read
-                             covers (`go_module_unknown`, LEDGER L-59).
+                             covers (`go_module_unknown`, LEDGER L-59), or
+                             any C# file, whose `using` names a namespace and
+                             gives the index no file edge
+                             (`csharp_namespace_imports`, LEDGER L-456), so no
+                             C# symbol grades `safe_to_delete`.
 
 ⚠⚠ **`corpus_inadequate`, `name_not_searchable` and `dynamic_import_boundary`
 each replace an absence verdict, never a blocking one.**
@@ -614,6 +618,7 @@ def check_delete_safe(
     # could not be mapped to directories, so finding no importer is not
     # evidence. `find_dead_code` caps the same file through the same rule;
     # capping the report alone would leave this tool certifying the delete.
+    from ._csharp_imports import csharp_file_without_import_graph  # noqa: PLC0415
     from .find_dead_code import go_file_outside_module_map  # noqa: PLC0415
 
     if (
@@ -634,6 +639,31 @@ def check_delete_safe(
         }
         blockers.append({
             "kind": "go_module_unknown",
+            "blockers": [dynamic_gap["why"]],
+            "severity": _SEVERITY_INTERNAL_REF,
+        })
+
+    # The C# counterpart: a `using` names a namespace, so the index builds no
+    # C# file edge, and finding no importer is not evidence for a C# file.
+    if (
+        dynamic_gap is None
+        and csharp_file_without_import_graph(target.get("file", ""))
+        and verdict in ("safe_to_delete", "internal_only", "test_coverage_only", "name_not_searchable")
+    ):
+        if verdict != "name_not_searchable":
+            verdict = "dynamic_import_boundary"
+        unseen_gap = True
+        dynamic_gap = {
+            "action": "search the project for the type and member names by hand, "
+            "including views and reflection",
+            "why": (
+                f"{target.get('file', '')} is a C# file: a C# `using` names a namespace, "
+                "not a file, so the index has no C# import graph and finding no "
+                "importer is not evidence that nothing uses it"
+            ),
+        }
+        blockers.append({
+            "kind": "csharp_namespace_imports",
             "blockers": [dynamic_gap["why"]],
             "severity": _SEVERITY_INTERNAL_REF,
         })

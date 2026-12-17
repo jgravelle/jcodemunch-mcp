@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.552](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.552)** (2026-12-17) — the dead-code tools no longer prove a C# file dead from a missing import edge
 - **[v1.108.551](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.551)** (2026-12-17) — Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators
 - **[v1.108.550](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.550)** (2026-12-17) — the delete check no longer calls a framework's route handler safe to delete
-- **[v1.108.549](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.549)** (2026-12-17) — an edit no longer makes a framework's routes and pages read as dead code
 <!-- WHATSNEW:END -->
 
 ---

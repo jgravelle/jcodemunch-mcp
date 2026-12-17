@@ -9,6 +9,7 @@ import re
 import time
 from typing import Optional, cast
 
+from ._csharp_imports import csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..parser.imports import resolve_specifier
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -435,6 +436,7 @@ def find_dead_code(
     # real findings beside every stdlib and dependency import (`net/http` and
     # `http/`, `github.com/pkg/errors` and `errors/`; review of L-59).
     go_unknown_withheld = 0
+    csharp_unknown_withheld = 0
     unseen_withheld = {
         "build_consumed": 0, "schema_consumer": 0, "runtime_loadable": 0,
         "template_rendered": 0,
@@ -471,6 +473,7 @@ def find_dead_code(
         # The map the index built its Go edges from (L-264), never a second
         # read of `go.mod`, which can disagree with the edges it explains.
         go_unknown = reason == "zero_importers" and go_file_outside_module_map(index, f)
+        csharp_unknown = csharp_file_without_import_graph(f)  # its dead importers are unproven too
         unseen = unseen_consumer(f, dotnet=dotnet)
         if unseen is None and reason == "all_importers_dead":
             # A codebehind whose only importer is itself unproven inherits the cap.
@@ -479,7 +482,9 @@ def find_dead_code(
             )
         corpus_ceiling = ceiling
         file_ceiling = (
-            min(corpus_ceiling, UNPROVEN_CEILING) if (reaching or go_unknown or unseen) else corpus_ceiling
+            min(corpus_ceiling, UNPROVEN_CEILING)
+            if (reaching or go_unknown or csharp_unknown or unseen)
+            else corpus_ceiling
         )
         capped = min(confidence, file_ceiling)
         if capped < min_confidence:
@@ -490,6 +495,8 @@ def find_dead_code(
                     boundary_withheld += 1
                 elif go_unknown:
                     go_unknown_withheld += 1
+                elif csharp_unknown:
+                    csharp_unknown_withheld += 1
                 elif unseen:
                     unseen_withheld[unseen] += 1
             continue
@@ -509,6 +516,7 @@ def find_dead_code(
                 (list(adequacy.blockers) if corpus_ceiling < 1.0 else [])
                 + (["dynamic_import_boundary"] if reaching else [])
                 + (["go_module_unknown"] if go_unknown else [])
+                + (["csharp_namespace_imports"] if csharp_unknown else [])
                 + ([unseen] if unseen else [])
             )
         if reaching:
@@ -634,6 +642,13 @@ def find_dead_code(
             f"{go_unknown_withheld} Go file(s) with no static importer were withheld: no "
             "readable go.mod maps their imports, so the import graph could not be built "
             "for them (pass min_confidence=0 to see them)"
+        )
+    if csharp_unknown_withheld:
+        result["csharp_namespace_imports_withheld"] = csharp_unknown_withheld
+        analysis_notes.append(
+            f"{csharp_unknown_withheld} C# file(s) with no static importer were withheld: a "
+            "C# `using` names a namespace, not a file, so the index has no C# import "
+            "graph (pass min_confidence=0 to see them)"
         )
     _unseen_why = {
         "build_consumed": "a .NET project file may consume them (EmbeddedResource, Page, "
