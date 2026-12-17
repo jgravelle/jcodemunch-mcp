@@ -1,6 +1,12 @@
 {
-  "current": "1.108.549",
+  "current": "1.108.550",
   "entries": [
+    {
+      "version": "1.108.550",
+      "date": "2026-12-17",
+      "title": "the delete check no longer calls a framework's route handler safe to delete",
+      "summary": "check_delete_safe now treats a symbol in a file a framework declares as an entry point (a Next.js route handler, a package.json entry, a Go main program), so it no longer calls a live route handler safe to delete; the reply names a framework pattern it leaves out."
+    },
     {
       "version": "1.108.549",
       "date": "2026-12-17",
