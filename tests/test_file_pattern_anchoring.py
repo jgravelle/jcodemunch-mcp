@@ -160,7 +160,7 @@ _ALLOWED = {
     "secret_classifier.py::_path_matches": "secret-file name patterns, case-sensitive by design",
     "secret_classifier.py::classify_secret_file": "secret-file name patterns",
     "tier_resolver.py::resolve_model_to_tier": "model ids, not paths",
-    "tools/_entry_points.py::matches": "framework entry-point profiles, their own three dialects",
+    "tools/_entry_points.py::matched_pattern": "framework entry-point profiles, their own three dialects (moved from `matches`, which delegates to it, L-445)",
     "tools/find_dead_code.py::_matches_any_pattern": "live-root patterns, a documented separate matcher",
     "tools/list_workspaces.py::_apply_glob_set": "workspace manifest globs (npm/pnpm semantics)",
     "tools/list_workspaces.py::_expand_glob": "workspace manifest globs (npm/pnpm semantics)",

@@ -54,8 +54,12 @@ class EntryPointSpec:
 
     def matches(self, file_path: str) -> bool:
         """True when ``file_path`` is a root the framework declares."""
+        return self.matched_pattern(file_path) is not None
+
+    def matched_pattern(self, file_path: str) -> Optional[str]:
+        """The first declared pattern ``file_path`` matches, or None."""
         if not self.patterns:
-            return False
+            return None
         norm = file_path.replace("\\", "/").lstrip("./")
         base = norm.rsplit("/", 1)[-1]
         for pat in self.patterns:
@@ -65,18 +69,18 @@ class EntryPointSpec:
                 # so a prefix test is the only reading under which the Gin
                 # profile declares anything at all.
                 if norm == pat.rstrip("/") or norm.startswith(pat):
-                    return True
+                    return pat
                 continue
             if fnmatch.fnmatch(norm, pat):
-                return True
+                return pat
             if "/" not in pat and norm == base and fnmatch.fnmatch(base, pat):
                 # A bare filename declares the ROOT-LEVEL file, not every file
                 # of that name anywhere in the tree: `main.py` must not make
                 # `src/vendor/main.py` a root. Profiles that mean the nested
                 # form spell it out (`src/middleware.ts` sits beside
                 # `middleware.ts` in the Next profile for exactly this reason).
-                return True
-        return False
+                return pat
+        return None
 
 
 _EMPTY = EntryPointSpec(profile_name=None, patterns=())
@@ -749,3 +753,81 @@ def package_json_entries(index, store, owner: str, repo_name: str) -> set[str]:
                 if isinstance(command, str):
                     entries |= _script_entries(command, pkg_dir, source_files, own_main)
     return entries
+
+
+# Profile patterns that declare a whole source tree rather than the files a
+# framework invokes (L-445 review). Spring Boot names every Java and Kotlin
+# source file and Gin names `cmd/` and `internal/`; read as entry points by the
+# delete check they make every symbol in such a repository undeletable, a
+# truly dead method included. Their real roots come from elsewhere: Spring's
+# from its annotations (the decorator signal, once L-448 records Java
+# annotations), Gin's `main` programs from `go_main_entries`. The dead-code
+# tools keep reading them; only the delete signal leaves them out.
+# `tests/test_delete_safe_reads_framework_entry_points.py` fails if one stops
+# naming a pattern its profile declares.
+SOURCE_TREE_PATTERNS = frozenset({
+    "src/main/java/**/*.java", "src/main/kotlin/**/*.kt",  # spring-boot
+    "cmd/", "internal/",  # gin
+})
+
+
+def excluded_source_tree_pattern(index, file_path: str) -> Optional[dict]:
+    """The ``SOURCE_TREE_PATTERNS`` entry the profile declares for ``file_path``,
+    when that is the ONLY profile pattern matching it, or None (L-445).
+
+    The delete check names it in its reply, so a verdict reached without the
+    profile's word reads as "this pattern was not consulted", never as "the
+    framework does not invoke this file".
+    """
+    if not file_path:
+        return None
+    spec = entry_point_spec(index)
+    if not spec.patterns:
+        return None
+    narrow = EntryPointSpec(
+        profile_name=spec.profile_name,
+        patterns=tuple(p for p in spec.patterns if p not in SOURCE_TREE_PATTERNS),
+    )
+    if narrow.matched_pattern(file_path) is not None:
+        return None
+    wide = EntryPointSpec(
+        profile_name=spec.profile_name,
+        patterns=tuple(p for p in spec.patterns if p in SOURCE_TREE_PATTERNS),
+    )
+    pat = wide.matched_pattern(file_path)
+    if pat is None:
+        return None
+    return {"profile": spec.profile_name or "unknown", "pattern": pat}
+
+
+def declared_entry_point(index, store, owner: str, repo_name: str, file_path: str) -> Optional[str]:
+    """Why the index declares ``file_path`` a root something outside the code
+    invokes, or None (L-445).
+
+    The sources are the ones ``find_dead_code`` and ``get_dead_code_v2`` root
+    on: the framework profile, a file IIS or MSBuild invokes, a package.json
+    entry, a Go ``package main`` program. A delete check that skips them grades
+    a live Next.js ``route.ts`` handler deletable while the dead-code tools keep
+    the same file live. Every symbol in a declared file reads live, as the
+    dead-code tools treat the file (L-446 is the per-symbol refinement), except
+    that the profile patterns in ``SOURCE_TREE_PATTERNS`` declare no file here.
+
+    ⚠ None is "not declared by these sources", never "nothing calls it".
+    """
+    if not file_path:
+        return None
+    spec = entry_point_spec(index)
+    narrow = EntryPointSpec(
+        profile_name=spec.profile_name,
+        patterns=tuple(p for p in spec.patterns if p not in SOURCE_TREE_PATTERNS),
+    )
+    pat = narrow.matched_pattern(file_path)
+    if pat is not None:
+        return f"framework:{spec.profile_name or 'unknown'}:{pat}"
+    if is_host_invoked(file_path):
+        return "host_invoked"
+    if file_path in package_json_entries(index, store, owner, repo_name):
+        return "package_json"
+    if file_path in go_main_entries(index, store, owner, repo_name):
+        return "go_main"
+    return None
