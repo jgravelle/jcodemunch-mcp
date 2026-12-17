@@ -86,6 +86,38 @@ ENTRY_POINT_DECORATOR_RE = re.compile(
     re.IGNORECASE,
 )
 
+# What a JVM framework calls itself, with no caller in the code (L-465):
+# Spring's `@Scheduled` jobs, message and event listeners, lifecycle hooks,
+# bean factories, exception handlers, and the classes it instantiates
+# (stereotypes, configuration, controller advice, the Boot application).
+# ⚠ Read ONLY for JVM-language symbols: the same capitalized names mean
+# something else elsewhere (Angular creates a `@Component` only when a module,
+# route or template references it, so an unused one is dead). Case-sensitive,
+# and `\b` keeps `@BeanParam` and `@ComponentScan` out. An optional package
+# qualifier covers `@org.springframework...Bean`.
+JVM_FRAMEWORK_DECORATOR_RE = re.compile(
+    r"@(?:[A-Za-z_]\w*\.)*"
+    r"(?:Scheduled|KafkaListener|RabbitListener|JmsListener|EventListener"
+    r"|PostConstruct|PreDestroy|Bean|ExceptionHandler"
+    r"|Component|Service|Repository|Configuration"
+    r"|ControllerAdvice|RestControllerAdvice|SpringBootApplication)\b"
+)
+
+_JVM_LANGUAGES = frozenset({"java", "kotlin", "scala", "groovy"})
+
+
+def is_entry_point_decorator(decorator, language=None) -> bool:
+    """THE entry-point decorator rule every reader asks (L-465).
+
+    The shared pattern for every language, plus the JVM framework names for a
+    JVM-language symbol. `language` is the symbol's own `language` field; an
+    unknown language gets the shared pattern only.
+    """
+    text = str(decorator)
+    if ENTRY_POINT_DECORATOR_RE.search(text):
+        return True
+    return language in _JVM_LANGUAGES and bool(JVM_FRAMEWORK_DECORATOR_RE.search(text))
+
 
 # ---------------------------------------------------------------------------
 # Dependency detection
