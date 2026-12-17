@@ -6,6 +6,7 @@ from typing import Optional
 
 from ..storage import IndexStore
 from ..parser.imports import (
+    CSHARP_PART_EDGE_KEY,
     build_re_export_maps,
     expand_barrel_leaves,
     resolve_specifier,
@@ -16,7 +17,7 @@ from .package_registry import extract_root_package_from_specifier
 
 def _build_adjacency(
     imports: dict, source_files: frozenset, alias_map: Optional[dict] = None,
-    psr4_map: Optional[dict] = None,
+    psr4_map: Optional[dict] = None, *, partial_types: bool = False,
 ) -> dict[str, list[str]]:
     """Build forward adjacency {file: [files_it_imports]} from raw import data.
 
@@ -29,6 +30,11 @@ def _build_adjacency(
     Selective re-exports (`export { Foo } from`) credit only the consumers
     that actually import `Foo` from the barrel. Mixed barrels work too —
     names not in the selective table fall back to the wildcard expansion.
+
+    Two files that hold parts of one C# partial type are one type and not two
+    modules that depend on each other, so an edge that exists only for that is
+    left out: counted, every split type would be a cycle. ``partial_types=True``
+    keeps it, for a reader that asks which files belong together.
     """
     wildcard_map, named_map = build_re_export_maps(
         imports, source_files, alias_map, psr4_map,
@@ -38,6 +44,8 @@ def _build_adjacency(
     for src_file, file_imports in imports.items():
         resolved: list[str] = []
         for imp in file_imports:
+            if not partial_types and CSHARP_PART_EDGE_KEY in imp:
+                continue
             direct = resolve_specifier(imp["specifier"], src_file, source_files, alias_map, psr4_map)
             if not direct or direct == src_file:
                 continue
@@ -132,7 +140,9 @@ def get_dependency_graph(
         return {"error": f"File not found in index: {file}"}
 
     source_files = frozenset(index.source_files)
-    fwd = _build_adjacency(index.imports, source_files, index.alias_map, getattr(index, "psr4_map", None))
+    fwd = _build_adjacency(
+        index.imports, source_files, index.alias_map, getattr(index, "psr4_map", None), partial_types=True
+    )
     rev = _invert(fwd)
 
     nodes_out: set[str] = set()

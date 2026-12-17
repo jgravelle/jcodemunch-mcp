@@ -192,13 +192,15 @@ _RUBY_REQUIRE = re.compile(r"""(?:require|require_relative)\s+['"]([^'"]+)['"]""
 # the body with comments and strings removed (`_CSHARP_NOISE`). A `using var x`
 # declaration and a `using (...)` statement never end in `name;` and do not match.
 _CSHARP_USING = re.compile(
-    r"""^[ \t]*(global[ \t]+)?using[ \t]+(static[ \t]+)?(?:(\w+)\s*=\s*)?(?:global::)?([\w.]+)(?:<[^;]*>)?\s*;""",
+    r"""^[ \t]*(global[ \t]+)?using[ \t]+(static[ \t]+)?(?:(\w+)\s*=\s*)?(?:global::)?([\w.]+)(?:<[^;]{0,400}>)?\s*;""",
     re.MULTILINE,
 )
 # What a C# file's declarations and type uses are read from: comments, string
-# and char literals (raw, verbatim, interpolated, plain) removed first.
+# and char literals (raw, verbatim, interpolated, plain) removed first. An
+# unclosed comment or raw string runs to end of file: without that, each one
+# rescans the rest of the file. `@"""` opens a verbatim string, never a raw one.
 _CSHARP_NOISE = re.compile(
-    r'''/\*.*?\*/|//[^\n]*|[$@]*"""+.*?"""+|(?:\$@|@\$|@)"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*\'''',
+    r'''/\*.*?(?:\*/|\Z)|//[^\n]*|\${0,8}"""+.*?(?:"""+|\Z)|(?:\$@|@\$|@)"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*\'''',
     re.DOTALL,
 )
 _CSHARP_PREPROCESSOR = re.compile(r"""^[ \t]*#[^\n]*""", re.MULTILINE)
@@ -206,7 +208,7 @@ _CSHARP_PREPROCESSOR = re.compile(r"""^[ \t]*#[^\n]*""", re.MULTILINE)
 _CSHARP_STRUCTURE = re.compile(
     r"""(?<![\w.])namespace\s+(?:global::)?([\w.]+)\s*([;{])"""
     r"""|(?<![\w.])(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+@?([A-Za-z_]\w*)"""
-    r"""|(?<![\w.])delegate\s+[^;{}()]*?\s@?([A-Za-z_]\w*)\s*(?:<[^;{}()]*>)?\s*\("""
+    r"""|(?<![\w.])delegate\s+[^;{}()]{0,400}?\s@?([A-Za-z_]\w*)\s*(?:<[^;{}()]{0,400}>)?\s*\("""
     r"""|([{};])"""
 )
 # A type name used where code names a type: an identifier starting upper-case,
@@ -223,11 +225,15 @@ _CSHARP_TYPE_BEFORE = re.compile(
     r"""(?:\bnew|\btypeof\s*\(|\bdefault\s*\(|\bis|\bas|<|\b(?:class|struct|interface|enum|record))\s*\Z"""
 )
 _CSHARP_TYPE_AFTER = re.compile(
-    r"""(?:\s*<[^;{}()=]*?>)?\s*\??(?:\s*\[[\s,]*\])*\??\s+"""
+    r"""(?:\s*<[^;{}()=]{0,400}?>)?\s*\??(?:\s*\[[\s,]*\])*\??\s+"""
     r"""(?!(?:is|as|and|or|not|when|in|switch|with|where|on|equals|by|into|ascending|descending)\b)@?[A-Za-z_]"""
 )
 # A generic constraint (`where T : class`) is no declaration of a type `where`.
 _CSHARP_NOT_A_TYPE = frozenset({"where", "new", "notnull", "unmanaged"})
+# What follows a declared type's name up to its body: type parameters, then bases.
+_CSHARP_HEADER = re.compile(r"""\s*(?:<([^<>(){};]{0,400})>)?([^{;]{0,2000})""")
+# `Item = 1`: the target of an assignment or an initializer, which is no type.
+_CSHARP_ASSIGNED = re.compile(r"""\s*=(?![=>])""")
 # The most segments of a dotted use kept: enough for `Ns.Sub.Type.Member`.
 _CSHARP_MAX_SEGMENTS = 5
 
@@ -1479,8 +1485,10 @@ def _extract_ruby_imports(content: str) -> list[dict]:
 
 # The key of the one record a C# file's extraction adds beside its `using`
 # edges: what `augment_csharp_type_edges` resolves type uses from. Its value is
-# ``{"namespaces": [...], "declares": {ns: [Type, ...]}, "nested": [...],
-# "uses": [...]}``. The record has an empty specifier, which resolves to
+# ``{"namespaces": [...], "declares": {ns: [Type, ...]}, "partial": {ns: [Type,
+# ...]}, "nested": {Outer: [Type, ...]}, "bases": {Outer: [name, ...]}, "uses":
+# {Outer: [...]}, "typed": {Outer: [...]}}``, where ``Outer`` is the enclosing
+# type (``Outer.Inner`` when nested, ``""`` outside any type). The record has an empty specifier, which resolves to
 # nothing, and is marked `wildcard`, so a consumer that matches edges by name
 # without resolving them (`wildcard_edge_filter`) skips it as it skips every
 # edge that resolves to nothing.
@@ -1494,30 +1502,41 @@ def _csharp_scope(body: str) -> dict:
     file-scoped ``namespace A.B;`` covers the whole file; a block namespace
     covers its braces and nests (``namespace A { namespace B {`` is ``A.B``).
     A type declared inside another type is ``nested``: its simple name is not
-    a namespace member, and inside this file it shadows one of the same name.
+    a namespace member, and inside its enclosing type it shadows one of the
+    same name. Uses are kept by enclosing type for that reason. A type
+    parameter (``class Holder<T>``) is no use where it is in scope.
     """
     file_ns = ""
-    stack: list[tuple[str, str]] = []  # (kind, name) per open brace
-    pending: Optional[str] = None
-    namespaces: list[str] = []
-    declares: dict[str, list[str]] = {}
-    nested: list[str] = []
+    # (kind, name, type parameters) per open brace; dicts below are ordered sets.
+    stack: list[tuple[str, str, frozenset]] = []
+    pending: Optional[tuple[str, frozenset]] = None
+    namespaces: dict[str, None] = {}
+    declares: dict[str, dict[str, None]] = {}
+    partial: dict[str, dict[str, None]] = {}
+    nested: dict[str, dict[str, None]] = {}
+    bases: dict[str, dict[str, None]] = {}
+    # (position, enclosing type, type parameters in scope) from there on.
+    spans: list[tuple[int, str, frozenset]] = [(0, "", frozenset())]
 
     def current_ns() -> str:
         parts = [file_ns] if file_ns else []
-        parts.extend(n for k, n in stack if k == "ns")
+        parts.extend(n for k, n, _ in stack if k == "ns")
         return ".".join(parts)
 
-    def declare(name: str) -> None:
-        if name in _CSHARP_NOT_A_TYPE:
+    def enclosing() -> str:
+        return ".".join(n for k, n, _ in stack if k == "type")
+
+    def params() -> frozenset:
+        return frozenset().union(*(p for _, _, p in stack))
+
+    def declare(name: str, is_partial: bool = False) -> None:
+        outer = enclosing()
+        if outer:
+            nested.setdefault(outer, {})[name] = None
             return
-        if any(k == "type" for k, _ in stack):
-            if name not in nested:
-                nested.append(name)
-            return
-        names = declares.setdefault(current_ns(), [])
-        if name not in names:
-            names.append(name)
+        declares.setdefault(current_ns(), {})[name] = None
+        if is_partial:
+            partial.setdefault(current_ns(), {})[name] = None
 
     for m in _CSHARP_STRUCTURE.finditer(body):
         ns, ns_end, type_name, delegate_name, punct = m.groups()
@@ -1527,48 +1546,68 @@ def _csharp_scope(body: str) -> dict:
                 file_ns = ns
                 full = ns
             else:
-                stack.append(("ns", ns))
+                stack.append(("ns", ns, frozenset()))
                 full = current_ns()
-            if full not in namespaces:
-                namespaces.append(full)
+            namespaces[full] = None
         elif type_name:
-            declare(type_name)
-            pending = type_name if type_name not in _CSHARP_NOT_A_TYPE else None
+            if type_name in _CSHARP_NOT_A_TYPE:
+                continue
+            declare(type_name, body[max(0, m.start() - 24):m.start()].rstrip().endswith("partial"))
+            header = _CSHARP_HEADER.match(body, m.end())
+            own = frozenset(p.split()[-1] for p in (header.group(1) or "").split(",") if p.strip())
+            pending = (type_name, own)
+            spans.append((m.start(), enclosing(), params() | own))
+            _, _, after = header.group(2).partition(":")
+            names = re.findall(r"""(?:\A|,)\s*([A-Za-z_][\w.]*)""", re.split(r"""\bwhere\b""", after)[0])
+            path = f"{enclosing()}.{type_name}".lstrip(".")
+            bases.setdefault(path, {}).update(dict.fromkeys(names))
         elif delegate_name:
             declare(delegate_name)
         elif punct == "{":
-            stack.append(("type", pending) if pending else ("other", ""))
+            stack.append(("type", *pending) if pending else ("other", "", frozenset()))
+            spans.append((m.end(), enclosing(), params()))
             pending = None
         elif punct == "}":
             if stack:
                 stack.pop()
+            spans.append((m.end(), enclosing(), params()))
             pending = None
         else:  # ";": a record with no body, or a statement
+            if pending:
+                spans.append((m.end(), enclosing(), params()))
             pending = None
-    uses: list[str] = []
-    seen: set[str] = set()
+    uses: dict[str, dict[str, None]] = {}
+    typed: dict[str, dict[str, None]] = {}
     # A `using` directive and a namespace's own name are no type uses: the
-    # first is an edge of its own, the second a declaration.
-    code = _CSHARP_NAMESPACE_NAME.sub(" ", _CSHARP_USING.sub(" ", body)).replace("global::", "")
-    typed: list[str] = []
+    # first is an edge of its own, the second a declaration. Blanked to the
+    # same length, so `spans` still holds.
+    code = _CSHARP_USING.sub(lambda u: " " * len(u.group()), body)
+    code = _CSHARP_NAMESPACE_NAME.sub(lambda u: " " * len(u.group()), code)
+    at = 0
     for m in _CSHARP_TYPE_USE.finditer(code):
+        while at + 1 < len(spans) and spans[at + 1][0] <= m.start():
+            at += 1
+        _, outer, type_params = spans[at]
         segs = m.group(1).split(".")
-        if segs[0] not in typed and (
+        if segs[0] in type_params or (len(segs) == 1 and _CSHARP_ASSIGNED.match(code, m.end())):
+            continue
+        if segs[0] not in typed.get(outer, ()) and (
             _CSHARP_TYPE_BEFORE.search(code, max(0, m.start() - 24), m.start())
             or (len(segs) == 1 and _CSHARP_TYPE_AFTER.match(code, m.end()))
         ):
-            typed.append(segs[0])
+            typed.setdefault(outer, {})[segs[0]] = None
         # Keep the leading run of upper-case segments: a lower-case one is
         # a member (`Foo.bar`), never a namespace or a type.
         keep = 1
         while keep < len(segs) and keep < _CSHARP_MAX_SEGMENTS and segs[keep][:1].isupper():
             keep += 1
-        use = ".".join(segs[:keep])
-        if use not in seen:
-            seen.add(use)
-            uses.append(use)
+        uses.setdefault(outer, {})[".".join(segs[:keep])] = None
+    by_key = {
+        "declares": declares, "partial": partial, "nested": nested, "bases": bases, "uses": uses, "typed": typed,
+    }
     return {
-        "namespaces": namespaces, "declares": declares, "nested": nested, "uses": uses, "typed": typed,
+        "namespaces": list(namespaces),
+        **{key: {k: list(v) for k, v in held.items() if v} for key, held in by_key.items()},
     }
 
 
@@ -1582,7 +1621,7 @@ def _extract_csharp_imports(content: str) -> list[dict]:
     record (`CSHARP_SCOPE_KEY`) and adds an edge to each file that declares a
     type the file uses.
     """
-    body = _CSHARP_PREPROCESSOR.sub("", _CSHARP_NOISE.sub(" ", content))
+    body = _CSHARP_PREPROCESSOR.sub("", _CSHARP_NOISE.sub(" ", content)).replace("global::", "")
     edges = []
     for m in _CSHARP_USING.finditer(body):
         is_global, is_static, alias, qualified = m.groups()
@@ -3644,6 +3683,10 @@ def augment_jvm_declaration_edges(imports: dict, symbols, source_files) -> int:
 # The key that marks an edge `augment_csharp_type_edges` added. Its value is
 # the qualified name of the first type the edge stands for.
 CSHARP_TYPE_EDGE_KEY = "csharp_type"
+# Set beside it on an edge that exists only because two files hold parts of one
+# partial type. The parts are one type, so cycle and coupling counts leave the
+# edge out (`_build_adjacency`).
+CSHARP_PART_EDGE_KEY = "csharp_part"
 _CSHARP_MEMBER_KINDS = frozenset({"method", "property", "field", "constant"})
 
 
@@ -3678,20 +3721,22 @@ def augment_csharp_type_edges(imports: dict, source_files, symbols=None) -> int:
     1. its own namespaces, innermost first, then the global namespace (the
        first level that declares the name wins, as in C#);
     2. otherwise every `using` namespace of the file and every
-       `global using` of any file, all at once (a name two of them declare
-       is ambiguous to the compiler, so both edges are kept).
+       `global using` of its project (the nearest folder above it that holds
+       a `.csproj`), all at once (a name two of them declare is ambiguous to
+       the compiler, so both edges are kept).
 
     A dotted use (`Models.Order`, `Shop.Models.Order`) is first read from its
     head as above; otherwise as a qualified name, absolute or relative to an
     enclosing namespace. A `using` alias stands for its target. A
     `using static A.B.C` and an alias of a type are uses of that type. A
-    name the file declares as a nested type shadows a namespace member, and
-    so does a member it declares (a method, property, field or constant in
-    ``symbols``), except where the file writes the name in a type position
+    nested type shadows a namespace member inside its enclosing type, and so
+    does a member (a method, property, field or constant in ``symbols``) of
+    the type, of one around it or of a base type in the index, except where the file writes the name in a type position
     (`Color Color { get; }`, `new Shot(...)`): there C# looks up types only.
     An unresolved name ending a `[Attribute]` is tried with `Attribute` added.
-    A partial type is declared by all its files, so a use (the declaration
-    itself included) reaches each of them.
+    A partial type is declared by all its files, so a use reaches each of them;
+    the edge between two parts is marked `CSHARP_PART_EDGE_KEY` unless the file
+    also uses something else there.
 
     The added edge's specifier is the declaring file's path, which
     `resolve_specifier` returns as written for a C# importer, so its call
@@ -3706,7 +3751,15 @@ def augment_csharp_type_edges(imports: dict, source_files, symbols=None) -> int:
     scopes: dict[str, dict] = {}
     types: dict[tuple[str, str], list[str]] = {}
     known_ns: set[str] = set()
-    global_usings: list[dict] = []
+    global_usings: dict[str, list[dict]] = {}  # by project folder
+    projects = {posixpath.dirname(f) for f in fs if f.endswith(".csproj")}
+
+    def project(f: str) -> str:
+        folder = posixpath.dirname(f)
+        while folder and folder not in projects:
+            folder = posixpath.dirname(folder)
+        return folder
+
     for f, edges in imports.items():
         if not edges or not f.endswith(".cs"):
             continue
@@ -3725,39 +3778,41 @@ def augment_csharp_type_edges(imports: dict, source_files, symbols=None) -> int:
                     for name in names:
                         types.setdefault((ns, name), []).append(f)
             elif e.get("global"):
-                global_usings.append(e)
+                global_usings.setdefault(project(f), []).append(e)
     if not types:
         return 0
-    # The member names each C# file declares, constructors excepted (a
-    # constructor is named after its type and shadows nothing).
-    members: dict[str, set[str]] = {}
+    # The member names each type declares in each file, constructors excepted
+    # (a constructor is named after its type and shadows nothing), and whether
+    # a derived type sees each.
+    members: dict[tuple[str, str], dict[str, bool]] = {}
     for sym in symbols or ():
         f = sym.get("file") or ""
         parent = sym.get("parent") or ""
         if f not in scopes or not parent or sym.get("kind") not in _CSHARP_MEMBER_KINDS:
             continue
         name = sym.get("name") or ""
-        owner = parent.split("::", 1)[-1].rsplit("#", 1)[0].rsplit(".", 1)[-1]
-        if name and name != owner:
-            members.setdefault(f, set()).add(name)
+        owner = parent.split("::", 1)[-1].rsplit("#", 1)[0]
+        if name and name != owner.rsplit(".", 1)[-1]:
+            signature = f" {sym.get('signature') or ''}"
+            # `Color Color`: the member's name still reaches its type.
+            if f" {name} {name}" in signature or f" {name}? {name}" in signature:
+                continue
+            visible = re.search(r"""\b(?:public|protected|internal)\b""", signature)
+            members.setdefault((f, owner), {})[name] = bool(visible)
 
     def lookup(ns: str, name: str) -> list[str]:
         return types.get((ns, name)) or []
 
-    added = 0
-    for importer, scope in scopes.items():
-        edges = imports[importer]
-        own = _csharp_namespace_chain(scope.get("namespaces") or [])
-        nested = set(scope.get("nested") or [])
-        # A member of the file's own types hides a type of the same name
-        # outside a type position.
-        nested |= members.get(importer, set()) - set(scope.get("typed") or [])
-        using_ns: list[str] = []
+    # What each file sees: its namespaces, its `using` ones, its aliases, and the
+    # types its static usings and aliases name.
+    views: dict[str, tuple[list[str], dict[str, None], dict[str, str], list[str]]] = {}
+    for f, scope in scopes.items():
+        using_ns: dict[str, None] = {}
         aliases: dict[str, str] = {}
-        typed: list[str] = []  # static usings and aliases: qualified type names
-        for e in list(edges) + global_usings:
+        typed: list[str] = []
+        for e in imports[f] + global_usings.get(project(f), []):
             spec = e.get("specifier") or ""
-            if not spec or e.get(CSHARP_SCOPE_KEY) is not None:
+            if not spec:
                 continue
             if e.get("aliases"):
                 for local in e["aliases"]:
@@ -3765,12 +3820,34 @@ def augment_csharp_type_edges(imports: dict, source_files, symbols=None) -> int:
                 typed.append(spec)
             elif e.get("static"):
                 typed.append(spec)
-            elif spec not in using_ns:
-                using_ns.append(spec)
+            else:
+                using_ns[spec] = None
+        views[f] = (_csharp_namespace_chain(scope.get("namespaces") or []), using_ns, aliases, typed)
+
+    def inherited(f: str, path: str, seen: set) -> set[str]:
+        """The members of the type ``path`` in ``f`` and of the base types the index holds."""
+        if (f, path) in seen:
+            return set()
+        seen.add((f, path))
+        derived = len(seen) > 1
+        found = {n for n, visible in members.get((f, path), {}).items() if visible or not derived}
+        own, using_ns, aliases, _ = views[f]
+        for base in (scopes[f].get("bases") or {}).get(path, ()):
+            base = aliases.get(base, base).rsplit(".", 1)[-1]
+            for ns in [*own, *using_ns]:
+                hits = lookup(ns, base)
+                for hit in hits:
+                    found |= inherited(hit, base, seen)
+                if hits:
+                    break
+        return found
+
+    added = 0
+    for importer, scope in scopes.items():
+        edges = imports[importer]
+        own, using_ns, aliases, typed = views[importer]
 
         def simple(name: str) -> tuple[list[str], str]:
-            if name in nested:
-                return [], ""
             for ns in own:
                 hits = lookup(ns, name)
                 if hits:
@@ -3801,21 +3878,28 @@ def augment_csharp_type_edges(imports: dict, source_files, symbols=None) -> int:
 
         targets: dict[str, dict] = {}
 
+        parts = {
+            f"{ns}.{name}" if ns else name for ns, names in (scope.get("partial") or {}).items() for name in names
+        }
+
         def bind(hits: list[str], name: str, qname: str) -> None:
             for target in hits:
                 if target == importer:
                     continue
                 edge = targets.get(target)
                 if edge is None:
-                    targets[target] = {
+                    edge = targets[target] = {
                         "specifier": target,
                         "names": [name],
                         CSHARP_TYPE_EDGE_KEY: qname,
+                        CSHARP_PART_EDGE_KEY: True,
                     }
                 elif name not in edge["names"]:
                     edge["names"].append(name)
+                if qname not in parts:
+                    edge.pop(CSHARP_PART_EDGE_KEY, None)
 
-        def resolve(use: str) -> None:
+        def resolve(use: str, nested: set[str]) -> None:
             segs = use.split(".")
             if segs[0] in aliases:
                 segs = aliases[segs[0]].split(".") + segs[1:]
@@ -3840,8 +3924,15 @@ def augment_csharp_type_edges(imports: dict, source_files, symbols=None) -> int:
             hits, qname = qualified(spec.split("."))
             if hits:
                 bind(hits, qname.rsplit(".", 1)[1], qname)
-        for use in scope.get("uses") or ():
-            resolve(use)
+        for path, used in (scope.get("uses") or {}).items():
+            # What hides a namespace's type here: the nested types of each type
+            # around the use, and their members outside a type position.
+            around = [path.rsplit(".", n)[0] for n in range(path.count(".") + 1)] if path else []
+            nested = {n for p in around for n in (scope.get("nested") or {}).get(p, ())}
+            held = {n for p in around for n in inherited(importer, p, set())}
+            nested |= held - set((scope.get("typed") or {}).get(path, ()))
+            for use in used:
+                resolve(use, nested)
         if targets:
             edges.extend(targets.values())
             added += len(targets)

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed - a C# type use is an import edge to the file that declares it
+
+The import graph held no edge between two C# files. A C# namespace is no folder, and code in a namespace uses that namespace's types with no `using`, so no `using` resolved to a file. `find_importers` and `get_blast_radius` returned nothing for a C# file, `check_rename_safe` read only the defining file, and cycles and coupling read clean because there was nothing to count. A type a file names now resolves the way the compiler looks it up (own and enclosing namespaces, `using`, aliases, `using static`, its project's `global using`) to each file that declares it. A nested type, a member of the type or of an indexed base type, and a type parameter hide a type of the same name; a base class outside the repository cannot be read, so its members hide nothing. The parts of one partial type import each other, and cycle and coupling counts leave those edges out. A C# operator, indexer or conversion whose file another file imports still reads `name_not_searchable` in `check_delete_safe`.
+
+**Published numbers move for every repository with C#.** Until now each one scored 100 on the cycles and coupling axes. On Newtonsoft.Json at `52fa3aef`, cycles goes from 100.0 to 55.0 (0 cycles to 9) and coupling from 100.0 to 9.0 (0 unstable modules to 439). The edges are derived each time an index loads and are never stored: on that repository (965 files) a load goes from about 0.15 s to 0.26 s and a first index from about 5.9 s to 8.3 s. Every existing index is re-parsed in full on its next index run, because the parser generation moves from 44 to 45.
+
 ## [1.108.551] - 2026-12-17 - Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators
 
 ### Fixed - Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators

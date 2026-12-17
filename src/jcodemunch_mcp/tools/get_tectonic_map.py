@@ -499,7 +499,7 @@ def get_tectonic_map(
     evidence_filtering: dict[str, dict[str, int]] = {}
 
     # 1. Structural (always available if imports exist)
-    fwd = _build_adjacency(index.imports, source_files, alias_map, psr4_map)
+    fwd = _build_adjacency(index.imports, source_files, alias_map, psr4_map, partial_types=True)
     structural = _structural_edges(fwd)
     if structural:
         signals_used.append("structural")
