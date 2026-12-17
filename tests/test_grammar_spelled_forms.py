@@ -328,6 +328,11 @@ _READ_FOR_SOMETHING_ELSE = {
         "naming: how to NAME a node type the spec already declares",
         "src/jcodemunch_mcp/parser/extractor.py",
     ),
+    "decorator_alt_node_types": (
+        "decorators (L-448): further node types read as a symbol's decorators, "
+        "beside decorator_node_type; attached to a symbol, never one itself",
+        "src/jcodemunch_mcp/parser/extractor.py",
+    ),
 }
 
 #: Fields that are not node-type collections at all, with what they are.
@@ -337,6 +342,7 @@ _SCALAR_SPEC_FIELDS = frozenset(
         "docstring_strategy",       # a strategy name
         "decorator_node_type",      # one node type, attached to a symbol, never one itself
         "decorator_from_children",  # a bool
+        "decorator_container_node_type",  # one node type whose children are decorators (L-448)
     }
 )
 

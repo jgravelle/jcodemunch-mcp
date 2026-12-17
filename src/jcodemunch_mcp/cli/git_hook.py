@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import shlex
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ _GIT_TIMEOUT = 30
 def _git(cwd: str, *args: str) -> Optional[str]:
     try:
         out = subprocess.run(
-            ["git", *args],
+            [resolve_program("git"), *args],
             cwd=cwd,
             capture_output=True,
             text=True,

@@ -34,6 +34,7 @@ from typing import Optional
 
 from ..storage import IndexStore
 from ._utils import index_status_to_tool_error, resolve_repo
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def _git_head(source_root: str) -> Optional[str]:
     import subprocess
     try:
         r = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            [resolve_program("git"), "rev-parse", "HEAD"],
             cwd=source_root,
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",

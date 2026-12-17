@@ -115,7 +115,9 @@ class TestAssembleBudget:
             repo=repo, task="explore this repo",
             token_budget=100, storage_path=storage,
         )
-        assert result["total_tokens"] <= 100 or result["entry_count"] == 1
+        # The first entry used to be admitted over the budget, which the
+        # `or entry_count == 1` here allowed; no entry may exceed it now.
+        assert result["total_tokens"] <= 100
 
     def test_zero_budget_rejected(self, tmp_path):
         repo, storage = _make_repo(tmp_path, _REPO)

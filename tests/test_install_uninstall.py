@@ -277,7 +277,9 @@ def test_install_status_recognizes_custom_claude_launcher(monkeypatch):
     FileNotFoundError on Windows and silently false-negatived)."""
     from jcodemunch_mcp.cli import init
 
-    monkeypatch.setattr(init.shutil, "which", lambda name: "C:/fake/claude.CMD" if name == "claude" else None)
+    # L-431: the claude lookup goes through exe_path.which, which refuses an answer
+    # from the working directory; stub that seam, not shutil.which.
+    monkeypatch.setattr(init, "exe_which", lambda name: "C:/fake/claude.CMD" if name == "claude" else None)
 
     class _Result:
         returncode = 0
@@ -295,7 +297,7 @@ def test_install_status_graceful_when_claude_cli_absent(monkeypatch):
     the client list or listed as not-configured; never configured=True."""
     from jcodemunch_mcp.cli import init
 
-    monkeypatch.setattr(init.shutil, "which", lambda name: None)
+    monkeypatch.setattr(init, "exe_which", lambda name: None)  # L-431
 
     class _Result:
         returncode = 0

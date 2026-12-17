@@ -12,7 +12,7 @@ export JCODEMUNCH_RUNTIME_INGEST_ENABLED=1
 jcodemunch-mcp serve --transport sse --host 0.0.0.0 --port 7331
 ```
 
-Without the bearer token the HTTP transport refuses every request from a non-loopback host. Without `RUNTIME_INGEST_ENABLED` the runtime routes return 503 even with a valid token. Both flags are deliberate — the runtime endpoint *writes* to the index and we want operators to make that decision twice.
+Without the bearer token the runtime routes refuse every write, but the MCP tools on the same port do not: on a non-loopback host the server prints a warning and then serves them to anyone who can reach it, so set the token before you bind one. Without `RUNTIME_INGEST_ENABLED` the runtime routes return 503 even with a valid token. Both flags are deliberate — the runtime endpoint *writes* to the index and we want operators to make that decision twice.
 
 ## Wire it up
 

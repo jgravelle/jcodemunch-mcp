@@ -32,6 +32,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Optional
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,7 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
         if lead is None:
             # Fixed for a given root, so read once per process, not per TTL.
             prefix = subprocess.run(
-                ["git", "rev-parse", "--show-prefix"],
+                [resolve_program("git"), "rev-parse", "--show-prefix"],
                 cwd=source_root,
                 capture_output=True,
                 timeout=10,
@@ -121,7 +122,7 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
                 lead = prefix.stdout.decode("utf-8", errors="replace").strip()
                 _prefix_cache[source_root] = lead
         out = subprocess.run(
-            ["git", "status", "--porcelain", "-z", "--untracked-files=normal", "--", "."],
+            [resolve_program("git"), "status", "--porcelain", "-z", "--untracked-files=normal", "--", "."],
             cwd=source_root,
             capture_output=True,
             timeout=10,

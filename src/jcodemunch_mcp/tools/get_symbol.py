@@ -10,6 +10,7 @@ from typing import Optional
 from ..retrieval.verdict import suggest_symbol_ids, symbol_not_found, symbol_verdict_for_index
 from ..storage import IndexStore, record_savings, cost_avoided as _cost_avoided
 from ._utils import index_status_to_tool_error, resolve_repo, resolve_fqn
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -88,10 +89,16 @@ def _class_outline(source: str, symbol: dict, members: list) -> tuple[Optional[s
         out.extend(lines[cursor - start: m["line"] - start])
         first = lines[m["line"] - start] if m["line"] - start < len(lines) else ""
         indent = first[: len(first) - len(first.lstrip())]
-        if first.lstrip().startswith("@"):
-            # The span starts at a decorator; keep the decorators it removes.
-            out.extend(indent + d.strip() for d in (m.get("decorators") or []))
         signature = (m.get("signature") or m.get("name") or "").strip()
+        if first.lstrip().startswith("@"):
+            # The span starts at a decorator; keep the decorators it removes,
+            # except those the signature already carries (Java and Kotlin put
+            # annotations in the signature, so re-emitting them printed each
+            # one twice, L-448).
+            out.extend(
+                indent + d.strip() for d in (m.get("decorators") or [])
+                if d.strip() not in signature
+            )
         out.extend(indent + ln.strip() if i == 0 else ln for i, ln in enumerate(signature.split("\n")))
         cursor = m["end_line"] + 1
         collapsed += 1
@@ -294,7 +301,7 @@ def _verify_against_git_sha(
 
     def _show(revision: str):
         return subprocess.run(
-            ["git", "-C", str(root), "show", f"{revision}:{file_path}"],
+            [resolve_program("git"), "-C", str(root), "show", f"{revision}:{file_path}"],
             capture_output=True,
             # ⚠ NO `text=True` (#400). It does three things that all work
             # against a byte-fidelity comparison: universal-newline translation

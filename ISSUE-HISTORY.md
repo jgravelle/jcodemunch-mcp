@@ -3854,3 +3854,63 @@ The 1.108.537 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.538 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.538):** **a dirty non-ASCII file the index already re-read no longer refuses absence** (#1732, @HeyImBG): `subject_state` reads `git status` with `-z`, so an edited non-ASCII file the watcher already re-indexed no longer blocks an absence claim. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-15, release 1.108.542)
+
+The 1.108.539 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.539):** **a group contract whose churn was never measured is no longer scored stable** (L-398): `get_group_contracts` sets `stability_score` to `null` and names the reason in `churn_unmeasured` when churn could not be measured, instead of scoring a refusal as zero commits. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-15, release 1.108.543)
+
+The 1.108.540 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.540):** **an impact preview on a hub symbol returns what fits instead of an error** (L-412): `get_impact_preview` keeps the first rows that fit, with `affected_symbols_total`/`_truncated`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-15, release 1.108.544)
+
+The 1.108.541 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.541):** **a non-ASCII file gets its last author, and two files differing only by a blank stay two** (L-393, L-65): the git-blame provider and `get_delivery_metrics` read git's name list with `-z`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.545)
+
+The 1.108.542 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.542):** **a savings file that cannot be written says why** (#1745): the savings meter keeps the exception it caught and logs it after releasing its lock, so the warning names the OS error. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.546)
+
+The 1.108.543 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.543):** **a test that only imports a function no longer counts as testing it** (L-397): `get_untested_symbols`' text fallback reads a Python test as tokens and other languages through the import extractor, so an import line, a comment or a string no longer reaches a symbol; `reached_basis` says which route read each file. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.547)
+
+The 1.108.544 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.544):** **assemble_task_context and find_implementations say what their budget cut**: a cut reply names its cut (`stages_cut`, `implementations_truncated`); no entry passes the budget. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-16, release 1.108.548)
+
+The 1.108.545 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.545):** **the source tools redact a secret, and a token budget says what it counts**: the source tools mask credentials too, IPs and emails stay as written (L-423); `token_budget` descriptions say what they count (L-420). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.549)
+
+The 1.108.546 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.546):** **the packages we ship no longer serve the network without a token**: the `.deb` binds `127.0.0.1`; `docker compose` needs `JCODEMUNCH_HTTP_TOKEN` and publishes on `127.0.0.1` only (L-427). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.550)
+
+The 1.108.547 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.547):** **a keyring token that does not resolve stops the HTTP server from starting**: an unresolved `keyring:` token stops `serve` and is refused wherever it is read (L-430). `get_impact_preview` walks breadth first (L-428). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-17, release 1.108.551)
+
+The 1.108.548 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.548):** **the server starts every program it needs by an absolute path found on PATH**: every program is started by an absolute path found on PATH, and relative or empty PATH entries are skipped (L-431). Full text: `CHANGELOG.md`.

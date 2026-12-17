@@ -98,25 +98,49 @@ def test_no_route_is_described_as_the_only_one(security_text):
 
 
 def test_response_redaction_exemptions_match_the_code(security_text):
-    """#448. The three exempt tools are a documented gap, so the list must be true.
+    """#448, then L-423. The doc's exemption list must be the code's, and both are empty.
 
-    Read from the module rather than restated here, so this fails if the exemption
-    set changes without the document following.
+    Three source tools were exempt until L-423 and SECURITY.md named them as a
+    documented gap. The exemption is gone, so the redaction call in the
+    dispatcher must not be gated on the tool's name, and the document must not
+    describe an exemption the code no longer has. Read from the syntax tree, so
+    a name-keyed skip set reintroduced under any spelling fails here.
     """
+    import ast
+
     src = (
         SECURITY_MD.parent / "src" / "jcodemunch_mcp" / "server.py"
     ).read_text(encoding="utf-8", errors="replace")
-    block = re.search(
-        r"_SOURCE_DUMP_TOOLS = frozenset\(\{(.*?)\}\)", src, re.DOTALL
-    )
-    assert block, "_SOURCE_DUMP_TOOLS changed shape; fix this test, not the doc"
-    exempt = set(re.findall(r'"([a-z_]+)"', block.group(1)))
-    assert exempt, "parsed no tool names out of _SOURCE_DUMP_TOOLS"
+    gates = []
+    for node in ast.walk(ast.parse(src)):
+        if not isinstance(node, ast.If):
+            continue
+        calls = {
+            n.func.id
+            for stmt in node.body
+            for n in ast.walk(stmt)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        }
+        if "redact_dict" in calls:
+            gates.append(node.test)
+    assert gates, "found no branch calling redact_dict; fix this test, not the code"
+    for test in gates:
+        names = {n.id for n in ast.walk(test) if isinstance(n, ast.Name)}
+        assert "name" not in names, (
+            "the response redactor is gated on the tool name again: "
+            + ast.unparse(test)
+        )
 
-    missing = sorted(t for t in exempt if t not in security_text)
-    assert not missing, (
-        f"SECURITY.md does not name these redaction-exempt tools: {missing}"
+    section = security_text.split("## Response-Level Secret Redaction", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    assert "exempt" not in section.lower(), (
+        "SECURITY.md describes a redaction exemption the code does not have"
     )
+    row = next(
+        line for line in security_text.splitlines()
+        if line.startswith("| Response secret redaction")
+    )
+    assert "exempt" not in row.lower(), row
 
 
 def test_response_redaction_default_and_off_switch_are_stated(security_text):

@@ -211,7 +211,8 @@ def get_group_contracts(
         classify: When True (default), attach verdict tier per contract.
         churn_days: Window for stability scoring (default 90).
         max_contracts: Cap on returned contracts (default 50).
-        token_budget: Hard cap on the response's payload (default 4000).
+        token_budget: Token budget, counted at a flat 70 tokens per contract
+            (default 4000).
         storage_path: Custom storage path.
 
     Returns:

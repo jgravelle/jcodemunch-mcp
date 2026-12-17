@@ -8,6 +8,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from .exe_path import resolve_program
 
 
 def default_manifest_path() -> Path:
@@ -53,7 +54,7 @@ def _resolve_main_repo(cwd: str) -> str:
     """
     try:
         result = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--path-format=absolute",
+            [resolve_program("git"), "-C", cwd, "rev-parse", "--path-format=absolute",
              "--git-common-dir"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL,  # don't inherit the hook's stdin pipe (Windows git wrapper deadlock)
@@ -142,7 +143,7 @@ def handle_hook_event(event_type: str, manifest_path: Path | None = None) -> Non
         Path(resolved).parent.mkdir(parents=True, exist_ok=True)
         branch_name = f"worktree-{name}"
         result = subprocess.run(
-            ["git", "-C", cwd, "worktree", "add", resolved, "-b", branch_name],
+            [resolve_program("git"), "-C", cwd, "worktree", "add", resolved, "-b", branch_name],
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL,  # don't inherit the hook's stdin pipe (Windows git wrapper deadlock)
@@ -156,7 +157,7 @@ def handle_hook_event(event_type: str, manifest_path: Path | None = None) -> Non
         # git worktree remove doesn't run from inside the tree it's deleting.
         repo_root = _resolve_main_repo(cwd) if cwd else _resolve_main_repo(resolved)
         result = subprocess.run(
-            ["git", "-C", repo_root, "worktree", "remove", resolved, "--force"],
+            [resolve_program("git"), "-C", repo_root, "worktree", "remove", resolved, "--force"],
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL,  # don't inherit the hook's stdin pipe (Windows git wrapper deadlock)
@@ -168,7 +169,7 @@ def handle_hook_event(event_type: str, manifest_path: Path | None = None) -> Non
         # Clean up the branch created during worktree add.
         branch_name = f"worktree-{name}"
         subprocess.run(
-            ["git", "-C", repo_root, "branch", "-D", branch_name],
+            [resolve_program("git"), "-C", repo_root, "branch", "-D", branch_name],
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL,  # don't inherit the hook's stdin pipe (Windows git wrapper deadlock)

@@ -345,12 +345,22 @@ expects OAuth rather than a static token. jCodeMunch uses a static
 `JCODEMUNCH_HTTP_TOKEN`, so for Odysseus you leave the token **unset** and
 secure the endpoint by network binding.
 
-**1. Start jCodeMunch on the host (token unset):**
+**1. Start jCodeMunch on the host (token unset), bound to one address:**
 
 ```bash
 jcodemunch-mcp index .
-jcodemunch-mcp serve --transport sse --host 0.0.0.0 --port 8848
+jcodemunch-mcp serve --transport sse --host <address> --port 8848
 ```
+
+With no token the server answers anyone who can reach it, so never use
+`--host 0.0.0.0` here: `<address>` is the one address the Odysseus container
+reaches your host on. On Linux, start with the Docker bridge gateway, which
+`docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'`
+prints; every container on that host can reach that address, not only
+Odysseus. On any setup, check the address once Odysseus can resolve
+`host.docker.internal` (step 2): `http://host.docker.internal:8848/sse`
+requested from inside the Odysseus container must connect, and
+`http://<your LAN address>:8848/sse` requested from another machine must not.
 
 **2. In Odysseus → Settings → MCP Registry → Add server:**
 
@@ -361,10 +371,9 @@ On Linux, give the container a route to the host by adding
 `extra_hosts: ["host.docker.internal:host-gateway"]` to the Odysseus service in
 its `docker-compose.yml`.
 
-**3. Secure by network, not token.** Bind jCodeMunch so only the Odysseus
-container can reach it (the host-gateway interface plus a firewall rule), not a
-public interface — the SSE endpoint is unauthenticated. `JCODEMUNCH_RATE_LIMIT`
-adds a per-client throttle.
+**3. Secure by network, not token.** The SSE endpoint is unauthenticated, so
+keep the bind from step 1 and add a firewall rule if your host has other
+interfaces on that network. `JCODEMUNCH_RATE_LIMIT` adds a per-client throttle.
 
 **4. Restart Odysseus.** jCodeMunch's tools show up in chat and agents. Keep the
 index current with `jcodemunch-mcp watch .`, and use Odysseus's per-server
@@ -798,7 +807,7 @@ Need to read a function or class?
   → get_file_outline → get_symbol_source
 
 Need symbol + its imports in one shot?
-  → get_context_bundle  (add token_budget= to cap size)
+  → get_context_bundle  (token_budget= limits the symbols' source; names and paths come on top)
 
 What imports this file?
   → find_importers

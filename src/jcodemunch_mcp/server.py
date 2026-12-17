@@ -2840,7 +2840,7 @@ def _build_tools_list(
             description=(
                 "Get full source + imports for one or more symbols in one call. "
                 "Multi-symbol bundles deduplicate shared imports. "
-                "Set token_budget to cap response size; use budget_strategy to control what's kept. "
+                "Set token_budget to pack the symbols that fit; use budget_strategy to control what's kept. "
                 "Supports fqn (PHP FQN via PSR-4) as alternative to symbol_id."
             
             ),
@@ -2873,7 +2873,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Max tokens to return. When set, symbols are ranked and trimmed to fit. Uses budget_strategy to prioritize."
+                        "description": "Token budget for the returned symbols' source, signatures and imports. Symbols are ranked and added whole while they fit; one that doesn't fit is left out. Names, paths and docstrings come on top, and with several symbols each file's import list too. budget_strategy sets the ranking; 'compact' returns every symbol without source, whatever the budget."
                     },
                     "budget_strategy": {
                         "type": "string",
@@ -3898,7 +3898,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on response payload (default 4000).",
+                        "description": "Token budget, counted at a flat 50 tokens per implementation (default 4000). Full replies measured about 2x that count.",
                         "default": 4000,
                     },
                 },
@@ -4353,8 +4353,10 @@ def _build_tools_list(
             name="get_untested_symbols",
             description=(
                 "Find functions and methods with no evidence of being exercised by any test file. "
-                "Uses import-graph reachability + name matching (AST call_references when available, "
-                "word-boundary text heuristic as fallback). Returns symbols classified as 'unreached' "
+                "Uses import-graph reachability + name matching (AST call_references first, "
+                "then a read of the test file that skips imports, and in Python comments and strings "
+                "too; where a file's imports cannot be read, every mention counts). "
+                "Returns symbols classified as 'unreached' "
                 "(no test file imports the source file) or 'imported_not_called' (test imports the "
                 "module but no test references this specific function). "
                 "This is heuristic reachability, NOT runtime coverage — it answers 'does any test "
@@ -4519,7 +4521,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on the response's payload (default 4000).",
+                        "description": "Token budget for each cluster's signature and member ids (default 4000). Verdicts, scores and locations come on top and are not counted.",
                         "default": 4000,
                     },
                 },
@@ -4542,7 +4544,7 @@ def _build_tools_list(
                     "repo": {"type": "string", "description": "Repository identifier (owner/repo or just repo name)"},
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on returned tokens (default 2048).",
+                        "description": "Token budget for the signatures in the map (default 2048). Names, paths and ranks come on top; full replies measured about 3x to 5x the budget.",
                         "default": 2048,
                     },
                     "scope": {
@@ -4630,7 +4632,7 @@ def _build_tools_list(
                     "query": {"type": "string", "description": "Natural language or identifier describing the task (max 500 chars)"},
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on returned tokens (default 4000).",
+                        "description": "Token budget for the source text of the returned symbols (default 4000). Names, paths and scores come on top; full replies measured about 2x to 3x the budget.",
                         "default": 4000,
                     },
                     "strategy": {
@@ -4676,9 +4678,8 @@ def _build_tools_list(
             description=(
                 "Gather the context for a task in one call. Classifies it as "
                 "explore/debug/refactor/extend/audit/review intent, runs the right sub-tools, "
-                "returns one source-attributed capsule under token_budget."
-            
-                " Bounded by token_budget; see intent_detected."
+                "returns one source-attributed capsule, its entries packed to fit token_budget; "
+                "see intent_detected."
             ),
             inputSchema={
                 "type": "object",
@@ -4700,7 +4701,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "End-to-end hard cap on returned tokens (default 8000).",
+                        "description": "Token budget for the capsule's entries (default 8000). Intent, stage lists and totals come on top; full replies measured about 1.2x to 1.7x the counted tokens.",
                         "default": 8000,
                     },
                     "include": {
@@ -4860,7 +4861,7 @@ def _build_tools_list(
                     },
                     "token_budget": {
                         "type": "integer",
-                        "description": "Hard cap on response payload (default 4000).",
+                        "description": "Token budget, counted at a flat 70 tokens per contract (default 4000). Full replies measured about 1.2x to 2.4x that count.",
                         "default": 4000,
                     },
                 },
@@ -8085,6 +8086,25 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("Absence-evidence record failed", exc_info=True)
 
+        # Response-level secret redaction: scrub leaked credentials before
+        # they reach the LLM context window. Every tool, the source tools
+        # included (L-423): a key hardcoded in an ordinary source file is
+        # exactly what `get_symbol_source`, `get_file_content` and
+        # `get_context_bundle` return, and exempting them left the control
+        # off on the tools most likely to read it.
+        #
+        # Runs BEFORE the receipt mint: a receipt hashes the source in the
+        # served row, and minted first it attested unmasked bytes the caller
+        # never received. The count is attached after the display filter.
+        _redact_count = 0
+        if isinstance(result, dict):
+            try:
+                from .redact import is_redaction_enabled, redact_dict
+                if is_redaction_enabled():
+                    result, _redact_count = redact_dict(result)
+            except Exception:
+                logger.debug("Secret redaction failed", exc_info=True)
+
         # Evidence receipts (#377 phase 2): opt-in per call. A receipt binds one
         # canonical subject to one snapshot and one effective operation, so a
         # file-level citation stops being indistinguishable from a symbol-level
@@ -8338,24 +8358,10 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("license notice attach failed", exc_info=True)
 
-        # Response-level secret redaction — scrub leaked credentials
-        # before they reach the LLM context window. Skipped for tools that
-        # return raw cached source (any "secret" found is the user's own
-        # checked-in code; the per-byte regex sweep is wasted latency on
-        # tools whose payloads can be hundreds of KB).
-        _SOURCE_DUMP_TOOLS = frozenset({
-            "get_file_content", "get_symbol_source", "get_context_bundle",
-        })
-        if isinstance(result, dict) and name not in _SOURCE_DUMP_TOOLS:
-            try:
-                from .redact import is_redaction_enabled, redact_dict
-                if is_redaction_enabled():
-                    result, _redact_count = redact_dict(result)
-                    if _redact_count > 0:
-                        meta = result.setdefault("_meta", {})
-                        meta["secrets_redacted"] = _redact_count
-            except Exception:
-                logger.debug("Secret redaction failed", exc_info=True)
+        # The redaction count, said after the display filter so a default
+        # install (`meta_fields: []`) still learns its answer was altered.
+        if _redact_count > 0 and isinstance(result, dict):
+            result.setdefault("_meta", {})["secrets_redacted"] = _redact_count
 
         # The tool counters' no-match count: read the marker while the answer
         # is still a dict; after encoding it is text in a format the counter
@@ -8792,8 +8798,35 @@ async def run_stdio_server():
         IndexStore(base_path=os.environ.get("CODE_INDEX_PATH")).close()
 
 
+def _unresolved_http_token_message() -> Optional[str]:
+    """The refusal text when JCODEMUNCH_HTTP_TOKEN holds an unresolved keyring reference (L-430)."""
+    from . import credentials as _creds
+
+    ref = _creds.unresolved_keyring_reference("JCODEMUNCH_HTTP_TOKEN")
+    if ref is None:
+        return None
+    return (
+        f"not starting. JCODEMUNCH_HTTP_TOKEN names a keyring entry ({ref}) that could "
+        "not be read, so there is no token to check clients against. The log says why "
+        "the lookup failed.\nStore the entry with `jcodemunch-mcp keyring set <name>`, "
+        "or set JCODEMUNCH_HTTP_TOKEN to the token itself."
+    )
+
+
+def _refuse_unresolved_http_token() -> None:
+    """Exit before an HTTP transport binds if its token is an unresolved keyring reference (L-430)."""
+    message = _unresolved_http_token_message()
+    if message is not None:
+        print(f"ERROR: {message}", file=sys.stderr)
+        sys.exit(1)
+
+
 def _make_auth_middleware():
     """Return a Starlette middleware class that checks JCODEMUNCH_HTTP_TOKEN if set."""
+    message = _unresolved_http_token_message()
+    if message is not None:
+        # Never build a token check around the reference text (L-430).
+        raise RuntimeError(message)
     token = os.environ.get("JCODEMUNCH_HTTP_TOKEN")
     if not token:
         return None
@@ -8887,6 +8920,7 @@ def _make_rate_limit_middleware():
 
 async def run_sse_server(host: str, port: int):
     """Run the MCP server with SSE transport (persistent HTTP mode)."""
+    _refuse_unresolved_http_token()
     import sys
     try:
         import uvicorn
@@ -8969,6 +9003,7 @@ async def run_sse_server(host: str, port: int):
 
 async def run_streamable_http_server(host: str, port: int):
     """Run the MCP server with streamable-http transport (persistent HTTP mode)."""
+    _refuse_unresolved_http_token()
     import sys
     import uuid
     try:
@@ -9919,7 +9954,28 @@ def _run_config(check: bool = False, init: bool = False, upgrade: bool = False) 
         except Exception:
             _kr_source = None
         _kr_label = f"keyring:{_kr_source}" if _kr_source else "env"
-        row("JCODEMUNCH_HTTP_TOKEN", green("set") if token else yellow("not set"), _kr_label)
+        try:
+            _kr_unresolved = _creds.unresolved_keyring_reference("JCODEMUNCH_HTTP_TOKEN")
+        except Exception:
+            _kr_unresolved = None
+        if _kr_unresolved is not None:
+            # L-430: the reference text is not a token, and serve refuses it.
+            row("JCODEMUNCH_HTTP_TOKEN", yellow(f"unresolved ({_kr_unresolved})"), "env")
+            try:
+                import types as _types
+
+                _st, _sh, _ = _resolve_serve_endpoint(
+                    _types.SimpleNamespace(transport=None, host=None, port=None)
+                )
+            except Exception:
+                _st, _sh = transport, _cfg.get("host", "127.0.0.1")
+            if _st in ("sse", "streamable-http"):
+                print(
+                    f"  {yellow('serve will not start')}: {_st} on {_sh} needs a "
+                    "usable JCODEMUNCH_HTTP_TOKEN"
+                )
+        else:
+            row("JCODEMUNCH_HTTP_TOKEN", green("set") if token else yellow("not set"), _kr_label)
         rate = _cfg.get("rate_limit", 0)
         rate_label = f"{rate}/min per IP" if rate != 0 else "disabled"
         row("rate_limit", rate_label, _detect_source("rate_limit", 0))
@@ -12620,6 +12676,9 @@ def main(argv: Optional[list[str]] = None):
         # config.jsonc keys are honored at serve time (V11). Applies to both the
         # watcher and non-watcher dispatch branches below.
         args.transport, args.host, args.port = _resolve_serve_endpoint(args)
+        # L-430: before anything binds, registers or starts a watcher.
+        if args.transport in ("sse", "streamable-http"):
+            _refuse_unresolved_http_token()
         runtime_identity.set_transport(args.transport)
         watcher_enabled = _get_watcher_enabled(args)
         watcher_from_cli = getattr(args, "watcher", None) is not None

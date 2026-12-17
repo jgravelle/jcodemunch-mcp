@@ -2894,7 +2894,8 @@ def generate_template() -> str:
   // When using sse or streamable-http, also set host and port.
   // "transport": "stdio",
   // "host": "127.0.0.1",
-  //   Bind address for HTTP transports. Use 0.0.0.0 for all interfaces.
+  //   Bind address for HTTP transports. 0.0.0.0 serves every interface, and
+  //   without JCODEMUNCH_HTTP_TOKEN it serves anyone who can reach it.
   // "port": 8901,
   //   Port for HTTP transports (sse, streamable-http).
   // "rate_limit": 0,

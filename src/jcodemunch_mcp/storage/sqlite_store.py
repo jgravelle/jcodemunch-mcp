@@ -40,6 +40,11 @@ from .file_sizes import ContentSizes, carry_fallback, sizes_from_content  # noqa
 # it (see `_incremental_save_locked`), and only a full save can end it.
 PROVIDERS_CUT_KEY = "providers_cut"
 
+# The `context_metadata` keys only a full `index_folder` pass computes. A delta
+# save carries each one the caller does not send (L-190, L-442); every other key
+# is provider output and is replaced. A key a full pass adds goes here.
+FULL_PASS_METADATA_KEYS = (PROVIDERS_CUT_KEY, "framework_profile", "lsp_edges", "dispatch_edges")
+
 # Repos whose JSON index already failed migration schema validation this
 # process. A stale/corrupt JSON index (e.g. a starter pack's `.pack/<id>`)
 # never becomes loadable, so every load_index / eager-migrate path retries the
@@ -3164,21 +3169,32 @@ class SQLiteIndexStore:
             if row is not None and _meta_names_other_repo({"repo": row[0]}, owner, name):
                 raise IndexIdentityConflict(f"{owner}/{name}", row[0])
 
-            # A delta re-reads some files, so it cannot end a provider cut that
-            # a full pass recorded (L-190). The caller's dict REPLACES the stored
-            # one, and `index_file` and the watcher build theirs from the active
-            # providers alone; carrying the record here covers every writer.
-            if context_metadata is not None and PROVIDERS_CUT_KEY not in context_metadata:
+            # A delta re-reads some files, so it cannot end what only a full
+            # pass computes: a provider cut (L-190), the framework profile and
+            # its entry points, the LSP call-graph edges (L-442). The caller's
+            # dict REPLACES the stored one, and every delta writer (`index_file`,
+            # the watcher, `index_folder`'s incremental passes) builds its dict
+            # from the providers that ran on the delta. So each full-pass key
+            # the caller does not send is carried from the stored dict, here,
+            # for every writer. Provider keys are still replaced: a provider
+            # that ran and found nothing must clear its stale output.
+            if context_metadata is not None and any(k not in context_metadata for k in FULL_PASS_METADATA_KEYS):
                 row = conn.execute(
                     "SELECT value FROM meta WHERE key = 'context_metadata'"
                 ).fetchone()
                 try:
-                    stored_cut = (json.loads(row["value"]) or {}).get(PROVIDERS_CUT_KEY) if row else None
+                    stored = json.loads(row["value"]) if row else {}
                 except (json.JSONDecodeError, ValueError, TypeError, AttributeError):
                     logger.debug("incremental_save: unreadable stored context_metadata", exc_info=True)
-                    stored_cut = None
-                if stored_cut:
-                    context_metadata = {**context_metadata, PROVIDERS_CUT_KEY: stored_cut}
+                    stored = {}
+                if not isinstance(stored, dict):
+                    stored = {}
+                carried = {
+                    k: stored[k] for k in FULL_PASS_METADATA_KEYS
+                    if k not in context_metadata and stored.get(k)
+                }
+                if carried:
+                    context_metadata = {**context_metadata, **carried}
 
             _bump_content_generation(conn)
 

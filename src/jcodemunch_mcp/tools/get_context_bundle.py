@@ -247,8 +247,10 @@ def get_context_bundle(
         include_callers: When True, each symbol entry gains a ``callers`` list
             of files that directly import its defining file.
         output_format: 'json' (default) or 'markdown'.
-        token_budget: Max tokens to return. When set, content is ranked and
-            trimmed to fit. Uses ``budget_strategy`` to decide what to keep.
+        token_budget: Token budget for the returned symbols' source, signatures
+            and imports. Symbols are ranked and added whole while they fit; one
+            that does not fit is left out. Names, paths, docstrings and each
+            file's import list come on top. ``budget_strategy`` sets the ranking.
         budget_strategy: How to rank/trim when token_budget is set.
             'most_relevant' (default) ranks by file centrality (import in-degree).
             'core_first' keeps the primary symbol first, ranks rest by centrality.

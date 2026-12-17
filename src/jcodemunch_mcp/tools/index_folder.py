@@ -69,6 +69,7 @@ from ..storage.index_store import (
 )
 from ..reindex_state import WatcherChange
 from ..path_map import parse_path_map, remap
+from ..exe_path import resolve_program
 
 SKIP_FILES_REGEX = re.compile("(" + "|".join(re.escape(p) for p in SKIP_FILES) + ")$")
 
@@ -1120,7 +1121,7 @@ def git_tracked_paths(root: Path, timeout: float = 20.0) -> Optional[list]:
 
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
+            [resolve_program("git"), "-C", str(root), "ls-files", "-z"],
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=timeout,
@@ -1718,6 +1719,22 @@ def _provider_cut_names(folder_path: Path) -> list[str]:
         str(s["provider"]) for s in skips
         if s.get("reason") == "budget_exceeded" and s.get("provider")
     })
+
+
+def _with_detected_profile(meta: Optional[dict], profile) -> Optional[dict]:
+    """Add the framework profile this pass detected to its context metadata.
+
+    ``incremental_save`` merges the dict over the stored metadata (L-442), so
+    a key left out keeps its stored value; this adds the profile so a framework
+    detected since the last full pass is stored too. A ``None`` profile adds
+    nothing and so keeps the stored one: ``detect_framework`` also answers
+    ``None`` when it could not read a manifest, so ``None`` is not proof the
+    framework left, and removing the profile would make its routes and pages
+    read dead.
+    """
+    if not profile:
+        return meta
+    return {**(meta or {}), **profile_to_meta(profile)}
 
 
 def _stored_provider_cut(index) -> list[str]:
@@ -4639,6 +4656,7 @@ def index_folder(
                 sorted(set(_stored_provider_cut(existing_index)) | set(_provider_cut_names(folder_path))),
                 existing_index, carry_existing=True,
             )
+            incr_context_metadata = _with_detected_profile(incr_context_metadata, _framework_profile)
 
             # ── Optional LSP enrichment (incremental path) ──
             try:

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ..checkout_boundary import separate_checkout_between
+from ..exe_path import resolve_program
 
 logger = logging.getLogger(__name__)
 
@@ -299,7 +300,7 @@ def _read_origin_url(git_root: Path) -> Optional[str]:
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
         result = subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
+            [resolve_program("git"), "config", "--get", "remote.origin.url"],
             cwd=str(git_root),
             check=False,
             capture_output=True,

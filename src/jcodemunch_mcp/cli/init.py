@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import shutil
+from ..exe_path import which as exe_which
 import subprocess
 import sys
 from pathlib import Path
@@ -208,7 +209,7 @@ class MCPClient:
 
 def _find_executable(name: str) -> Optional[str]:
     """Return path to executable or None."""
-    return shutil.which(name)
+    return exe_which(name)
 
 
 def _expand_appdata(*parts: str) -> Path:
@@ -645,7 +646,7 @@ def _claude_cli_exe() -> Optional[str]:
     every Claude Code CLI integration (status detection, add, remove) must go
     through it rather than invoking ``"claude"`` directly.
     """
-    return shutil.which("claude")
+    return exe_which("claude")
 
 
 def _configure_claude_code(*, dry_run: bool = False) -> str:

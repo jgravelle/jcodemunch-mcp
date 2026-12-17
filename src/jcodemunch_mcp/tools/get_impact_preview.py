@@ -1,7 +1,7 @@
 """get_impact_preview: transitive impact analysis for removal or rename of a symbol."""
 
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from typing import Optional
 
 from ..retrieval.verdict import symbol_not_found
@@ -97,23 +97,32 @@ def get_impact_preview(
     )
     symbol_index: dict[str, dict] = getattr(index, "_symbol_index", {})
 
-    # DFS collecting call chains.
-    # visited maps symbol_id → chain that reached it (shortest first-seen).
+    # Breadth-first walk collecting call chains (L-428).
+    # visited maps symbol_id → the chain that reached it. A queue taken from
+    # the front reaches every symbol by a shortest path first, so a symbol is
+    # never marked visited at a depth that stops its own callers from being
+    # looked up while a shorter path to it exists. Depth first did exactly
+    # that, and which callers went missing depended on the process.
     # chain = [sym_id (target), ..., caller_id]
     visited: dict[str, list[str]] = {sym_id: [sym_id]}
     affected_symbols: list[dict] = []
 
-    # Stack entries: (sym_dict, chain_up_to_this_sym)
-    stack: list[tuple[dict, list[str]]] = [(sym, [sym_id])]
+    # Queue entries: (sym_dict, chain_up_to_this_sym)
+    queue: deque[tuple[dict, list[str]]] = deque([(sym, [sym_id])])
 
-    while stack:
-        curr_sym, curr_chain = stack.pop()
+    while queue:
+        curr_sym, curr_chain = queue.popleft()
 
         if len(curr_chain) > _MAX_DEPTH:
             continue
 
         callers = find_direct_callers(
             index, store, owner, name, curr_sym, reverse_adj, symbols_by_file
+        )
+        # A fixed order, so the reply and any cut of it (L-412) are the same
+        # in every process.
+        callers = sorted(
+            callers, key=lambda c: (c.get("file") or "", c.get("line") or 0, c["id"])
         )
 
         for caller in callers:
@@ -134,7 +143,7 @@ def get_impact_preview(
 
             caller_full = symbol_index.get(cid)
             if caller_full:
-                stack.append((caller_full, new_chain))
+                queue.append((caller_full, new_chain))
 
     # Group by file
     by_file: dict[str, list[dict]] = defaultdict(list)
