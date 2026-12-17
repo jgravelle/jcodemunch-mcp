@@ -954,7 +954,10 @@ SWIFT_SPEC = LanguageSpec(
         # that fails if the branch is not there.
     },
     docstring_strategy="preceding_comment",  # /// and /* */ doc comments
-    decorator_node_type=None,
+    # (L-453, L-471) `@main`, `@IBAction`, `@objc`: an `attribute` inside the
+    # declaration's own `modifiers`, as Kotlin spells its annotations.
+    decorator_node_type="attribute",
+    decorator_container_node_type="modifiers",
     container_node_types=["class_declaration", "protocol_declaration"],
     constant_patterns=[],  # property_declaration handled via symbol_node_types
 )

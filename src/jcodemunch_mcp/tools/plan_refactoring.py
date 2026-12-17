@@ -11,6 +11,7 @@ from ..parser.imports import (
     python_star_modules,
     specifier_stem,
     wildcard_edge_filter,
+    RUST_MOD_DECL_KEY,
     written_imports,
 )
 from ..retrieval.verdict import symbol_not_found
@@ -2272,6 +2273,10 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     is_python = languages.get(sym["file"]) == "python" or sym["file"].endswith(".py")
     for imp in file_imports:
         if dead_wildcard(imp, sym["file"]):
+            continue
+        if imp.get(RUST_MOD_DECL_KEY):
+            # (L-472) `mod x;` declares a module of this file's crate; it is
+            # no `use` a moved body needs, and written as one it is wrong.
             continue
         if is_python and imp.get("names") and not _py_spec_written(content, imp.get("specifier", "")):
             # (row 52) A submodule candidate edge, never a line of the file.

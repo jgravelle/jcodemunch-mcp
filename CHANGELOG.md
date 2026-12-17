@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed - the delete check no longer certifies Swift, Groovy and Apex code the runtime calls
+
+A SwiftUI `@main` app, a UIKit `@IBAction` handler, a Groovy Spring `@RestController` or `@Scheduled` job and a Salesforce `@AuraEnabled` method are each called by a runtime that never writes the call in source. The delete check graded every one `safe_to_delete` at confidence 1.0. Swift attributes, Apex annotations and Groovy annotations were not recorded at all, and Groovy was worse: an annotation with arguments (`@GetMapping("/x")`) broke the declaration after it, so the method was missing from the index. All three now record their annotations as decorators; Groovy blanks an annotation's arguments to parse, keeps every offset, and reads the text back from the file. The entry rules name Swift's `@main`, `@IBAction`, `@IBOutlet`, `@IBSegueAction` and `@objc`, and Apex's `@AuraEnabled`, `@RemoteAction`, `@InvocableMethod`, `@InvocableVariable`, `@RestResource` and `@HttpGet`/`@HttpPost`/`@HttpPut`/`@HttpPatch`/`@HttpDelete`, each for its own language only, so the delete check reads these symbols as entry points and `find_dead_code` at symbol granularity drops them to 0.5. `find_dead_code`'s file-level listing and the blast radius still come from import edges, which none of these calls makes, so a file with no importer is still listed, as a Java or Kotlin file outside a detected framework is. Existing indexes re-parse once (parser generation 46). (L-453, L-471)
+
+### Fixed - a Rust module reached through `mod x;`, and the crate root itself, are no longer listed dead
+
+`mod pricing;` in `src/main.rs` makes `src/pricing.rs` part of the crate, and `pricing::rate()` reaches it with no `use` line. The import extractor read `use` lines only, so the file had no importer: `find_dead_code` listed it at 1.0 and its blast radius was empty. `src/main.rs` was listed dead at 1.0 as well, even when every `use` resolved, because nothing imports a crate root: Cargo builds it. A file-scope `mod x;` is now an import edge, and `src/main.rs`, `src/lib.rs`, `build.rs` and each target under `src/bin/`, `examples/`, `benches/` and `tests/` beside a `Cargo.toml` is an entry file in both dead-code tools. A `.rs` file that no `mod` declares is still reported. (L-472)
+
+### Fixed - a Scala class used through a wildcard import or from its own package has importers
+
+`import shop._`, `import shop.*` and a class used from its own package with no import at all gave Scala no edge to the class's file, so `find_dead_code` listed it dead at 1.0 and the blast radius was empty. Java and Kotlin already turn both into one edge per type name the file uses. Scala now goes through the same function, so the three languages agree on which names a wildcard stands for and that an explicit import or a local declaration shadows one (Scala's `trait` and `type` count as declarations too). Existing indexes re-parse once (parser generation 46). (L-387)
+
 ### Fixed - a JS or TS declaration of thousands of names is no longer dropped from the index
 
 One `const`, `let` or `var` declaration binding many names parsed in time that grew with the square of the count, because each name listed every declarator of its declaration to check whether it was the only one. An 8,000-name `const a0 = 0, a1 = 1, ...` ran past the per-file parse budget, and the file was skipped with every symbol in it. The check now asks the declarator's neighbors, skipping comments and parse-error nodes, so the same declaration keeps every name and the span each name records is unchanged, including when a broken declarator sits between two names. Mostly generated and bundled files have this shape. Reported by the v2 team (L-467).

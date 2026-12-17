@@ -662,6 +662,43 @@ def _go_main_program(content: str) -> bool:
     return False
 
 
+# (L-472) The places Cargo builds a crate from, relative to the package
+# directory (the one holding `Cargo.toml`). A one-file target sits directly in
+# its directory; a multi-file one is `<dir>/<name>/main.rs`.
+_CARGO_TARGET_DIRS = (("src", "bin"), ("examples",), ("benches",), ("tests",))
+
+
+def is_rust_crate_root(path: str, files) -> bool:
+    """Is `path` a file Cargo compiles as a crate root (L-472)?
+
+    Nothing imports a crate root: Cargo builds `src/main.rs`, `src/lib.rs`,
+    `build.rs` and each target under `src/bin/`, `examples/`, `benches/` and
+    `tests/`, so with no rule here `src/main.rs` read dead at 1.0. The package
+    is the NEAREST directory above `path` holding a `Cargo.toml` in `files`;
+    with no manifest the path decides nothing and the answer is False, so a
+    stray `src/main.rs` in a non-Cargo tree is still graded on its importers.
+    """
+    if not path.endswith(".rs"):
+        return False
+    parts = path.split("/")
+    for i in range(len(parts) - 1, -1, -1):
+        pkg = "/".join(parts[:i])
+        if (pkg + "/Cargo.toml" if pkg else "Cargo.toml") not in files:
+            continue
+        rel = tuple(parts[i:])
+        if rel in (("src", "main.rs"), ("src", "lib.rs"), ("build.rs",)):
+            return True
+        for target in _CARGO_TARGET_DIRS:
+            n = len(target)
+            if rel[:n] != target:
+                continue
+            tail = rel[n:]
+            if len(tail) == 1 or (len(tail) == 2 and tail[1] == "main.rs"):
+                return True
+        return False
+    return False
+
+
 def go_main_entries(index, store, owner: str, repo_name: str) -> set[str]:
     """Go files that hold the `func main` of a `package main`."""
     langs = getattr(index, "file_languages", None) or {}
