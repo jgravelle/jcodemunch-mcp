@@ -43,7 +43,7 @@ from ._entry_points import (
     package_json_entries as _package_json_entries,
     unseen_consumer,
 )
-from ._csharp_imports import csharp_file_without_import_graph
+from ._csharp_imports import WHY_NO_IMPORT_GRAPH_ANY, csharp_file_without_import_graph
 from .find_dead_code import _matches_any_pattern, go_file_outside_module_map, unmatched_patterns
 from .get_blast_radius import with_same_package_peers
 from ._runtime_discovery import discover_dynamic_packages
@@ -1596,9 +1596,9 @@ def get_dead_code_v2(
             "files": len(by_csharp),
             "symbols": sum(undecided_symbols_in[f] for f in by_csharp),
             "note": (
-                "unreachable_file was not decided for these files: C# files, whose "
-                "`using` names a namespace and not a file, so the index has no C# "
-                "import graph and whether an entry point reaches them is unknown. "
+                "unreachable_file was not decided for these C# or Razor files: "
+                f"{WHY_NO_IMPORT_GRAPH_ANY}, and whether an entry point reaches "
+                "them is unknown. "
                 "Their other signals still vote."
             ),
         }

@@ -9,7 +9,7 @@ import re
 import time
 from typing import Optional, cast
 
-from ._csharp_imports import csharp_file_without_import_graph
+from ._csharp_imports import WHY_NO_IMPORT_GRAPH_ANY, csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..parser.imports import resolve_specifier
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -646,9 +646,8 @@ def find_dead_code(
     if csharp_unknown_withheld:
         result["csharp_namespace_imports_withheld"] = csharp_unknown_withheld
         analysis_notes.append(
-            f"{csharp_unknown_withheld} C# file(s) with no static importer were withheld: a "
-            "C# `using` names a namespace, not a file, so the index has no C# import "
-            "graph (pass min_confidence=0 to see them)"
+            f"{csharp_unknown_withheld} C# or Razor file(s) with no static importer were "
+            f"withheld: {WHY_NO_IMPORT_GRAPH_ANY} (pass min_confidence=0 to see them)"
         )
     _unseen_why = {
         "build_consumed": "a .NET project file may consume them (EmbeddedResource, Page, "

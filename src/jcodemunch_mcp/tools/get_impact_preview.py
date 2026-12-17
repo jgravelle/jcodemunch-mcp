@@ -6,7 +6,7 @@ from typing import Optional
 
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
-from ._csharp_imports import csharp_file_without_import_graph
+from ._csharp_imports import WHY_NO_IMPORT_GRAPH_ANY, csharp_file_without_import_graph
 from ._utils import index_status_to_tool_error, resolve_repo
 from .get_blast_radius import _build_reverse_adjacency, _find_symbol, with_same_package_peers
 from ._call_graph import build_symbols_by_file, find_direct_callers
@@ -231,9 +231,9 @@ def get_impact_preview(
             "files_total": len(files),
             "files_truncated": len(files) > _UNSEEN_FILES_CAP,
             "note": (
-                f"{len(files)} C# file(s) in this walk, e.g. {files[0]}: a C# `using` "
-                "names a namespace, not a file, so the index has no C# import edges "
-                "and callers in other C# files may be missing. The counts here are "
+                f"{len(files)} C# or Razor file(s) in this walk, e.g. {files[0]}: "
+                f"{WHY_NO_IMPORT_GRAPH_ANY}, and callers in other files may be "
+                "missing. The counts here are "
                 "a lower bound; search for the type and member names instead."
             ),
         }
