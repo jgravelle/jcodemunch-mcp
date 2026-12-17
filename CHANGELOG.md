@@ -14,6 +14,8 @@ A SwiftUI `@main` app, a UIKit `@IBAction` handler, a Groovy Spring `@RestContro
 
 `import shop._`, `import shop.*` and a class used from its own package with no import at all gave Scala no edge to the class's file, so `find_dead_code` listed it dead at 1.0 and the blast radius was empty. Java and Kotlin already turn both into one edge per type name the file uses. Scala now goes through the same function, so the three languages agree on which names a wildcard stands for and that an explicit import or a local declaration shadows one (Scala's `trait` and `type` count as declarations too). Existing indexes re-parse once (parser generation 46). (L-387)
 
+## [1.108.556] - 2026-12-17 - a Razor page is no longer reported dead, and a large JS declaration is no longer dropped
+
 ### Fixed - a JS or TS declaration of thousands of names is no longer dropped from the index
 
 One `const`, `let` or `var` declaration binding many names parsed in time that grew with the square of the count, because each name listed every declarator of its declaration to check whether it was the only one. An 8,000-name `const a0 = 0, a1 = 1, ...` ran past the per-file parse budget, and the file was skipped with every symbol in it. The check now asks the declarator's neighbors, skipping comments and parse-error nodes, so the same declaration keeps every name and the span each name records is unchanged, including when a broken declarator sits between two names. Mostly generated and bundled files have this shape. Reported by the v2 team (L-467).
