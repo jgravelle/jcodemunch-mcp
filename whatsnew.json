@@ -1,6 +1,12 @@
 {
-  "current": "1.108.552",
+  "current": "1.108.553",
   "entries": [
+    {
+      "version": "1.108.553",
+      "date": "2026-12-17",
+      "title": "the blast radius of a C# symbol is no longer reported as nothing",
+      "summary": "get_blast_radius no longer reports a C# symbol as having no dependents at zero risk: it names the missing C# import edge and withholds the risk score, and the rename check, plan_refactoring, get_changed_symbols and the PR risk profile carry the same reason or a lower bound."
+    },
     {
       "version": "1.108.552",
       "date": "2026-12-17",
