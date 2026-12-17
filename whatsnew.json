@@ -1,6 +1,12 @@
 {
-  "current": "1.108.551",
+  "current": "1.108.552",
   "entries": [
+    {
+      "version": "1.108.552",
+      "date": "2026-12-17",
+      "title": "the dead-code tools no longer prove a C# file dead from a missing import edge",
+      "summary": "A C# file is no longer reported dead at full confidence because the index has no C# import edges: find_dead_code caps it, check_delete_safe refuses to call a C# symbol safe to delete, and get_dead_code_v2 leaves its unreachable-file signal undecided."
+    },
     {
       "version": "1.108.551",
       "date": "2026-12-17",
