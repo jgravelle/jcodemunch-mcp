@@ -2,6 +2,8 @@
 
 **An MCP server that retrieves source code by symbol, not by file, using tree-sitter AST parsing.** It uses 96.3% fewer tokens per lookup on average than grep-and-read on our 15-lookup benchmark (91.1% to 99.2% across the lookups, at pinned commits), so your agent stops spending its context window on whole files.
 
+![jCodeMunch demo: retrieve code by symbol, index once, see what breaks before you change it](https://raw.githubusercontent.com/jgravelle/jcodemunch-mcp/main/assets/demo/demo.gif)
+
 > **Real results from production, as of 2026-12-05**
 > **1.57 trillion+ tokens saved** · **591,000+ reporting installs** · **$7.87M+ in AI spend avoided** · **188,000+ kg CO₂ prevented**
 > Estimated counter figures as of 2026-12-05, not live, valued at the $5/MTok Claude Opus **input** rate. All four only grow, so read them as floors. Live at **[jcodemunch.com](https://jcodemunch.com/?utm_medium=readme&utm_campaign=jcm_readme_counter)**.
