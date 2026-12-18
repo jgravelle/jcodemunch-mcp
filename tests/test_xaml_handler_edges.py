@@ -224,7 +224,7 @@ def test_a_property_value_keeps_nothing_in_another_file_alive(wpf_repo):
     keeps every signal it fires. Its CONFIDENCE is not asserted: v2 stops
     counting a signal that fires on nearly every symbol, and in a repo this
     small, two live symbols move that line for everyone. `unreachable_file` is
-    undecided for a C# file, because the index has no C# import graph (L-456),
+    undecided for a C# file, because some C# uses leave no edge (L-456),
     so it is checked among the undecided signals: the markup value did not
     make the file reached."""
     row = _v2_rows(*wpf_repo).get("Center")

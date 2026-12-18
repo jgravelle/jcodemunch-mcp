@@ -1,8 +1,9 @@
 """Whether the index can know a file's importers, for C# (LEDGER L-456).
 
-A C# `using` names a namespace, not a file, and the index builds no edge from
-one C# file to another. So a C# file with no importer in the graph is not
-evidence that nothing uses it. The dead-code tools and the delete check read
+A C# file gets an edge to each file that declares a type it names, but some
+uses name no type: a call to an extension method, reflection, DI or assembly
+scanning, XAML and source-generated code. So a C# file with no importer in the
+graph is not evidence that nothing uses it. The dead-code tools and the delete check read
 this one predicate; it asks the language the index assigns, never an
 extension, so a new C# spelling inherits the rule.
 """
@@ -24,15 +25,16 @@ _LANGUAGES_WITHOUT_IMPORT_GRAPH = frozenset({"csharp", "razor"})
 
 
 def csharp_file_without_import_graph(path: str) -> bool:
-    """True for a C# or Razor file, whose importers the index cannot know."""
+    """True for a C# or Razor file, whose importers the index cannot all know."""
     return get_language_for_path(path or "") in _LANGUAGES_WITHOUT_IMPORT_GRAPH
 
 
 # Why a file with no importer proves nothing, per language: a refusal's reason
 # is part of the answer, so a Razor file is never told it is reached by `using`.
 _WHY_NO_IMPORT_GRAPH = {
-    "csharp": "a C# `using` names a namespace, not a file, so the index has no "
-    "C# import graph",
+    "csharp": "the index has no edge for a C# use that names no type (an "
+    "extension-method call, reflection, DI or assembly scanning, XAML, "
+    "source-generated code)",
     "razor": "a Razor component, page or view is reached by its tag, its "
     "`@page` route or its view name, never by an import, so the index has no "
     "import graph for it",
@@ -40,9 +42,10 @@ _WHY_NO_IMPORT_GRAPH = {
 
 # The same reason for a mixed set of C# and Razor files.
 WHY_NO_IMPORT_GRAPH_ANY = (
-    "a C# `using` names a namespace, not a file, and a Razor component, page "
-    "or view is reached by its tag, `@page` route or view name, so the index "
-    "has no import graph for these files"
+    "the index has no edge for a C# use that names no type (an extension-method "
+    "call, reflection, DI or assembly scanning, XAML, source-generated code), "
+    "and a Razor component, page or view is reached by its tag, `@page` route "
+    "or view name, never by an import"
 )
 
 

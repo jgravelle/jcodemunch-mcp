@@ -64,12 +64,12 @@ DATA_LANGUAGES = frozenset({"json", "yaml", "toml", "xml"})
 
 #: Languages whose import edges ``CodeIndex.__post_init__`` adds or resolves
 #: at load, beyond ``resolve_specifier``: Go module paths (L-264), Kotlin,
-#: Java and Scala top-level declarations (#1376, L-382), Racket collection paths, the PHP
+#: Java and Scala top-level declarations (#1376, L-382), Racket collection paths, C# type uses, the PHP
 #: PSR-4 map, and Rust sibling workspace crates read from `Cargo.toml`
 #: (L-367). A withheld file in one of them would miss those edges, so it
 #: keeps the cap (L-352 review round 4). A ratchet reads ``index_store.py``
 #: and fails when a load-time gate names a language missing here.
-LOAD_AUGMENTED_LANGUAGES = frozenset({"go", "kotlin", "java", "scala", "racket", "php", "rust"})
+LOAD_AUGMENTED_LANGUAGES = frozenset({"csharp", "go", "kotlin", "java", "scala", "racket", "php", "rust"})
 
 
 class CorpusAdequacy:

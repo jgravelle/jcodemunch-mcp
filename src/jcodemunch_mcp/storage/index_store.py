@@ -772,7 +772,11 @@ INDEX_VERSION = 17
 #   edge, and Scala wildcard and same-package uses are edges as Java's and
 #   Kotlin's are. Stored symbols and `files.imports` change on unchanged
 #   source, so indexes and parse caches refresh through the generation.
-PARSER_GENERATION = 46
+# 47: a C# file records a scope record (the types it declares and the type
+#   names each of them uses) beside its `using` edges, and an indented or
+#   `global` using is an edge; the record is what C# type edges are derived
+#   from. `files.imports` changes on UNCHANGED content (the generation-25 shape).
+PARSER_GENERATION = 47
 
 
 @dataclass(frozen=True)
@@ -979,6 +983,17 @@ class CodeIndex:
                 augment_jvm_declaration_edges(self.imports, self.symbols, self._source_file_set)
             except Exception:
                 logger.debug("jvm declaration edges unavailable", exc_info=True)
+        # A C# file uses a type by its simple name through its own namespace
+        # or a `using`, and a namespace is no folder, so no `using` resolves
+        # to a file. Each used type gains an edge to the files that declare
+        # it, the same ADDED-edge shape, derived from every file's scope
+        # record on every construction.
+        if self.imports and "csharp" in langs:
+            try:
+                from ..parser.imports import augment_csharp_type_edges
+                augment_csharp_type_edges(self.imports, self._source_file_set, self.symbols)
+            except Exception:
+                logger.debug("csharp type edges unavailable", exc_info=True)
         # (L-264) A Go import by module path (`github.com/gin-gonic/gin/binding`)
         # gains an edge to a file of the package it names, read through the
         # tree's `go.mod` files, the same ADDED-edge shape.

@@ -476,7 +476,7 @@ def find_dead_code(
         # The map the index built its Go edges from (L-264), never a second
         # read of `go.mod`, which can disagree with the edges it explains.
         go_unknown = reason == "zero_importers" and go_file_outside_module_map(index, f)
-        csharp_unknown = reason == "zero_importers" and csharp_file_without_import_graph(f)
+        csharp_unknown = csharp_file_without_import_graph(f)  # its dead importers are unproven too
         unseen = unseen_consumer(f, dotnet=dotnet)
         if unseen is None and reason == "all_importers_dead":
             # A codebehind whose only importer is itself unproven inherits the cap.
@@ -649,7 +649,7 @@ def find_dead_code(
     if csharp_unknown_withheld:
         result["csharp_namespace_imports_withheld"] = csharp_unknown_withheld
         analysis_notes.append(
-            f"{csharp_unknown_withheld} C# or Razor file(s) with no static importer were "
+            f"{csharp_unknown_withheld} C# or Razor file(s) with no live static importer were "
             f"withheld: {WHY_NO_IMPORT_GRAPH_ANY} (pass min_confidence=0 to see them)"
         )
     _unseen_why = {

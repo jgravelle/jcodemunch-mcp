@@ -34,8 +34,8 @@ Verdict tiers (most-permissive first):
                              an edge the index does not carry
                              (`unseen_consumer`), or a Go file no `go.mod` the index read
                              covers (`go_module_unknown`, LEDGER L-59), or
-                             any C# file, whose `using` names a namespace and
-                             gives the index no file edge
+                             any C# file, which an extension-method call or
+                             reflection reaches with no edge in the index
                              (`csharp_namespace_imports`, LEDGER L-456), so no
                              C# symbol grades `safe_to_delete`.
 
@@ -576,7 +576,7 @@ def check_delete_safe(
         not _name_reachability.name_can_appear_at_a_call_site(
             target.get("name", ""), target.get("language")
         )
-        and verdict in ("safe_to_delete", "internal_only", "test_coverage_only")
+        and verdict in ("safe_to_delete", "internal_only", "test_coverage_only", "file_import_only")
     ):
         verdict = "name_not_searchable"
         unreachable_name = {
@@ -700,14 +700,19 @@ def check_delete_safe(
             "severity": _SEVERITY_INTERNAL_REF,
         })
 
-    # The C# counterpart: a `using` names a namespace, so the index builds no
-    # C# file edge, and finding no importer is not evidence for a C# file.
+    # The C# counterpart: an extension-method call and reflection leave no
+    # edge, so finding no importer is not evidence for a C# file. Its type
+    # edges let a C# symbol reach `file_import_only`, an absence claim over
+    # importers that are a lower bound; it keeps its name, the narrower cause,
+    # as `name_not_searchable` does, and gains the gap.
     if (
         dynamic_gap is None
         and csharp_file_without_import_graph(target.get("file", ""))
-        and verdict in ("safe_to_delete", "internal_only", "test_coverage_only", "name_not_searchable")
+        and verdict in (
+            "safe_to_delete", "internal_only", "test_coverage_only", "name_not_searchable", "file_import_only",
+        )
     ):
-        if verdict != "name_not_searchable":
+        if verdict not in ("name_not_searchable", "file_import_only"):
             verdict = "dynamic_import_boundary"
         unseen_gap = True
         dynamic_gap = {

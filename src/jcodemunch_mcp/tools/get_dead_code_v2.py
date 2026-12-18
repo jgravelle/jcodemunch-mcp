@@ -1331,8 +1331,8 @@ def get_dead_code_v2(
     # (`augment_go_module_edges` adds that edge for any importer).
     go_unmapped = {f for f in source_files if go_file_outside_module_map(index, f)}
     go_loaded = _with_what_they_import(go_unmapped)
-    # The C# counterpart: a `using` names a namespace, so the index builds no
-    # C# file edge and "no entry point reaches it" is unknown for a C# file.
+    # The C# counterpart: an extension-method call and reflection leave no edge,
+    # so "no entry point reaches it" is unknown for a C# file.
     csharp_unknown = {f for f in source_files if csharp_file_without_import_graph(f)}
     csharp_loaded = _with_what_they_import(csharp_unknown)
     maybe_loaded = dynamic_loaded | unseen_loaded | go_loaded | csharp_loaded

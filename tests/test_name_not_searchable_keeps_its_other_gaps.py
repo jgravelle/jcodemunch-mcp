@@ -92,7 +92,21 @@ def test_control_an_adequate_corpus_and_no_loader_add_nothing(csharp):
     r, sp = csharp
     got = cds.check_delete_safe(r, OP, storage_path=sp)
     assert got["verdict"] == "name_not_searchable"
-    # A C# file adds its own gap (no C# import graph, L-456); the corpus and
+    # A C# file adds its own gap (uses the index cannot see, L-456); the corpus and
     # loader gates add nothing here.
-    assert _kinds(got) == ["name_not_searchable", "csharp_namespace_imports"], _kinds(got)
+    assert _kinds(got) == ["external_import", "name_not_searchable", "csharp_namespace_imports"], _kinds(got)
     assert "re-index this repo" not in _actions(got)
+
+
+def test_an_imported_file_does_not_make_an_unsearchable_name_file_import_only(tmp_path):
+    """`file_import_only` says no other file names the symbol; a search for this name cannot tell.
+
+    Not a C# rule: any language whose name the reach predicate refuses. Here a
+    Python function with a non-ASCII name in a file another file imports.
+    """
+    r, sp = _index(tmp_path, {
+        "lib.py": _UNICODE + "\n\ndef other():\n    return 2\n",
+        "main.py": "import lib\n\n\ndef main():\n    return lib.other()\n",
+    })
+    got = cds.check_delete_safe(r, "café", storage_path=sp)
+    assert got["verdict"] == "name_not_searchable", got["verdict"]

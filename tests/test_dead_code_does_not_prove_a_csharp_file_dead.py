@@ -1,10 +1,11 @@
 """The dead-code tools do not prove a C# file dead from a missing import edge.
 
-A C# `using` names a namespace, not a file, and this index builds no C# file
-edge. So every C# file reads as having no importer, and `find_dead_code`
+A C# `using` names a namespace, not a file, and the index built no C# file
+edge. So every C# file read as having no importer, and `find_dead_code`
 published `Services/PriceCalculator.cs` as `zero_importers` at confidence 1.0
 while `Program.cs` used it; `check_delete_safe` certified a C# symbol with no
-reference anywhere as `safe_to_delete` at 1.0. The same rule as an unmapped Go
+reference anywhere as `safe_to_delete` at 1.0. Type uses are edges
+now, but an extension-method call and reflection are not. The same rule as an unmapped Go
 file (L-59): the absence is unknown, so the file is capped and names
 `csharp_namespace_imports`, the delete preflight refuses, and
 `get_dead_code_v2` leaves `unreachable_file` undecided.
@@ -130,3 +131,59 @@ def test_v2_leaves_unreachable_undecided_for_a_csharp_file(tmp_path):
     # A Python file keeps its vote.
     assert "unreachable_file" in dead["lonely"]["signals"]
     assert "undecided_signals" not in dead["lonely"]
+
+
+def test_a_csharp_file_whose_importers_are_all_dead_is_not_proven_dead(tmp_path):
+    """An importer the graph calls dead may be reached by an edge it cannot see.
+
+    `Helper.cs` is imported only by `Unused.cs`, which nothing imports. Reading
+    `Unused.cs` as dead is the unproven step, so `Helper.cs`'s
+    `all_importers_dead` is unproven too and takes the same cap.
+    """
+    files = dict(
+        CS_FILES,
+        **{
+            "Services/Unused.cs": (
+                "namespace App.Services\n{\n    public static class Unused\n    {\n"
+                "        public static int Never() { return Helper.One(); }\n    }\n}\n"
+            ),
+            "Services/Helper.cs": (
+                "namespace App.Services\n{\n    public static class Helper\n    {\n"
+                "        public static int One() { return 1; }\n    }\n}\n"
+            ),
+        },
+    )
+    out, dead = _dead(*_build(tmp_path, files), min_confidence=0)
+    helper = dead["Services/Helper.cs"]
+    assert helper["reason"] == "all_importers_dead", helper
+    assert "csharp_namespace_imports" in helper.get("confidence_capped_by", []), helper
+    assert helper["confidence"] <= UNPROVEN_CEILING, helper
+
+
+def test_file_import_only_on_a_csharp_symbol_keeps_the_csharp_gap(tmp_path):
+    """A type use is an edge now, so a C# symbol can reach `file_import_only`.
+
+    That verdict is an absence claim over the importers the graph holds, and a
+    C# file's are a lower bound, so it carries the same blocker as the others.
+    """
+    from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
+    from jcodemunch_mcp.tools.search_symbols import search_symbols
+
+    files = {
+        "App.csproj": CS_FILES["App.csproj"],
+        "Lib/Calc.cs": (
+            "namespace App.Lib\n{\n    public class Calc\n    {\n"
+            "        public int Used() { return 1; }\n"
+            "        public int Spare() { return 2; }\n    }\n}\n"
+        ),
+        "Program.cs": (
+            "using App.Lib;\n\nnamespace App\n{\n    public static class Program\n    {\n"
+            "        public static int Main() { return new Calc().Used(); }\n    }\n}\n"
+        ),
+    }
+    repo, store = _build(tmp_path, files)
+    hits = search_symbols(repo=repo, query="Spare", storage_path=store)["results"]
+    sid = next(h["id"] for h in hits if h["file"] == "Lib/Calc.cs")
+    out = check_delete_safe(repo=repo, symbol=sid, storage_path=store)
+    assert out["verdict"] == "file_import_only", out
+    assert any(b["kind"] == "csharp_namespace_imports" for b in out["blockers"]), out["blockers"]
