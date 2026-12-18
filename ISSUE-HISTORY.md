@@ -3950,3 +3950,9 @@ The 1.108.553 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.554 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.554):** **the impact preview of a C# symbol says its count is a lower bound**: the impact preview names the missing C# file edge and marks its counts a lower bound (L-458, #1776). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-18, release 1.108.558)
+
+The 1.108.555 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.555):** **the delete check no longer certifies what Spring calls itself**: Spring lifecycle, messaging, bean and stereotype annotations root a JVM symbol, and a class is graded by the decorators of what it contains (L-465, L-468, #1778). Full text: `CHANGELOG.md`.
