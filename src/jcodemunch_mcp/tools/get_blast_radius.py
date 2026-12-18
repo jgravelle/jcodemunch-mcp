@@ -366,11 +366,12 @@ def blast_verdict(
 
 
 def _csharp_import_gap(sym_file: str) -> Optional[dict]:
-    """(LEDGER L-457) A C# file's importers are not in the graph at all.
+    """(LEDGER L-457) A C# file's importers are not all in the graph.
 
-    A `using` names a namespace, not a file, so the index builds no C# file
-    edge and an empty walk says nothing about who uses the file. The predicate
-    is the one the dead-code tools and the delete check read (L-456).
+    A type use is an edge to the file that declares the type, but a use that
+    names no type (an extension-method call, reflection) is none, so an empty
+    walk says nothing about who uses the file. The predicate is the one the
+    dead-code tools and the delete check read (L-456).
     """
     if not csharp_file_without_import_graph(sym_file):
         return None

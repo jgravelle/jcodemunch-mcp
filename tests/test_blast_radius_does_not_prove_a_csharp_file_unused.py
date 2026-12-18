@@ -138,7 +138,9 @@ def test_check_rename_safe_does_not_certify_a_codebehind_rename(tmp_path):
     from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
 
     repo, store, _ = _build_files(tmp_path, WEB)
-    out = check_rename_safe(repo=repo, symbol_id=_sid(repo, store, "Total", "Default.aspx.cs"), new_name="Run", storage_path=store)
+    # Not `Run`: `Other.cs` uses `DefaultPage`, a type edge, so the check reads
+    # it and refuses `Run` for its own collision before the C# gap is asked.
+    out = check_rename_safe(repo=repo, symbol_id=_sid(repo, store, "Total", "Default.aspx.cs"), new_name="Sum", storage_path=store)
     assert out["safe"] is None, out
     assert out["unresolvable"]["reason"] == "csharp_namespace_imports", out
 
@@ -155,14 +157,30 @@ def _commit_edit(root, rel, old, new):
 def test_pr_risk_withholds_the_score_for_a_csharp_only_change(tmp_path):
     from jcodemunch_mcp.tools.get_pr_risk_profile import get_pr_risk_profile
 
+    # `Program.cs`: no file imports it. `PriceCalculator.cs` has an importer
+    # now that a type use is an edge, which the next test reads.
     _repo, _store, root = _build_files(tmp_path / "a", FILES, git=True)
-    _commit_edit(root, "Services/PriceCalculator.cs", "n * 2", "n * 3")
+    _commit_edit(root, "Program.cs", "c.Total(2)", "c.Total(3)")
     store = str(tmp_path / "b")
     res = index_folder(path=str(root), identity_mode="local", use_ai_summaries=False, storage_path=store)
     out = get_pr_risk_profile(repo=res["repo"], base_ref="HEAD~1", head_ref="HEAD", storage_path=store)
     assert "error" not in out, out
     assert out["risk_score"] is None and out["risk_level"] is None, out
     assert out["unmeasurable_axes"] == ["blast_radius"], out
+
+
+def test_pr_risk_marks_a_change_to_an_imported_csharp_file_a_lower_bound(tmp_path):
+    """Its C# importers are found by type use; one that names no type is not."""
+    from jcodemunch_mcp.tools.get_pr_risk_profile import get_pr_risk_profile
+
+    _repo, _store, root = _build_files(tmp_path / "a", FILES, git=True)
+    _commit_edit(root, "Services/PriceCalculator.cs", "n * 2", "n * 3")
+    store = str(tmp_path / "b")
+    res = index_folder(path=str(root), identity_mode="local", use_ai_summaries=False, storage_path=store)
+    out = get_pr_risk_profile(repo=res["repo"], base_ref="HEAD~1", head_ref="HEAD", storage_path=store)
+    assert "error" not in out, out
+    assert out["risk_score"] is not None, out
+    assert out["risk_score_is_lower_bound"] is True, out
 
 
 def test_pr_risk_marks_a_codebehind_change_a_lower_bound(tmp_path):

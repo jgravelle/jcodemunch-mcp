@@ -239,7 +239,7 @@ def test_a_derived_edge_is_never_stored():
 
 
 # Bodies that made extraction quadratic: each repeats a construct whose scan
-# could restart over the rest of the file.
+# could restart over the rest of the file, or nests one level deeper each time.
 HOSTILE = {
     "unclosed_comment": "/* a b c d\n",
     "unclosed_raw_string": '""" x\n" y\n',
@@ -250,22 +250,96 @@ HOSTILE = {
     "open_bracket": "[A ",
     "unclosed_verbatim": '@"a',
     "dollars": "$",
+    "nested_braces": "{",
+    "nested_classes": "class C%06d { ",
+    "nested_generic_classes": "class G%06d<T%06d> { ",
 }
+
+# The smaller body is grown until it costs this much, so the ratio below is
+# read off times the clock resolves and never off a floor: a quadratic body
+# costing under a floor would pass any ratio.
+_MEASURABLE = 0.05
+# A body this large that still costs under `_MEASURABLE` is linear: a
+# quadratic one costs seconds well before it.
+_LARGEST = 8_000_000
 
 
 @pytest.mark.parametrize("shape", HOSTILE)
 def test_extraction_time_grows_with_the_file_and_not_its_square(shape):
-    def cost(size: int) -> float:
-        unit = HOSTILE[shape]
+    unit = HOSTILE[shape]
+
+    def cost(size: int, under: float = 0.0) -> float:
+        """The best of three runs, stopping at the first one under ``under``."""
         n = size // len(unit)
-        body = "namespace A;\n" + "".join(unit % i if "%" in unit else unit for i in range(n))
+        body = "namespace A;\n" + "".join(unit.replace("%06d", f"{i:06d}") for i in range(n))
         best = float("inf")
         for _ in range(3):
             start = time.perf_counter()
             _extract_csharp_imports(body)
             best = min(best, time.perf_counter() - start)
+            if best < under:
+                break
         return best
 
-    small, large = cost(30_000), cost(240_000)
-    # Eight times the text: 8x when linear, 64x when quadratic.
-    assert large < max(small, 0.005) * 24, (small, large)
+    # Small to start, so a quadratic body fails in seconds instead of minutes.
+    size = 4_000
+    small = cost(size)
+    while small < _MEASURABLE and size * 4 <= _LARGEST:
+        size *= 2
+        small = cost(size)
+    if small < _MEASURABLE:
+        return  # linear: a quadratic body this size could not cost this little
+    large = cost(size * 4, under=small * 9)
+    # Four times the text: 4x when linear, 16x when quadratic.
+    assert large < small * 9, (shape, size, small, large)
+
+
+def test_a_type_declared_in_each_branch_of_an_if_chain_is_declared_once():
+    """Only one branch of an `#if` chain is read for structure: the compiler sees one.
+
+    Read together, the two `{` of `class A` open two scopes and one `}` closes
+    one, so every later type read as nested in `A` and a use of it made no edge.
+    """
+    lib = (
+        "namespace Lib;\n"
+        "#if NET8\n"
+        "public class A {\n"
+        "#elif NET6\n"
+        "public class A : Base {\n"
+        "#else\n"
+        "public class A : Base, IOther {\n"
+        "#endif\n"
+        "}\n"
+        "public class Later { }\n"
+    )
+    use = "using Lib;\nnamespace App;\npublic class U { Later l; A a; }\n"
+    assert _edges({"Lib.cs": lib, "U.cs": use})["U.cs"] == ["Lib.cs"]
+    scope = next(e for e in _extract_csharp_imports(lib) if imports_module.CSHARP_SCOPE_KEY in e)
+    assert set(scope[imports_module.CSHARP_SCOPE_KEY]["declares"]["Lib"]) == {"A", "Later"}
+
+
+def test_a_nested_if_chain_reads_its_first_branch_inside_the_outer_one():
+    lib = (
+        "namespace Lib;\n"
+        "#if A\n"
+        "#if B\n"
+        "public class X {\n"
+        "#else\n"
+        "public class X : Y {\n"
+        "#endif\n"
+        "#else\n"
+        "public class X : Z {\n"
+        "#endif\n"
+        "}\n"
+        "public class Later { }\n"
+    )
+    use = "using Lib;\nnamespace App;\npublic class U { Later l; }\n"
+    assert _edges({"Lib.cs": lib, "U.cs": use})["U.cs"] == ["Lib.cs"]
+
+
+def test_a_use_in_a_branch_not_read_for_structure_is_still_an_edge():
+    use = (
+        "namespace App;\npublic class U {\n"
+        "#if NET8\n    int x;\n#else\n    Order o;\n#endif\n}\n"
+    )
+    assert _edges({"Order.cs": ORDER, "U.cs": "using Shop.Models;\n" + use})["U.cs"] == ["Order.cs"]

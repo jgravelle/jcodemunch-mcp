@@ -218,7 +218,6 @@ _CSHARP_NOISE = re.compile(
     r'''/\*.*?(?:\*/|\Z)|//[^\n]*|\${0,8}"""+.*?(?:"""+|\Z)|(?:\$@|@\$|@)"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*\'''',
     re.DOTALL,
 )
-_CSHARP_PREPROCESSOR = re.compile(r"""^[ \t]*#[^\n]*""", re.MULTILINE)
 # The tokens a C# file's namespace and type structure is read from, in order.
 _CSHARP_STRUCTURE = re.compile(
     r"""(?<![\w.])namespace\s+(?:global::)?([\w.]+)\s*([;{])"""
@@ -251,6 +250,42 @@ _CSHARP_HEADER = re.compile(r"""\s*(?:<([^<>(){};]{0,400})>)?([^{;]{0,2000})""")
 _CSHARP_ASSIGNED = re.compile(r"""\s*=(?![=>])""")
 # The most segments of a dotted use kept: enough for `Ns.Sub.Type.Member`.
 _CSHARP_MAX_SEGMENTS = 5
+# The most namespace and type levels `_csharp_scope` names.
+_CSHARP_MAX_NESTING = 32
+# A directive that opens, continues or closes an `#if` chain.
+_CSHARP_CONDITIONAL = re.compile(r"""[ \t]*#[ \t]*(if|elif|else|endif)\b""")
+
+
+def _csharp_without_directives(text: str) -> tuple[str, str]:
+    """``text`` with its preprocessor lines blanked, and the same with only the first branch of each ``#if`` chain.
+
+    Both keep ``text``'s length, so one offset names the same place in each.
+    The compiler sees one branch; reading the braces of every branch opens a
+    scope per branch where one closes. The first branch stands for the chain,
+    since which symbols are defined is unknown.
+    """
+    body: list[str] = []
+    structure: list[str] = []
+    active = True
+    chains: list[bool] = []  # per open `#if`: whether the text around it is read
+    for line in text.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        blank = " " * len(stripped) + line[len(stripped):]
+        if stripped.lstrip().startswith("#"):
+            directive = _CSHARP_CONDITIONAL.match(stripped)
+            word = directive.group(1) if directive else ""
+            if word == "if":
+                chains.append(active)
+            elif word in ("elif", "else") and chains:
+                active = False
+            elif word == "endif" and chains:
+                active = chains.pop()
+            body.append(blank)
+            structure.append(blank)
+            continue
+        body.append(line)
+        structure.append(line if active else blank)
+    return "".join(body), "".join(structure)
 
 # PHP: use App\Foo\Bar;  /  require/include
 _PHP_USE = re.compile(r"""^use\s+([\w\\]+)(?:\s+as\s+\w+)?\s*;""", re.MULTILINE)
@@ -1556,7 +1591,7 @@ def _extract_ruby_imports(content: str) -> list[dict]:
 CSHARP_SCOPE_KEY = "csharp_scope"
 
 
-def _csharp_scope(body: str) -> dict:
+def _csharp_scope(body: str, structure: Optional[str] = None) -> dict:
     """The namespaces a C# file declares, its types by namespace, and the type names it uses.
 
     ``body`` has comments, strings and preprocessor lines removed. A
@@ -1566,10 +1601,24 @@ def _csharp_scope(body: str) -> dict:
     a namespace member, and inside its enclosing type it shadows one of the
     same name. Uses are kept by enclosing type for that reason. A type
     parameter (``class Holder<T>``) is no use where it is in scope.
+
+    ``structure`` is ``body`` with every branch of an ``#if`` chain but the
+    first blanked, same length: braces and declarations are read from it, so
+    the two ``{`` of a type declared once per branch open one scope. Uses are
+    read from ``body``, every branch.
+
+    Each open brace keeps the namespace, enclosing type and type parameters in
+    effect inside it, so a brace costs the same at any depth. Past
+    ``_CSHARP_MAX_NESTING`` named levels a namespace or type opens a plain
+    brace: no real file nests that deep, and a name built per level would make
+    a deep file cost the square of its depth.
     """
+    if structure is None:
+        structure = body
     file_ns = ""
-    # (kind, name, type parameters) per open brace; dicts below are ordered sets.
-    stack: list[tuple[str, str, frozenset]] = []
+    # (kind, namespace, enclosing type, type parameters, named depth) per open
+    # brace, each value in effect inside it; dicts below are ordered sets.
+    stack: list[tuple[str, str, str, frozenset, int]] = []
     pending: Optional[tuple[str, frozenset]] = None
     namespaces: dict[str, None] = {}
     declares: dict[str, dict[str, None]] = {}
@@ -1580,15 +1629,27 @@ def _csharp_scope(body: str) -> dict:
     spans: list[tuple[int, str, frozenset]] = [(0, "", frozenset())]
 
     def current_ns() -> str:
-        parts = [file_ns] if file_ns else []
-        parts.extend(n for k, n, _ in stack if k == "ns")
-        return ".".join(parts)
+        return stack[-1][1] if stack else file_ns
 
     def enclosing() -> str:
-        return ".".join(n for k, n, _ in stack if k == "type")
+        return stack[-1][2] if stack else ""
 
     def params() -> frozenset:
-        return frozenset().union(*(p for _, _, p in stack))
+        return stack[-1][3] if stack else frozenset()
+
+    def depth() -> int:
+        return stack[-1][4] if stack else 0
+
+    def push(kind: str, name: str = "", own: frozenset = frozenset()) -> None:
+        ns, outer, in_scope, named = current_ns(), enclosing(), params(), depth()
+        if kind != "other" and named < _CSHARP_MAX_NESTING:
+            named += 1
+            if kind == "ns":
+                ns = f"{ns}.{name}" if ns else name
+            else:
+                outer = f"{outer}.{name}" if outer else name
+                in_scope = in_scope | own if own else in_scope
+        stack.append((kind, ns, outer, in_scope, named))
 
     def declare(name: str, is_partial: bool = False) -> None:
         outer = enclosing()
@@ -1599,7 +1660,7 @@ def _csharp_scope(body: str) -> dict:
         if is_partial:
             partial.setdefault(current_ns(), {})[name] = None
 
-    for m in _CSHARP_STRUCTURE.finditer(body):
+    for m in _CSHARP_STRUCTURE.finditer(structure):
         ns, ns_end, type_name, delegate_name, punct = m.groups()
         if ns:
             pending = None
@@ -1607,14 +1668,14 @@ def _csharp_scope(body: str) -> dict:
                 file_ns = ns
                 full = ns
             else:
-                stack.append(("ns", ns, frozenset()))
+                push("ns", ns)
                 full = current_ns()
             namespaces[full] = None
         elif type_name:
             if type_name in _CSHARP_NOT_A_TYPE:
                 continue
-            declare(type_name, body[max(0, m.start() - 24):m.start()].rstrip().endswith("partial"))
-            header = _CSHARP_HEADER.match(body, m.end())
+            declare(type_name, structure[max(0, m.start() - 24):m.start()].rstrip().endswith("partial"))
+            header = _CSHARP_HEADER.match(structure, m.end())
             own = frozenset(p.split()[-1] for p in (header.group(1) or "").split(",") if p.strip())
             pending = (type_name, own)
             spans.append((m.start(), enclosing(), params() | own))
@@ -1625,7 +1686,7 @@ def _csharp_scope(body: str) -> dict:
         elif delegate_name:
             declare(delegate_name)
         elif punct == "{":
-            stack.append(("type", *pending) if pending else ("other", "", frozenset()))
+            push("type", *pending) if pending else push("other")
             spans.append((m.end(), enclosing(), params()))
             pending = None
         elif punct == "}":
@@ -1682,7 +1743,7 @@ def _extract_csharp_imports(content: str) -> list[dict]:
     record (`CSHARP_SCOPE_KEY`) and adds an edge to each file that declares a
     type the file uses.
     """
-    body = _CSHARP_PREPROCESSOR.sub("", _CSHARP_NOISE.sub(" ", content)).replace("global::", "")
+    body, structure = _csharp_without_directives(_CSHARP_NOISE.sub(" ", content).replace("global::", ""))
     edges = []
     for m in _CSHARP_USING.finditer(body):
         is_global, is_static, alias, qualified = m.groups()
@@ -1696,7 +1757,7 @@ def _extract_csharp_imports(content: str) -> list[dict]:
         if alias:
             edge["aliases"] = {alias: parts[-1]}
         edges.append(edge)
-    scope = _csharp_scope(body)
+    scope = _csharp_scope(body, structure)
     if scope["uses"] or scope["declares"]:
         edges.append({"specifier": "", "names": [], "wildcard": "*", CSHARP_SCOPE_KEY: scope})
     return edges

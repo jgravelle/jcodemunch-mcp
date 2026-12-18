@@ -95,6 +95,10 @@ LEDGERS: frozenset[tuple[str, str]] = frozenset(
 #: `check()` green: a ledger moved here stops asking for an issue.
 NOT_LEDGERS: dict[tuple[str, str], str] = {
     (
+        "test_csharp_type_edges.py",
+        "NOT_USES",
+    ): "fixture, not a ledger: names that are no use of the type, each asserted to make no edge",
+    (
         "test_honored_aliases_are_not_reported_ignored.py",
         "NOT_HONORED_WHEN_UNDECLARED",
     ): "deliberate: render_diagram's open_in_viewer is declared only while the viewer setting is on, and does nothing while it is off",

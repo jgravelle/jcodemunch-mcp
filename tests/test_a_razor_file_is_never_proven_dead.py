@@ -95,7 +95,8 @@ def test_each_language_is_given_its_own_reason():
 
     assert "`@page` route" in why_no_import_graph("Pages/Index.razor")
     assert "`@page` route" in why_no_import_graph("Views/Home/Index.cshtml")
-    assert "`using`" in why_no_import_graph("Services/Price.cs")
+    assert "extension-method call" in why_no_import_graph("Services/Price.cs")
+    assert "`@page` route" not in why_no_import_graph("Services/Price.cs")
 
 
 def test_the_predicate_reads_the_language_not_the_extension():
