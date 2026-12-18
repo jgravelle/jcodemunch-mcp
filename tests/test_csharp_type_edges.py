@@ -12,6 +12,7 @@ hides a dead file and invents a dependency, and nothing shows that it happened.
 
 from __future__ import annotations
 
+import gc
 import time
 
 import pytest
@@ -262,6 +263,13 @@ _MEASURABLE = 0.05
 # A body this large that still costs under `_MEASURABLE` is linear: a
 # quadratic one costs seconds well before it.
 _LARGEST = 8_000_000
+# The larger body is this many times the smaller: 8x the cost when linear,
+# 64x when quadratic. The limit sits between them with a wide margin on both
+# sides, because under the full suite's load one time can be several times
+# another for the same work (CI measured 12.7x for a 4x growth that runs
+# linear on its own).
+_GROWTH = 8
+_LIMIT = 24
 
 
 @pytest.mark.parametrize("shape", HOSTILE)
@@ -269,29 +277,41 @@ def test_extraction_time_grows_with_the_file_and_not_its_square(shape):
     unit = HOSTILE[shape]
 
     def cost(size: int, under: float = 0.0) -> float:
-        """The best of three runs, stopping at the first one under ``under``."""
+        """The best of three runs, stopping at the first one under ``under``.
+
+        The collector is off while timing: under the full suite the heap is
+        large, and a full collection set off by the walk's allocations costs
+        the size of that heap, not of the file, so more text could trigger
+        more of them and read as superlinear.
+        """
         n = size // len(unit)
         body = "namespace A;\n" + "".join(unit.replace("%06d", f"{i:06d}") for i in range(n))
         best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            _extract_csharp_imports(body)
-            best = min(best, time.perf_counter() - start)
-            if best < under:
-                break
+        enabled = gc.isenabled()
+        gc.collect()
+        gc.disable()
+        try:
+            for _ in range(3):
+                start = time.perf_counter()
+                _extract_csharp_imports(body)
+                best = min(best, time.perf_counter() - start)
+                if best < under:
+                    break
+        finally:
+            if enabled:
+                gc.enable()
         return best
 
     # Small to start, so a quadratic body fails in seconds instead of minutes.
     size = 4_000
     small = cost(size)
-    while small < _MEASURABLE and size * 4 <= _LARGEST:
+    while small < _MEASURABLE and size * _GROWTH <= _LARGEST:
         size *= 2
         small = cost(size)
     if small < _MEASURABLE:
         return  # linear: a quadratic body this size could not cost this little
-    large = cost(size * 4, under=small * 9)
-    # Four times the text: 4x when linear, 16x when quadratic.
-    assert large < small * 9, (shape, size, small, large)
+    large = cost(size * _GROWTH, under=small * _LIMIT)
+    assert large < small * _LIMIT, (shape, size, small, large)
 
 
 def test_a_type_declared_in_each_branch_of_an_if_chain_is_declared_once():
