@@ -86,6 +86,58 @@ ENTRY_POINT_DECORATOR_RE = re.compile(
     re.IGNORECASE,
 )
 
+# What a JVM framework calls itself, with no caller in the code (L-465):
+# Spring's `@Scheduled` jobs, message and event listeners, lifecycle hooks,
+# bean factories, exception handlers, and the classes it instantiates
+# (stereotypes, configuration, controller advice, the Boot application).
+# ⚠ Read ONLY for JVM-language symbols: the same capitalized names mean
+# something else elsewhere (Angular creates a `@Component` only when a module,
+# route or template references it, so an unused one is dead). Case-sensitive,
+# and `\b` keeps `@BeanParam` and `@ComponentScan` out. An optional package
+# qualifier covers `@org.springframework...Bean`.
+JVM_FRAMEWORK_DECORATOR_RE = re.compile(
+    r"@(?:[A-Za-z_]\w*\.)*"
+    r"(?:Scheduled|KafkaListener|RabbitListener|JmsListener|EventListener"
+    r"|PostConstruct|PreDestroy|Bean|ExceptionHandler"
+    r"|Component|Service|Repository|Configuration"
+    r"|ControllerAdvice|RestControllerAdvice|SpringBootApplication)\b"
+)
+
+_JVM_LANGUAGES = frozenset({"java", "kotlin", "scala", "groovy"})
+
+# (L-453, L-471) What the Apple and Salesforce runtimes call with no caller in
+# the repository. Swift: the app's `@main` type, and the methods and outlets a
+# storyboard or nib binds (`@IBAction`, `@IBOutlet`) or a selector reaches
+# (`@objc`). Exact spelling, as Swift is case-sensitive; `@objcMembers` and
+# `@IBDesignable` are not entry points. Apex: Lightning (`@AuraEnabled`),
+# Visualforce (`@RemoteAction`), Flow (`@InvocableMethod`/`@InvocableVariable`)
+# and the REST service annotations. Apex names are case-insensitive.
+SWIFT_RUNTIME_DECORATOR_RE = re.compile(r"@(?:main|IBAction|IBOutlet|IBSegueAction|objc)(?![\w$])")
+APEX_RUNTIME_DECORATOR_RE = re.compile(
+    r"@(?:AuraEnabled|RemoteAction|InvocableMethod|InvocableVariable|RestResource"
+    r"|Http(?:Get|Post|Put|Patch|Delete))\b",
+    re.IGNORECASE,
+)
+
+
+def is_entry_point_decorator(decorator, language=None) -> bool:
+    """THE entry-point decorator rule every reader asks (L-465).
+
+    The shared pattern for every language, plus the JVM framework names for a
+    JVM-language symbol and the runtime attributes of Swift and Apex. `language` is the symbol's own `language` field; an
+    unknown language gets the shared pattern only.
+    """
+    text = str(decorator)
+    if ENTRY_POINT_DECORATOR_RE.search(text):
+        return True
+    if language in _JVM_LANGUAGES:
+        return bool(JVM_FRAMEWORK_DECORATOR_RE.search(text))
+    if language == "swift":
+        return bool(SWIFT_RUNTIME_DECORATOR_RE.match(text.lstrip()))
+    if language == "apex":
+        return bool(APEX_RUNTIME_DECORATOR_RE.match(text.lstrip()))
+    return False
+
 
 # ---------------------------------------------------------------------------
 # Dependency detection

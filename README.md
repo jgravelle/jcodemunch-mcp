@@ -209,9 +209,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
-- **[v1.108.552](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.552)** (2026-12-17) — the dead-code tools no longer prove a C# file dead from a missing import edge
-- **[v1.108.551](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.551)** (2026-12-17) — Java, Kotlin, PHP, Scala and Dart annotations are recorded as decorators
-- **[v1.108.550](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.550)** (2026-12-17) — the delete check no longer calls a framework's route handler safe to delete
+- **[v1.108.557](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.557)** (2026-12-17) — the delete check no longer certifies what the Swift, Groovy or Apex runtime calls
+- **[v1.108.556](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.556)** (2026-12-17) — a Razor page is no longer reported dead, and a large JS declaration is no longer dropped
+- **[v1.108.555](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.555)** (2026-12-17) — the delete check no longer certifies what Spring calls itself
 <!-- WHATSNEW:END -->
 
 ---
@@ -382,6 +382,7 @@ Both keys change what the parser emits for *unchanged* files, so a change to eit
 | [HEADLESS.md](HEADLESS.md) | Using jCodeMunch with `claude -p` |
 | [AGENT_HOOKS.md](AGENT_HOOKS.md) | Agent hooks and prompt policies |
 | [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md) | Supported languages and parsing details |
+| [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) | v1 limitations: known parser gaps we decided not to fix in v1 |
 | [SECURITY.md](SECURITY.md) | Security controls, data movement, background behavior |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common issues and fixes |
 | [CHANGELOG.md](CHANGELOG.md) · [ROADMAP.md](ROADMAP.md) | Release history and what's next |

@@ -1,6 +1,36 @@
 {
-  "current": "1.108.552",
+  "current": "1.108.557",
   "entries": [
+    {
+      "version": "1.108.557",
+      "date": "2026-12-17",
+      "title": "the delete check no longer certifies what the Swift, Groovy or Apex runtime calls",
+      "summary": "check_delete_safe no longer grades Swift @main/@IBAction, Groovy Spring or Apex @AuraEnabled code safe to delete, a Rust module reached through mod x; and its crate root are no longer listed dead, and Scala wildcard and same-package uses link to their files."
+    },
+    {
+      "version": "1.108.556",
+      "date": "2026-12-17",
+      "title": "a Razor page is no longer reported dead, and a large JS declaration is no longer dropped",
+      "summary": "Razor components, pages and views are no longer proved unused by the dead-code tools or the delete check, a JS or TS declaration binding thousands of names keeps every name, and a Kotlin annotation misread as an expression stays on its function."
+    },
+    {
+      "version": "1.108.555",
+      "date": "2026-12-17",
+      "title": "the delete check no longer certifies what Spring calls itself",
+      "summary": "check_delete_safe no longer grades a Spring @Scheduled job, listener, lifecycle hook, @Bean factory or stereotype class safe to delete, and a class holding a route handler is no longer certifiable on its own decorators."
+    },
+    {
+      "version": "1.108.554",
+      "date": "2026-12-17",
+      "title": "the impact preview of a C# symbol says its count is a lower bound",
+      "summary": "get_impact_preview no longer reports zero affected files for a C# symbol with nothing saying why: it names the missing C# import edge, marks its counts a lower bound and lists the C# files whose callers may be missing."
+    },
+    {
+      "version": "1.108.553",
+      "date": "2026-12-17",
+      "title": "the blast radius of a C# symbol is no longer reported as nothing",
+      "summary": "get_blast_radius no longer reports a C# symbol as having no dependents at zero risk: it names the missing C# import edge and withholds the risk score, and the rename check, plan_refactoring, get_changed_symbols and the PR risk profile carry the same reason or a lower bound."
+    },
     {
       "version": "1.108.552",
       "date": "2026-12-17",

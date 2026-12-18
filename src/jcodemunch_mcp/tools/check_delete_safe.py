@@ -68,7 +68,7 @@ from ._entry_points import (
     has_dotnet_evidence,
     unseen_consumer,
 )
-from ..parser.context._route_utils import ENTRY_POINT_DECORATOR_RE
+from ..parser.context._route_utils import is_entry_point_decorator
 from ._stop_rule import build_stop_rule
 from ._test_paths import is_test_file as _is_test_file  # noqa: F401  (the one rule, LEDGER L-101)
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -113,18 +113,72 @@ def _resolve_target(index, symbol: str) -> Optional[dict]:
     return candidates[0]
 
 
-def _detect_entry_point(target: dict) -> Optional[str]:
-    """Return the matched entry-point indicator if target looks like one."""
+def _decorator_entry_point(target: dict, *, shared_rule_only: bool = False) -> Optional[str]:
+    """The first of the symbol's own decorators that marks an entry point.
+
+    `shared_rule_only` reads only the rule the dead-code tools root on. The
+    member walk passes it: this tool's own word list (`on`, `event`, `app`,
+    `view`, ...) also matches inside annotation ARGUMENTS such as
+    `@JsonProperty("on")` or `@Value("${app.name}")`, which is a loose guess
+    about the symbol itself and a false root for the class that holds it.
+    """
     decorators = target.get("decorators") or []
     if isinstance(decorators, str):
         decorators = [decorators]
+    lang = target.get("language")
     for dec in decorators:
         dec_str = str(dec) if not isinstance(dec, dict) else (dec.get("name") or "")
+        if not dec_str:
+            continue
         # The shared rule the dead-code tools root on (Spring's `@GetMapping`,
-        # `@RestController`) as well as this tool's own word list, so a
-        # decorator one tool roots is never deletable by the other (L-448).
-        if dec_str and (_ENTRY_DECORATOR_RE.search(dec_str) or ENTRY_POINT_DECORATOR_RE.search(dec_str)):
+        # `@RestController`, the JVM framework names) as well as this tool's
+        # own word list, so a decorator one tool roots is never deletable by
+        # the other (L-448).
+        if is_entry_point_decorator(dec_str, lang) or (
+            not shared_rule_only and _ENTRY_DECORATOR_RE.search(dec_str)
+        ):
             return f"decorator:{dec_str}"
+    return None
+
+
+def _member_entry_point(target: dict, index) -> Optional[str]:
+    """A decorated entry point among the symbols the target CONTAINS (L-468).
+
+    Deleting a class deletes its methods. A class with no annotation of its
+    own that holds a `@GetMapping` handler was graded on the class alone, so
+    the verdict certified deleting a live handler with it. Members are found
+    by their `parent` id, nested classes included. Only a member's
+    decorators count, and only under the shared rule: never the name
+    heuristic (a `run` method) and never this tool's loose word list.
+    """
+    target_id = target.get("id")
+    if not target_id:
+        return None
+    children: dict[str, list[dict]] = {}
+    for sym in index.symbols:
+        parent = sym.get("parent")
+        if parent:
+            children.setdefault(parent, []).append(sym)
+    stack = list(children.get(target_id, ()))
+    seen: set[str] = set()
+    while stack:
+        sym = stack.pop()
+        sid = sym.get("id") or ""
+        if sid in seen:
+            continue
+        seen.add(sid)
+        hit = _decorator_entry_point(sym, shared_rule_only=True)
+        if hit:
+            return f"member:{sym.get('name')} {hit}"
+        stack.extend(children.get(sid, ()))
+    return None
+
+
+def _detect_entry_point(target: dict) -> Optional[str]:
+    """Return the matched entry-point indicator if target looks like one."""
+    hit = _decorator_entry_point(target)
+    if hit:
+        return hit
     # __main__ / main heuristics
     name = (target.get("name") or "").lower()
     if name in {"main", "__main__", "run", "serve", "cli", "app"}:
@@ -142,7 +196,7 @@ def _entry_point_signal(target: dict, index, store, owner: str, name: str) -> Op
     ``safe_to_delete``. Both delete paths (this tool and the deletion
     investigator) ask here.
     """
-    own = _detect_entry_point(target)
+    own = _detect_entry_point(target) or _member_entry_point(target, index)
     if own:
         return own
     declared = declared_entry_point(index, store, owner, name, target.get("file") or "")
@@ -618,7 +672,10 @@ def check_delete_safe(
     # could not be mapped to directories, so finding no importer is not
     # evidence. `find_dead_code` caps the same file through the same rule;
     # capping the report alone would leave this tool certifying the delete.
-    from ._csharp_imports import csharp_file_without_import_graph  # noqa: PLC0415
+    from ._csharp_imports import (  # noqa: PLC0415
+        csharp_file_without_import_graph,
+        why_no_import_graph,
+    )
     from .find_dead_code import go_file_outside_module_map  # noqa: PLC0415
 
     if (
@@ -644,22 +701,27 @@ def check_delete_safe(
         })
 
     # The C# counterpart: an extension-method call and reflection leave no
-    # edge, so finding no importer is not evidence for a C# file.
+    # edge, so finding no importer is not evidence for a C# file. Its type
+    # edges let a C# symbol reach `file_import_only`, an absence claim over
+    # importers that are a lower bound; it keeps its name, the narrower cause,
+    # as `name_not_searchable` does, and gains the gap.
     if (
         dynamic_gap is None
         and csharp_file_without_import_graph(target.get("file", ""))
-        and verdict in ("safe_to_delete", "internal_only", "test_coverage_only", "name_not_searchable")
+        and verdict in (
+            "safe_to_delete", "internal_only", "test_coverage_only", "name_not_searchable", "file_import_only",
+        )
     ):
-        if verdict != "name_not_searchable":
+        if verdict not in ("name_not_searchable", "file_import_only"):
             verdict = "dynamic_import_boundary"
         unseen_gap = True
         dynamic_gap = {
             "action": "search the project for the type and member names by hand, "
             "including views and reflection",
             "why": (
-                f"{target.get('file', '')} is a C# file: the index has no edge for an "
-                "extension-method call or reflection, so finding no importer is not "
-                "evidence that nothing uses it"
+                f"{target.get('file', '')}: "
+                f"{why_no_import_graph(target.get('file', ''))}, and finding no "
+                "importer is not evidence that nothing uses it"
             ),
         }
         blockers.append({

@@ -39,17 +39,18 @@ from ._entry_points import (
     entry_point_spec,
     has_dotnet_evidence,
     is_host_invoked,
+    is_rust_crate_root,
     go_main_entries,
     package_json_entries as _package_json_entries,
     unseen_consumer,
 )
-from ._csharp_imports import csharp_file_without_import_graph
+from ._csharp_imports import WHY_NO_IMPORT_GRAPH_ANY, csharp_file_without_import_graph
 from .find_dead_code import _matches_any_pattern, go_file_outside_module_map, unmatched_patterns
 from .get_blast_radius import with_same_package_peers
 from ._runtime_discovery import discover_dynamic_packages
 from ._dynamic_boundary import FILES_CAP, DynamicBoundary
 from ._test_paths import is_test_file as _is_test_file  # noqa: F401  (the one rule, LEDGER L-101)
-from ..parser.context._route_utils import ENTRY_POINT_DECORATOR_RE
+from ..parser.context._route_utils import is_entry_point_decorator
 
 
 # ---------------------------------------------------------------------------
@@ -1259,6 +1260,9 @@ def get_dead_code_v2(
     fw_entries = {f for f in index.source_files if fw_spec.matches(f)}
     declared_entries |= fw_entries
     declared_entries |= {f for f in index.source_files if is_host_invoked(f)}
+    # (L-472) A Rust crate root is built by Cargo; nothing imports it.
+    _all_files = set(index.source_files)
+    declared_entries |= {f for f in index.source_files if is_rust_crate_root(f, _all_files)}
 
     # (e) runtime-discovered packages (#569). Fixed at BOTH call sites rather
     # than only the reported one: signal 1 here is `unreachable_file`, computed
@@ -1451,7 +1455,7 @@ def get_dead_code_v2(
         # applied in pass 2, on what gets returned.
 
         # Skip symbols with entry-point decorators
-        if any(ENTRY_POINT_DECORATOR_RE.search(str(d)) for d in (sym.get("decorators") or [])):
+        if any(is_entry_point_decorator(d, sym.get("language")) for d in (sym.get("decorators") or [])):
             continue
 
         signals: list[str] = []
@@ -1596,9 +1600,9 @@ def get_dead_code_v2(
             "files": len(by_csharp),
             "symbols": sum(undecided_symbols_in[f] for f in by_csharp),
             "note": (
-                "unreachable_file was not decided for these files: C# files and "
-                "what they import. The index has no edge for an extension-method call "
-                "or reflection, so whether an entry point reaches them is unknown. "
+                "unreachable_file was not decided for these C# or Razor files: "
+                f"{WHY_NO_IMPORT_GRAPH_ANY}, and whether an entry point reaches "
+                "them is unknown. "
                 "Their other signals still vote."
             ),
         }
@@ -1786,7 +1790,7 @@ def _call_graph_only_dead_code(
         if file_pattern and not path_glob.matches(sym_file, file_pattern):
             continue
         # Skip entry-point decorated symbols (Flask routes, click commands etc.)
-        if any(ENTRY_POINT_DECORATOR_RE.search(str(d))
+        if any(is_entry_point_decorator(d, sym.get("language"))
                for d in (sym.get("decorators") or [])):
             continue
         total_analysed += 1

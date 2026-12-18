@@ -158,6 +158,21 @@ _JVM_DECLARED_TYPE = re.compile(
 # `crate::tax::rate`). A block comment longer than 1000 characters is not
 # matched, and that statement makes no edge, as before.
 _RUST_COMMENT = re.compile(r"""//[^\n]*|/\*(?:[^*]|\*(?!/)){0,1000}\*/""")
+# (L-472) `mod pricing;` at file scope declares that `pricing.rs` (or
+# `pricing/mod.rs`) beside this module is part of the crate; `pricing::rate()`
+# then reaches it with no `use` line, so before this the file had no importer
+# and read dead at 1.0. Only an UNINDENTED declaration counts: an indented one
+# sits in an inline `mod x { ... }` and names a directory below it, the same
+# rule as an indented `self::` path. Comments are blanked to spaces first, so
+# a declaration inside one is indented and skipped. A declaration under a
+# `#[path = "..."]` attribute names its file by the attribute, not the name,
+# so it makes no edge (a `y.rs` beside it is another file). Raw strings are
+# not blanked: a column-0 `mod x;` inside `r#"..."#` is read, which errs
+# toward keeping a file live.
+_RUST_MOD_DECL = re.compile(r"""^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+(?:r#)?(\w+)[ \t]*;""", re.MULTILINE)
+# The key that marks an edge as a `mod x;` declaration rather than a `use`:
+# a consumer that writes `use` lines back (`plan_refactoring`) skips it.
+RUST_MOD_DECL_KEY = "mod_decl"
 _RUST_USE = re.compile(
     r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+"""
     r"""((?:(?!(?<!\w)use\b)[\w::{},\s*]|(?=(//[^\n]*))\3|(?=(/\*(?:[^*]|\*(?!/)){0,1000}\*/))\4)+)\s*;""",
@@ -1240,7 +1255,12 @@ def _extract_java_imports(content: str, language: str) -> list[dict]:
     return edges
 
 
-def _jvm_wildcard_edges(content: str, explicit: list[dict], own_package: Optional[str] = None) -> list[dict]:
+def _jvm_wildcard_edges(
+    content: str,
+    explicit: list[dict],
+    own_package: Optional[str] = None,
+    wildcard_packages: Optional[list[str]] = None,
+) -> list[dict]:
     """(#1375) The edges a wildcard import stands for.
 
     ``import static a.b.C.*`` is an edge to ``a.b.C``, the class whose members
@@ -1261,12 +1281,23 @@ def _jvm_wildcard_edges(content: str, explicit: list[dict], own_package: Optiona
     consumer that drops a dead wildcard edge drops these the same way. Only
     capitalised type names are read; a Kotlin top-level function used from
     the same package is not an edge.
+
+    (L-387) Scala reads its own import syntax (`a.b._`, `a.b.*`,
+    `a.b.{_}`) and passes the packages as `wildcard_packages`; the names and
+    the shadowing rule are this function's, so the three languages cannot
+    disagree about which names a wildcard stands for.
     """
-    found = list(_JAVA_WILDCARD_IMPORT.finditer(content))
-    if not found and not own_package:
+    if wildcard_packages is None:
+        found = list(_JAVA_WILDCARD_IMPORT.finditer(content))
+    else:
+        found = []
+    if not found and not own_package and not wildcard_packages:
         return []
     edges: list[dict] = []
     packages: list[str] = []
+    for pkg in wildcard_packages or ():
+        if pkg not in packages:
+            packages.append(pkg)
     for m in found:
         if m.group(1):
             edges.append({"specifier": m.group(2), "names": []})
@@ -1361,6 +1392,27 @@ def _rust_join(prefix: str, path: str) -> str:
     return f"{prefix}::{path}" if path else prefix
 
 
+def _rust_has_path_attribute(scan: str, start: int) -> bool:
+    """Is the item at `start` under a `#[path = ...]` attribute (L-472)?
+
+    The attributes are read back over the lines above it that hold only
+    attributes, and a `#[path` on the same line before the item counts too.
+    """
+    line_start = scan.rfind("\n", 0, start) + 1
+    if "#[path" in scan[line_start:start].replace(" ", ""):
+        return True
+    end = line_start - 1
+    while end > 0:
+        begin = scan.rfind("\n", 0, end) + 1
+        line = scan[begin:end].strip()
+        if not line.startswith("#["):
+            return False
+        if line.replace(" ", "").startswith("#[path"):
+            return True
+        end = begin - 1
+    return False
+
+
 def _extract_rust_imports(content: str) -> list[dict]:
     # (L-362) One edge per distinct path. Keying on the first segment kept a
     # file's first `use crate::...` and dropped every later one, so a function
@@ -1448,6 +1500,15 @@ def _extract_rust_imports(content: str) -> list[dict]:
     for m in _RUST_USE.finditer(content):
         indented = bool(m.group(1))
         tree("", re.sub(r"\s+", " ", _RUST_COMMENT.sub(" ", m.group(2))).strip())
+    indented = False
+    scan = _RUST_COMMENT.sub(lambda c: re.sub(r"[^\n]", " ", c.group(0)), content)
+    for m in _RUST_MOD_DECL.finditer(scan):
+        if _rust_has_path_attribute(scan, m.start()):
+            continue
+        spec = "self::" + m.group(1)
+        if spec not in by_spec:
+            emit(spec)
+            by_spec[spec][RUST_MOD_DECL_KEY] = True
     return edges
 
 
@@ -1895,16 +1956,59 @@ def _scala_clause(content: str, raw: str, selector: Optional[str], end: int) -> 
     return edge, end
 
 
+# (L-387) A Scala declaration that shadows a wildcard name: Java's set plus
+# `trait` and `type`, which only Scala spells.
+_SCALA_DECLARED_TYPE = re.compile(r"""(?<![\w.:$])(?:trait|type)[ \t]+([A-Z][A-Za-z0-9_]*)""")
+
+
+def _scala_wildcard_package(edge: dict, star: bool, selector: Optional[str]) -> Optional[str]:
+    """The package a Scala import clause brings in whole, or None (L-387).
+
+    `a.b._` (Scala 2) is recorded with the specifier `a.b._`, `a.b.*`
+    (Scala 3) is a path ending in `.` with a `*` after it (`star`; an
+    unclosed `a.b.{C,` also ends in `.` and is no wildcard), and `a.b.{C, _}` has `_` or `*` among the selectors. A `given` selector
+    imports instances, not types.
+    """
+    spec = edge["specifier"]
+    if selector is not None:
+        items = {s.strip() for s in selector.split(",")}
+        return spec if items & {"_", "*"} else None
+    if spec.endswith("._"):
+        return spec[:-2]
+    if star:
+        return spec
+    return None
+
+
 def _extract_scala_imports(content: str) -> list[dict]:
     edges = []
+    original = content
     content = _scala_code_only(content)
+    packages: list[str] = []
+
+    def take(edge, m):
+        edges.append(edge)
+        star = m.group(1).endswith(".") and m.group(2) is None and content.startswith("*", m.end())
+        pkg = _scala_wildcard_package(edge, star, m.group(2))
+        if pkg and pkg not in packages:
+            packages.append(pkg)
+
     for m in _SCALA_IMPORT.finditer(content):
         edge, end = _scala_clause(content, m.group(1), m.group(2), m.end())
-        edges.append(edge)
+        take(edge, m)
         # (L-383) Every further clause on the line: `import a.b.C, c.d.E`.
         while (nxt := _SCALA_NEXT_CLAUSE.match(content, end)) is not None:
             edge, end = _scala_clause(content, nxt.group(1), nxt.group(2), nxt.end())
-            edges.append(edge)
+            take(edge, nxt)
+    # (L-387) The wildcard and same-package edges Java and Kotlin already
+    # had (#1375, #1377). Chained `package a` / `package b` clauses make one
+    # package, `a.b`. The raw `a.b._` edge above is kept: it resolves to
+    # nothing, as before, and a reader of written lines still sees it.
+    body = _JVM_NOISE.sub(" ", original)
+    own = [m.group(1).replace("`", "") for m in _JVM_PACKAGE.finditer(body)]
+    own_package = ".".join(own) if own else None
+    declared = [{"names": _SCALA_DECLARED_TYPE.findall(body)}]
+    edges.extend(_jvm_wildcard_edges(original, edges + declared, own_package, packages))
     return edges
 
 

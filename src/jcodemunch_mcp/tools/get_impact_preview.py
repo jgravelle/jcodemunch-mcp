@@ -6,6 +6,7 @@ from typing import Optional
 
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
+from ._csharp_imports import WHY_NO_IMPORT_GRAPH_ANY, csharp_file_without_import_graph
 from ._utils import index_status_to_tool_error, resolve_repo
 from .get_blast_radius import _build_reverse_adjacency, _find_symbol, with_same_package_peers
 from ._call_graph import build_symbols_by_file, find_direct_callers
@@ -13,6 +14,8 @@ from .decision_context import resolve_decision_context
 
 # Max traversal depth to bound compute on pathological graphs
 _MAX_DEPTH = 5
+# (L-458) C# files named in `affected_files_unresolvable`; the rest are counted.
+_UNSEEN_FILES_CAP = 20
 
 
 def get_impact_preview(
@@ -46,6 +49,10 @@ def get_impact_preview(
           - affected_by_file: affected symbols grouped by file path
           - call_chains: list of {symbol_id, chain} where chain is
             [target_id, ..., caller_id] showing the path
+          - affected_files_unresolvable: present when the walk reached a C#
+            file, whose callers in other C# files the index cannot see
+            (reason, lower_bound, files capped at _UNSEEN_FILES_CAP, files_total,
+            files_truncated); the counts above are then a lower bound
           - _meta
     """
     start = time.perf_counter()
@@ -110,11 +117,17 @@ def get_impact_preview(
     # Queue entries: (sym_dict, chain_up_to_this_sym)
     queue: deque[tuple[dict, list[str]]] = deque([(sym, [sym_id])])
 
+    # (L-458) C# files whose callers the walk looked for: the index has no C#
+    # import edges, so a caller in another C# file is invisible to it.
+    csharp_unseen: set[str] = set()
+
     while queue:
         curr_sym, curr_chain = queue.popleft()
 
         if len(curr_chain) > _MAX_DEPTH:
             continue
+        if csharp_file_without_import_graph(curr_sym.get("file", "")):
+            csharp_unseen.add(curr_sym.get("file", ""))
 
         callers = find_direct_callers(
             index, store, owner, name, curr_sym, reverse_adj, symbols_by_file
@@ -208,6 +221,22 @@ def get_impact_preview(
             "tip": tip,
         },
     }
+
+    if csharp_unseen:
+        files = sorted(csharp_unseen)
+        result["affected_files_unresolvable"] = {
+            "reason": "csharp_namespace_imports",
+            "lower_bound": True,
+            "files": files[:_UNSEEN_FILES_CAP],
+            "files_total": len(files),
+            "files_truncated": len(files) > _UNSEEN_FILES_CAP,
+            "note": (
+                f"{len(files)} C# or Razor file(s) in this walk, e.g. {files[0]}: "
+                f"{WHY_NO_IMPORT_GRAPH_ANY}, and callers in other files may be "
+                "missing. The counts here are "
+                "a lower bound; search for the type and member names instead."
+            ),
+        }
 
     # Surface decision context (read-only git archaeology) only on request — the
     # focal symbol's file first, then the impacted files. Additive: absent the

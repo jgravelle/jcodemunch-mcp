@@ -9,15 +9,16 @@ import re
 import time
 from typing import Optional, cast
 
-from ._csharp_imports import csharp_file_without_import_graph
+from ._csharp_imports import WHY_NO_IMPORT_GRAPH_ANY, csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..parser.imports import resolve_specifier
 from ._utils import index_status_to_tool_error, resolve_repo
-from ..parser.context._route_utils import ENTRY_POINT_DECORATOR_RE
+from ..parser.context._route_utils import is_entry_point_decorator
 from ._entry_points import (
     entry_point_spec,
     has_dotnet_evidence,
     is_host_invoked,
+    is_rust_crate_root,
     go_main_entries,
     package_json_entries as _package_json_entries,
     unseen_consumer,
@@ -181,10 +182,8 @@ def _live_go_packages(index, rev: dict[str, list[str]], live_roots: set[str]) ->
 
 
 def _has_entry_point_decorator(sym: dict) -> bool:
-    for dec in sym.get("decorators") or []:
-        if ENTRY_POINT_DECORATOR_RE.search(str(dec)):
-            return True
-    return False
+    lang = sym.get("language")
+    return any(is_entry_point_decorator(dec, lang) for dec in sym.get("decorators") or [])
 
 
 def _build_reverse_adjacency(
@@ -266,8 +265,12 @@ def find_dead_code(
     fw_spec = entry_point_spec(index)
     live_roots: set[str] = set()
     host_invoked_count = 0
+    all_files = set(index.source_files)
     for f in index.source_files:
         if _is_entry_point_filename(f):
+            live_roots.add(f)
+        elif is_rust_crate_root(f, all_files):
+            # (L-472) Cargo builds it; nothing imports it.
             live_roots.add(f)
         elif is_host_invoked(f):
             live_roots.add(f)
@@ -646,9 +649,8 @@ def find_dead_code(
     if csharp_unknown_withheld:
         result["csharp_namespace_imports_withheld"] = csharp_unknown_withheld
         analysis_notes.append(
-            f"{csharp_unknown_withheld} C# file(s) with no live static importer were "
-            "withheld: the index has no edge for an extension-method call or reflection "
-            "(pass min_confidence=0 to see them)"
+            f"{csharp_unknown_withheld} C# or Razor file(s) with no live static importer were "
+            f"withheld: {WHY_NO_IMPORT_GRAPH_ANY} (pass min_confidence=0 to see them)"
         )
     _unseen_why = {
         "build_consumed": "a .NET project file may consume them (EmbeddedResource, Page, "

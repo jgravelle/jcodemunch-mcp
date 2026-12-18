@@ -33,6 +33,7 @@ import sqlite3
 import time
 from typing import Optional
 
+from ._csharp_imports import csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..storage.generation import connect_readonly
 from ..parser.imports import resolve_specifier
@@ -303,6 +304,12 @@ def get_pr_risk_profile(
             importers = rev_adj.get(f, [])
             for importer in importers:
                 blast_files.add(importer)
+            if importers and f in code_files and csharp_file_without_import_graph(f):
+                # (L-457) Markup importers were counted, and the C# files that
+                # use it are not in the graph: the axis is a lower bound, and
+                # unmeasured when every importer is inside the diff.
+                probed.append(f)
+                blast_unresolvable.append(f)
             if importers or f not in code_files:
                 continue
             # This metric counts importers OUTSIDE the diff (changed files are
