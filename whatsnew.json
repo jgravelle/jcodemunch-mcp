@@ -1,6 +1,12 @@
 {
-  "current": "1.108.557",
+  "current": "1.108.558",
   "entries": [
+    {
+      "version": "1.108.558",
+      "date": "2026-12-18",
+      "title": "a C# file's importers are in the import graph",
+      "summary": "A C# type use now resolves to the file that declares it, the way the compiler looks it up, so find_importers, get_blast_radius, check_rename_safe and the cycle and coupling axes see C# files. Every index is re-parsed on its next run. Contributed by @whakomatic."
+    },
     {
       "version": "1.108.557",
       "date": "2026-12-17",
