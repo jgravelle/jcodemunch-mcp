@@ -1,0 +1,34 @@
+{
+  "id": "jcodemunch",
+  "name": "jCodeMunch",
+  "description": "Dark theme taken from jcodemunch.com: near-black blue background #0F1318, panel #171C23, light grey text #E7EAEF, amber accent #E9A23B; headings in Space Grotesk, as on the site",
+  "colors": {
+    "bg": "#0F1318",
+    "surface": "#171C23",
+    "text": "#E7EAEF",
+    "muted": "#7E9CC0",
+    "accent": "#E9A23B",
+    "accentText": "#0F1318",
+    "accentInk": "#E9A23B",
+    "border": "#2D3540"
+  },
+  "fonts": {
+    "display": "\"Space Grotesk\", \"PingFang TC\", \"Noto Sans TC\", sans-serif",
+    "body": "\"Space Grotesk\", system-ui, \"PingFang TC\", \"Noto Sans TC\", sans-serif",
+    "mono": "\"JetBrains Mono\", Menlo, \"PingFang TC\", monospace"
+  },
+  "fontUrl": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap",
+  "radius": 16,
+  "shadow": "0 12px 32px rgb(0 0 0 / 0.35)",
+  "motion": {
+    "enter": "rise",
+    "heading": "blur",
+    "duration": 0.4,
+    "transition": "cut"
+  },
+  "decor": "halo",
+  "mark": "ink",
+  "align": "left",
+  "progress": false,
+  "caption": "plain"
+}

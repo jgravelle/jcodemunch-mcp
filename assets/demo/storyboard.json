@@ -1,0 +1,66 @@
+{
+ "title": "jCodeMunch MCP",
+ "cut": "fast-tour",
+ "aspect": "16:9",
+ "url": "jcodemunch.com",
+ "scenes": [
+  {
+   "shot": "hook",
+   "heading": "Retrieve code by symbol,\n**not by file.**",
+   "beats": 3
+  },
+  {
+   "shot": "intro",
+   "kicker": "MCP server · tree-sitter",
+   "heading": "jCodeMunch",
+   "image": "hero.png",
+   "to": "TIKTOKEN-MEASURED · 15 TASKS · 3 REPOS",
+   "beats": 4,
+   "from": "jCodeMunch"
+  },
+  {
+   "shot": "stat",
+   "value": "96.3%",
+   "start": 96.3,
+   "heading": "fewer tokens per lookup on average, **than grep-and-read on our 15-lookup benchmark**",
+   "beats": 7
+  },
+  {
+   "shot": "feature",
+   "heading": "Index once.\n**Query cheaply.**",
+   "image": "home-full.png",
+   "to": "Index Once",
+   "beats": 4,
+   "from": "How jCodeMunch Indexes Code and Retrieves Exact Symbols"
+  },
+  {
+   "shot": "content",
+   "heading": "See what breaks\n**before you change it.**",
+   "image": "home-full.png",
+   "to": "Impact Analysis Before Refactoring",
+   "beats": 4
+  },
+  {
+   "shot": "stat",
+   "value": "81",
+   "start": 81,
+   "heading": "languages parsed with tree-sitter",
+   "beats": 4
+  },
+  {
+   "shot": "cta",
+   "heading": "Works with Claude Code,\n**Cursor, Codex.**",
+   "image": "home-full.png",
+   "to": "Claude Code",
+   "beats": 5,
+   "from": "Pricing"
+  },
+  {
+   "shot": "outro",
+   "kicker": "Symbol-level code retrieval",
+   "heading": "jCodeMunch",
+   "url": "jcodemunch.com",
+   "beats": 5
+  }
+ ]
+}

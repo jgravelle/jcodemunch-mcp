@@ -10,6 +10,8 @@ Works with **Claude Code**, **Cursor**, **VS Code**, **Codex CLI**, **Windsurf**
 
 [**Install now**](#install) · [**Quickstart**](QUICKSTART.md) · [**See the evidence**](#evidence) · [**Pricing**](https://jcodemunch.com/?utm_medium=readme&utm_campaign=jcm_readme_top#pricing)
 
+![jCodeMunch demo: retrieve code by symbol, index once, see what breaks before you change it](https://raw.githubusercontent.com/jgravelle/jcodemunch-mcp/main/assets/demo/demo.gif)
+
 [![PyPI version](https://img.shields.io/pypi/v/jcodemunch-mcp)](https://pypi.org/project/jcodemunch-mcp/)
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/jcodemunch-mcp)](https://pypi.org/project/jcodemunch-mcp/)
 ![License](https://img.shields.io/badge/license-dual--use-blue)
