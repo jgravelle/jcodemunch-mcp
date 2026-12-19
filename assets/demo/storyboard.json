@@ -22,7 +22,7 @@
    "shot": "stat",
    "value": "96.3%",
    "start": 96.3,
-   "heading": "fewer tokens per lookup on average, **than grep-and-read on a 15-lookup benchmark**",
+   "heading": "fewer tokens per lookup on average, **than grep-and-read on our 15-lookup benchmark**",
    "beats": 7
   },
   {
