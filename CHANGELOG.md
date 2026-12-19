@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.108.559] - 2026-12-19 - the delete check no longer certifies Spring AOP advice or JAX-RS resources
+
+### Fixed - the delete check no longer certifies Spring AOP advice or JAX-RS resources
+
+An aspect's advice is called by the weaver and a JAX-RS resource method by the runtime, and neither call is written in source. In a Java project with no callers, the delete check graded each `@Around`, `@Before`, `@After`, `@AfterReturning` and `@AfterThrowing` method `safe_to_delete` at confidence 1.0, and so did an `@Aspect` class with no `@Component`, a `@Path` resource class holding its handlers, and a `@HEAD` or `@OPTIONS` method. `find_dead_code` listed every one, and every resource method, as dead at 1.0. Deleting one compiles, and silently drops a cross-cutting behavior or a live endpoint. The annotations were recorded; the entry-point rule did not know the names. `@GET`, `@POST` and `@DELETE` methods read `entry_point` only through a loose word list the class check and the dead-code tools do not read. The Java framework rule now names `@Aspect`, `@Pointcut`, the five advice annotations and the JAX-RS `@GET`, `@POST`, `@PUT`, `@DELETE`, `@HEAD`, `@OPTIONS`, `@PATCH` and `@Path`, case-sensitive and for JVM languages only, so JUnit's `@BeforeEach` and JAX-RS's `@PathParam` stay out. The delete check, its check of a class's members and both dead-code tools read it, so these symbols read `entry_point` and `find_dead_code` drops them to 0.5. The rule is read when a tool runs, so no index needs re-parsing. A test method still reads `safe_to_delete`, because only the test runner calls it; that is listed as a v1 limitation (L-475). (L-474)
+
+
 ## [1.108.558] - 2026-12-18 - a C# file's importers are in the import graph
 
 ### Fixed - a C# type use is an import edge to the file that declares it

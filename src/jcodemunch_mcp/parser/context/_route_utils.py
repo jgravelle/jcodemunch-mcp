@@ -95,12 +95,18 @@ ENTRY_POINT_DECORATOR_RE = re.compile(
 # route or template references it, so an unused one is dead). Case-sensitive,
 # and `\b` keeps `@BeanParam` and `@ComponentScan` out. An optional package
 # qualifier covers `@org.springframework...Bean`.
+# (L-474) Also the AspectJ / Spring AOP names (the aspect, its pointcuts and
+# its advice, which the weaver calls) and the JAX-RS resource names (the
+# resource and its HTTP-method handlers, which the runtime calls). `\b` keeps
+# JUnit's `@BeforeEach`/`@AfterEach` and JAX-RS's `@PathParam` out.
 JVM_FRAMEWORK_DECORATOR_RE = re.compile(
     r"@(?:[A-Za-z_]\w*\.)*"
     r"(?:Scheduled|KafkaListener|RabbitListener|JmsListener|EventListener"
     r"|PostConstruct|PreDestroy|Bean|ExceptionHandler"
     r"|Component|Service|Repository|Configuration"
-    r"|ControllerAdvice|RestControllerAdvice|SpringBootApplication)\b"
+    r"|ControllerAdvice|RestControllerAdvice|SpringBootApplication"
+    r"|Aspect|Pointcut|Around|Before|After|AfterReturning|AfterThrowing"
+    r"|GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH|Path)\b"
 )
 
 _JVM_LANGUAGES = frozenset({"java", "kotlin", "scala", "groovy"})
