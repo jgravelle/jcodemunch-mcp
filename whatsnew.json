@@ -1,6 +1,12 @@
 {
-  "current": "1.108.558",
+  "current": "1.108.559",
   "entries": [
+    {
+      "version": "1.108.559",
+      "date": "2026-12-19",
+      "title": "the delete check no longer certifies Spring AOP advice or JAX-RS resources",
+      "summary": "Spring AOP advice (@Around, @Before, @After and the rest), @Aspect classes and JAX-RS resources (@Path, @GET, @HEAD and the rest) now read as entry points, so check_delete_safe no longer grades them safe_to_delete and find_dead_code no longer lists them dead at 1.0."
+    },
     {
       "version": "1.108.558",
       "date": "2026-12-18",

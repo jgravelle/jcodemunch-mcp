@@ -135,6 +135,7 @@ These change a reported number or message, not which symbols exist.
 - **L-333.** A signature's name lookup stops at the signature's last line. This holds for every parser today.
 - **L-400.** `get_extraction_candidates` counts more Python call shapes than its documentation says, so it can count a file that never uses the function.
 - **L-447.** After a framework is removed from a project, its entry-point rules apply until the next full index. This can only hide dead code, never report live code as dead.
+- **L-475.** A test method has no caller in your code, because the test runner calls it. A JUnit `@Test` or `@BeforeEach` method and a pytest `test_` function read `safe_to_delete` at 0.85 when nothing else uses them. Deleting one breaks no build and no running code; it removes a test.
 
 ## Reporting a new one
 
