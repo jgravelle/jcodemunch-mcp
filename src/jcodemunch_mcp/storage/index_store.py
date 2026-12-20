@@ -776,7 +776,13 @@ INDEX_VERSION = 17
 #   names each of them uses) beside its `using` edges, and an indented or
 #   `global` using is an edge; the record is what C# type edges are derived
 #   from. `files.imports` changes on UNCHANGED content (the generation-25 shape).
-PARSER_GENERATION = 47
+# 48 (L-477): a Groovy script's calls (`println f(x)`, `def r = f(x)`,
+#   `assert f(x)`, `println(f(x))`, `A.f()`) are no longer indexed as
+#   definitions of `f`, a class field initialized by a call is a field, not a
+#   method, and every Groovy symbol ends at its own text instead of the next
+#   line's start. Stored symbols change on unchanged source, so indexes and
+#   parse caches refresh through the generation.
+PARSER_GENERATION = 48
 
 
 @dataclass(frozen=True)

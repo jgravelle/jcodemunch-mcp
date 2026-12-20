@@ -3962,3 +3962,9 @@ The 1.108.555 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.556 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.556):** **a Razor page is no longer reported dead, and a large JS declaration is no longer dropped**: the C# no-import-graph rule covers `.razor` and `.cshtml` files with its own reason, a many-name declaration parses in linear time, and a misread Kotlin annotation is kept (L-460, L-462, L-467, #1780). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-20, release 1.108.560)
+
+The 1.108.557 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.557):** **the delete check no longer certifies what the Swift, Groovy or Apex runtime calls**: runtime entry annotations in three more languages, Rust `mod` edges and crate roots, Scala wildcard edges (#1783). Full text: `CHANGELOG.md`.

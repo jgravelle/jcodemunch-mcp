@@ -104,6 +104,7 @@ What the rest can cost you is completeness. You cannot ask the delete check abou
 - **L-392.** Racket collection imports carry no marker that they were derived, so a `plan_refactoring` move can treat one as an import the file wrote.
 - **L-453, L-471.** Swift, Groovy and Apex code that only the runtime calls (a Swift `@main` type or `@IBAction` handler, a Groovy `@RestController`, an Apex `@AuraEnabled` method) is read as an entry point by the delete check. A decorated file with no importer can still be listed dead at 1.0 by `find_dead_code`; the delete check still blocks the code the runtime calls.
 - **L-464.** A few attribute positions are not recorded: PHP properties and constants, Dart fields, a GDScript annotation on the same line as `func`, and Scala constructors. A decorator search does not find them.
+- **L-478.** Groovy: a Gradle `task copy(type: Copy) { }` is indexed as a function `copy`, so you see an extra symbol. A constructor, and the members of a class written on one line, are not indexed. The delete check still finds a call to a real `copy()` inside a task's body.
 
 ### Templates (Razor, Web Forms, EJS, Astro, dbt, Vue, Svelte)
 
@@ -125,6 +126,7 @@ These change a reported number or message, not which symbols exist.
 ## Speed
 
 - **L-119.** A Racket file nested 12,500 parentheses deep is not parsed. It is named in the index warnings.
+- **L-476.** A Go `const ( ... )` block with thousands of names parses slowly, in time that grows with the square of the count. One of about 8,000 names can pass the parse budget, and the file is skipped. Its text is still searched, so no delete or dead-code answer goes wrong, but its own constants are missing from search and outlines. The skip is named in the index warnings, and `JCODEMUNCH_PARSE_BUDGET_SECONDS` raises the limit.
 - **L-151.** A first index is slower than it was before 1.108.320. We recovered part of the difference and have not found the cause of the rest.
 - **L-210.** Looking for `tsconfig.json` files does not skip virtual environments, which costs time on large trees.
 

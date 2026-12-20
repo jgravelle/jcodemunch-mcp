@@ -15278,11 +15278,57 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                 found.append((node.children.index(name_node), name))
         return found
 
+    def _own_end(node):
+        """The last child that is not the line break ending the command (L-477).
+
+        A `command` owns the newline after it, so its end point is the next
+        line's start: every symbol ended one line late, and a call on that line
+        fell inside the symbol's span, where the delete check reads it as the
+        symbol's own text.
+        """
+        for child in reversed(node.children):
+            parse_budget.checkpoint()
+            if source[child.start_byte:child.end_byte].strip():
+                return child
+        return node
+
+    def _has_body(node) -> bool:
+        """Does this command carry a `{ ... }` body (L-477)?"""
+        for child in node.children:
+            parse_budget.checkpoint()
+            if child.type == "block" and any(c.type == "{" for c in child.children):
+                return True
+        return False
+
+    def _is_bare_body(node) -> bool:
+        """A command that is only a `{ ... }` block: a body on its own line."""
+        if node is None or node.type != "command":
+            return False
+        kids = [c for c in node.children if source[c.start_byte:c.end_byte].strip()]
+        if len(kids) != 1 or kids[0].type != "block":
+            return False
+        # The grammar can open the block with a zero-width node.
+        opened = [c for c in kids[0].children if c.end_byte > c.start_byte]
+        return bool(opened) and opened[0].type == "{"
+
+    def _span(start_node, end_node) -> dict:
+        end = _own_end(end_node)
+        return dict(
+            line=start_node.start_point[0] + 1,
+            end_line=end.end_point[0] + 1,
+            byte_offset=start_node.start_byte,
+            byte_length=end.end_byte - start_node.start_byte,
+            content_hash=compute_content_hash(source_bytes[start_node.start_byte:end.end_byte]),
+        )
+
     def _walk_commands(nodes, parent: Optional[Symbol] = None) -> None:
         """Walk a list of sibling nodes looking for command patterns."""
         # L-453: an annotation on its own line is its own `command`, so it is
         # held until the declaration that follows it.
         pending: list[str] = []
+        nodes = list(nodes)
+        commands = [n for n in nodes if n.type == "command"]
+        following = {id(a): b for a, b in zip(commands, commands[1:])}
         for node in nodes:
             parse_budget.checkpoint()
             if node.type != "command":
@@ -15323,11 +15369,7 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                         language="groovy",
                         signature=f"{first_kw} {class_name}",
                         docstring="",
-                        line=node.start_point[0] + 1,
-                        end_line=node.end_point[0] + 1,
-                        byte_offset=node.start_byte,
-                        byte_length=node.end_byte - node.start_byte,
-                        content_hash=compute_content_hash(source_bytes[node.start_byte:node.end_byte]),
+                        **_span(node, node),
                         parent=owner_id,
                         decorators=decorators,
                     )
@@ -15349,6 +15391,29 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                 parse_budget.checkpoint()
                 method_name = _func_name_in_unit(unit)
                 if method_name:
+                    # L-477: the grammar spells a call `f(x)` exactly as it
+                    # spells a declaration's name, so a script's `println
+                    # f(x)`, `def r = f(x)` and `assert f(x)` were each
+                    # indexed as a definition of `f`, and the real `f` read
+                    # safe to delete. A name after `=` is a value, at any
+                    # level (a field's initializer included). At script level
+                    # a declaration also needs a type, `def` or modifier
+                    # before the name and a `{ ... }` body, on its own line or
+                    # the next; a class body holds no statements, so its
+                    # bodyless interface methods stay declarations.
+                    anchor = unit if unit in node.children else block
+                    before = node.children[:node.children.index(anchor)]
+                    if any(c.type == "operators" for c in before):
+                        continue
+                    end_node = node
+                    if parent is None:
+                        if not any(c.type == "unit" for c in before):
+                            continue
+                        if not _has_body(node):
+                            nxt = following.get(id(node))
+                            if not _is_bare_body(nxt):
+                                continue
+                            end_node = nxt
                     qualified, owner_id = _member_of(parent, method_name)
                     kind = "method" if parent is not None else "function"
                     # Build a readable signature from source
@@ -15363,11 +15428,7 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                         language="groovy",
                         signature=sig,
                         docstring="",
-                        line=node.start_point[0] + 1,
-                        end_line=node.end_point[0] + 1,
-                        byte_offset=node.start_byte,
-                        byte_length=node.end_byte - node.start_byte,
-                        content_hash=compute_content_hash(source_bytes[node.start_byte:node.end_byte]),
+                        **_span(node, end_node),
                         parent=owner_id,
                         decorators=decorators,
                     )
@@ -15414,11 +15475,7 @@ def _parse_groovy_symbols(source_bytes: bytes, filename: str) -> list[Symbol]:
                     language="groovy",
                     signature=signature or field_name,
                     docstring="",
-                    line=node.start_point[0] + 1,
-                    end_line=node.end_point[0] + 1,
-                    byte_offset=node.start_byte,
-                    byte_length=node.end_byte - node.start_byte,
-                    content_hash=compute_content_hash(source_bytes[node.start_byte:node.end_byte]),
+                    **_span(node, node),
                     parent=owner_id,
                     decorators=decorators,
                 ))

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [1.108.560] - 2026-12-20 - a Groovy script's calls are no longer read as definitions
+
+### Fixed - a Groovy script's calls are no longer read as definitions
+
+tree-sitter-groovy spells a call `f(x)` the same way it spells the name in a declaration, and the method rule asked for nothing more. So in a Groovy script, `println f(x)`, `println f()`, `def r = f(x)`, `assert f(x)`, `println(f(x))` and `Helper.f()` were each indexed as one more definition of `f`, and the delete check graded the real `f` `safe_to_delete` at 1.0 with its callers in plain sight. A class field set by a call (`def total = compute()`) was indexed as a second method `compute`, and the field was missing. Every Groovy symbol also ended one line late, because the grammar gives each statement the line break after it, so a use on the line right after a class or method sat inside that symbol's own span, where the delete check does not look: a script class used only on the next line read `safe_to_delete` too.
+
+A name after `=` is now a value at any level. At script level a declaration needs a type, `def` or modifier before its name and a `{ ... }` body, on the same line or the next; a class body holds no statements, so an interface's bodyless methods stay declarations. Every Groovy symbol ends at its own last token. Annotated methods (L-453), `throws` clauses and typed and generic return types index as before. Stored Groovy symbols change on unchanged files, so `PARSER_GENERATION` moves to 48 and every existing index re-parses in full on its next load. Of the 27 new tests, 23 fail on 1.108.559 (`tests/test_a_groovy_script_call_is_not_a_definition.py`). A Gradle `task copy(type: Copy) { }` is still indexed as a function `copy`; the delete check still sees a call to a real `copy()` inside it (L-478).
+
+### Documented - a Go `const ( ... )` block with thousands of names is slow to parse
+
+A grouped Go `const` block parses in time that grows with the square of its name count, so one with about 8,000 names passes the 20 s parse budget and the file is skipped. No delete or dead-code answer goes wrong: the skipped file's text is still scanned. `KNOWN-LIMITATIONS.md` says so (L-476).
+
 ## [1.108.559] - 2026-12-19 - the delete check no longer certifies Spring AOP advice or JAX-RS resources
 
 ### Fixed - the delete check no longer certifies Spring AOP advice or JAX-RS resources
