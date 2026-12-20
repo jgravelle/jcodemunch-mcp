@@ -1,6 +1,12 @@
 {
-  "current": "1.108.559",
+  "current": "1.108.560",
   "entries": [
+    {
+      "version": "1.108.560",
+      "date": "2026-12-20",
+      "title": "a Groovy script's calls are no longer read as definitions",
+      "summary": "In a Groovy script, println f(x), def r = f(x), assert f(x) and similar calls are no longer indexed as definitions of f, so check_delete_safe no longer grades a called function safe_to_delete. Groovy symbols end at their own text, and existing indexes re-parse once."
+    },
     {
       "version": "1.108.559",
       "date": "2026-12-19",
