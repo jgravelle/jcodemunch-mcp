@@ -1,5 +1,18 @@
 {
   "schema": "jcm-harness-audit-allowlist/v1",
   "note": "Each entry: id (advisory), reason, expires (YYYY-MM-DD). An expired entry counts again. Prefer bumping the dependency.",
-  "allow": []
+  "allow": [
+    {
+      "id": "GHSA-rr9w-vmjp-9cg9",
+      "package": "pillow",
+      "reason": "pillow 13.0.0 is the latest release and no fixed version exists. The advisory is in ImageMath; pillow arrives only with the groq-explain extra, which uses Image, ImageDraw and ImageFont and never ImageMath. Remove when a fixed pillow ships (#1792).",
+      "expires": "2027-01-22"
+    },
+    {
+      "id": "GHSA-p9cj-vqc4-6qf6",
+      "package": "transformers",
+      "reason": "The advisory is in the transformers serve command, which jcodemunch never runs; transformers arrives only through sentence-transformers in the semantic extra. The fix (5.25.0) needs Python 3.11 or later, and the lock does not resolve to it while Python 3.10 is supported. Remove when the lock can move to a fixed version (#1792).",
+      "expires": "2027-01-22"
+    }
+  ]
 }
