@@ -68,7 +68,7 @@ from ._entry_points import (
     has_dotnet_evidence,
     unseen_consumer,
 )
-from ..parser.context._route_utils import is_entry_point_decorator
+from ..parser.context._route_utils import _JVM_LANGUAGES, is_entry_point_decorator, is_jvm_override
 from ._stop_rule import build_stop_rule
 from ._test_paths import is_test_file as _is_test_file  # noqa: F401  (the one rule, LEDGER L-101)
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -113,7 +113,9 @@ def _resolve_target(index, symbol: str) -> Optional[dict]:
     return candidates[0]
 
 
-def _decorator_entry_point(target: dict, *, shared_rule_only: bool = False) -> Optional[str]:
+def _decorator_entry_point(
+    target: dict, *, shared_rule_only: bool = False, include_override: bool = True,
+) -> Optional[str]:
     """The first of the symbol's own decorators that marks an entry point.
 
     `shared_rule_only` reads only the rule the dead-code tools root on. The
@@ -121,6 +123,8 @@ def _decorator_entry_point(target: dict, *, shared_rule_only: bool = False) -> O
     `view`, ...) also matches inside annotation ARGUMENTS such as
     `@JsonProperty("on")` or `@Value("${app.name}")`, which is a loose guess
     about the symbol itself and a false root for the class that holds it.
+    The member walk also passes `include_override=False` (L-480): an override
+    roots its own method, never the class that holds it.
     """
     decorators = target.get("decorators") or []
     if isinstance(decorators, str):
@@ -129,6 +133,10 @@ def _decorator_entry_point(target: dict, *, shared_rule_only: bool = False) -> O
     for dec in decorators:
         dec_str = str(dec) if not isinstance(dec, dict) else (dec.get("name") or "")
         if not dec_str:
+            continue
+        if is_jvm_override(dec_str, lang):
+            if include_override:
+                return f"override:{dec_str}"
             continue
         # The shared rule the dead-code tools root on (Spring's `@GetMapping`,
         # `@RestController`, the JVM framework names) as well as this tool's
@@ -167,11 +175,32 @@ def _member_entry_point(target: dict, index) -> Optional[str]:
         if sid in seen:
             continue
         seen.add(sid)
-        hit = _decorator_entry_point(sym, shared_rule_only=True)
+        hit = _decorator_entry_point(sym, shared_rule_only=True, include_override=False)
         if hit:
             return f"member:{sym.get('name')} {hit}"
         stack.extend(children.get(sid, ()))
     return None
+
+
+def _constructor_entry_point(target: dict, index) -> Optional[str]:
+    """A JVM constructor is graded on the class it builds (L-480).
+
+    Spring creates a `@Controller` or `@Component` itself and injects through
+    its constructor, so the constructor has no caller in the repository while
+    the class is live. The constructor carries the class's own indicator, or
+    the indicator of a member the class holds.
+    """
+    if target.get("language") not in _JVM_LANGUAGES:
+        return None
+    parent_id = target.get("parent")
+    get_symbol = getattr(index, "get_symbol", None)
+    if not parent_id or get_symbol is None:
+        return None
+    parent = get_symbol(parent_id)
+    if not parent or parent.get("name") != target.get("name"):
+        return None
+    hit = _detect_entry_point(parent) or _member_entry_point(parent, index)
+    return f"constructor_of:{parent.get('name')} {hit}" if hit else None
 
 
 def _detect_entry_point(target: dict) -> Optional[str]:
@@ -196,7 +225,11 @@ def _entry_point_signal(target: dict, index, store, owner: str, name: str) -> Op
     ``safe_to_delete``. Both delete paths (this tool and the deletion
     investigator) ask here.
     """
-    own = _detect_entry_point(target) or _member_entry_point(target, index)
+    own = (
+        _detect_entry_point(target)
+        or _member_entry_point(target, index)
+        or _constructor_entry_point(target, index)
+    )
     if own:
         return own
     declared = declared_entry_point(index, store, owner, name, target.get("file") or "")
@@ -883,7 +916,11 @@ def check_delete_safe(
             "Investigate why static analysis missed the callers."
         ),
         "entry_point": (
-            f"Entry-point indicator ({entry_signal}) — invoked externally by framework/CLI/protocol. "
+            f"Overrides a supertype method ({entry_signal}): callers reach it through the "
+            "supertype, which may be a library type this index does not hold. Never delete "
+            "it on the absence of callers; check what the supertype requires."
+            if (entry_signal or "").startswith("override:")
+            else f"Entry-point indicator ({entry_signal}) — invoked externally by framework/CLI/protocol. "
             "Never delete blindly; verify routing config."
         ),
     }
