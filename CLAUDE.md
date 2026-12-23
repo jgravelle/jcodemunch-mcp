@@ -149,7 +149,7 @@ src/jcodemunch_mcp/
   groq/
   parser/
     complexity.py      # cyclomatic / max_nesting / param_count from body TEXT, no AST. ⚠⚠ **`max_nesting` is `max(bracket_channel, indent_channel)` and BOTH are required.** Brackets alone cannot see Python control flow — `if`/`for`/`while` open a block with a colon and contribute NO bracket depth, so the field reported the deepest EXPRESSION under the same name (`index_folder`: brackets 3, AST truth 6, an underreport by HALF that supported the OPPOSITE conclusion about the symbol). Indentation alone cannot see MINIFIED code, which has none. Max can only RAISE a depth, so brace languages are unmeasured-by-neither and unchanged. ⚠ `max_nesting` is REPORTED (get_symbol_complexity / get_hotspots / get_extraction_candidates / get_pr_risk_profile) and SCORED NOWHERE — `hotspot_score` and `_complexity_assessment` use cyclomatic alone, so correcting it moves no grade. ⚠⚠ A literal BACKSPACE (0x08) once replaced `` in the opener regex and **compiled, ran and passed ruff**; `tests/test_nesting_depth_channels.py` pins the boundary behaviourally and scans for stray control characters
-    imports.py         # Regex import extraction (19 languages); extract_imports(), resolve_specifier(), build_psr4_map(). ⚠⚠ **`_JS_SPECIFIER_REWRITES` exists because a TS specifier names the EMITTED file, not the source**: `.mts` is imported as `./foo.mjs` and `.cts` as `./foo.cjs`, extensions that are NEVER on disk. Adding an extension to `LANGUAGE_EXTENSIONS` without its rewrite entry makes the file visible and its importers invisible -- which reads downstream as a file nobody imports, i.e. #550 in a new costume. The `.js -> .ts/.tsx` rule predates the table and is unchanged; `test_ts_module_extensions.py` asserts that byte-for-byte ⚠⚠ **`_tsconfig_skip_dirs()` DERIVES from `security._SKIP_DIRECTORY_NAMES` (#557)** -- it was the FOURTH copy of a skip list in this tree and the only one deriving from nothing, so `_walk_tsconfigs` descended into Rust's `target/` on every watcher event (**13.58s of a 13.75s reindex, 0.27s once excluded**). **Add a spelling to the AUTHORITY, never here.** ⚠ **UNION with `_TSCONFIG_EXTRA_SKIP_DIRS`, never replacement**: `out` is deliberately absent from the authority (the "DOTTED ONLY" rule -- it names a real source dir for the INDEXING walk) but has been skipped for tsconfig discovery for this function's whole life, and **removing a skip is the one direction this may not go**. ⚠ Imported lazily: `security` imports `config`, and resolving that at module scope would put a parser module in the chain for no benefit. ⚠⚠ **(#876) A Python dynamic import is an edge** (literal, one-step literal parameter, literal table) or a `<dynamic-import>` marker edge with `dynamic_unresolved` and a `dynamic_scope` (`package` / `prefix:<m>` / `opaque`); only a scope that reaches the file refuses, an opaque one is DISCLOSED (2026-09-29); the marker resolves to nothing; `tools/_dynamic_boundary.py` is THE reach rule, and `blast_verdict`, `find_dead_code`, `get_dead_code_v2`, `check_delete_safe`, the deletion investigator, `find_importers` and `check_edit_safe` all read it (L-70, L-73, L-75); a reached file is UNDECIDED, never an entry point, and its loaders are never counted as importers. A change here changes `files.imports` on unchanged content: bump `PARSER_GENERATION`.
+    imports.py         # Regex import extraction (19 languages); extract_imports(), resolve_specifier(), build_psr4_map(). ⚠⚠ **`_JS_SPECIFIER_REWRITES` exists because a TS specifier names the EMITTED file, not the source**: `.mts` is imported as `./foo.mjs` and `.cts` as `./foo.cjs`, extensions that are NEVER on disk. Adding an extension to `LANGUAGE_EXTENSIONS` without its rewrite entry makes the file visible and its importers invisible -- which reads downstream as a file nobody imports, i.e. #550 in a new costume. The `.js -> .ts/.tsx` rule predates the table and is unchanged; `test_ts_module_extensions.py` asserts that byte-for-byte ⚠⚠ **`_tsconfig_skip_dirs()` DERIVES from `security._SKIP_DIRECTORY_NAMES` (#557)** -- it was the FOURTH copy of a skip list in this tree and the only one deriving from nothing, so `_walk_tsconfigs` descended into Rust's `target/` on every watcher event. **Add a spelling to the AUTHORITY, never here.** ⚠ **UNION with `_TSCONFIG_EXTRA_SKIP_DIRS`, never replacement**: `out` is deliberately absent from the authority (the "DOTTED ONLY" rule -- it names a real source dir for the INDEXING walk) but has been skipped for tsconfig discovery for this function's whole life, and **removing a skip is the one direction this may not go**. ⚠ Imported lazily: `security` imports `config`, and resolving that at module scope would put a parser module in the chain for no benefit. ⚠⚠ **(#876) A Python dynamic import is an edge** (literal, one-step literal parameter, literal table) or a `<dynamic-import>` marker edge with `dynamic_unresolved` and a `dynamic_scope` (`package` / `prefix:<m>` / `opaque`); only a scope that reaches the file refuses, an opaque one is DISCLOSED (2026-09-29); the marker resolves to nothing; `tools/_dynamic_boundary.py` is THE reach rule, and `blast_verdict`, `find_dead_code`, `get_dead_code_v2`, `check_delete_safe`, the deletion investigator, `find_importers` and `check_edit_safe` all read it (L-70, L-73, L-75); a reached file is UNDECIDED, never an entry point, and its loaders are never counted as importers. A change here changes `files.imports` on unchanged content: bump `PARSER_GENERATION`.
   encoding/
     schemas/             # Per-tool custom encoders (tier-1, phase 2+); auto-discovered registry. ⚠⚠ **A schema that disagrees with its producer about the table KEY is INVISIBLE to the fail-closed guard**: `schema_driven` raises when a table has rows but no declared column populated (#354), and a wrong key yields NO rows, so `out_rows` is empty and the check never runs. (#553: `search_ast` declared `results` where the tool returns `matches`, serving an empty table for every language and preset.) ⚠ `tests/test_search_ast_encoder_contract.py` is the CI ratchet: every declared table key must name something its tool emits. ⚠⚠ **(#555) `sd.encode` also fails closed at RUNTIME on a list-of-dicts under a key no `TableSpec` declares.** It runs POST-transform BY CONSTRUCTION — `search_text._flatten` has already removed the public `results` — so pre-flattening schemas need NO exemption; **scanning the RAW response instead flags `search_text` on every call**, and an allowlist entry for it would be the wrong fix to the right symptom. `allow_undeclared=(...)` is explicit and per-key; raises rather than warns (dispatcher falls back to JSON, data survives). ⚠ **Columns are the second half and the near-miss**: a heterogeneous row set (search_ast carries 16 keys across 10 detectors, 5 of them pattern-specific) loses its payload silently if only the common columns are declared, because `file`/`line` populate and `any_value` goes true. Pattern-specific keys ride as one JSON cell, the `search_text` `before`/`after` shape. A table-key or column change is a WIRE change: bump `ENCODING_ID` and add the old one to `LEGACY_ENCODING_IDS`
   investigator/
@@ -189,7 +189,7 @@ src/jcodemunch_mcp/
     get_untested_symbols.py   # get_untested_symbols: find functions with no test-file reachability (import graph + name matching) ⚠⚠ **`untested_count`/`reached_pct` are measured BEFORE the `max_results` cut (#559)**; the page length is `returned_count`. The count used to be `len(symbols)` POST-slice and `get_repo_health` asks for `max_results=1`, so the published test axis read ~100% reach on every repo with untested code (4,893 of 6,352 published as 100). ⚠ **The response key is `symbols`** -- three consumers invented `untested_symbols`/`untested`/`results` and fell through to `[]` in silence. [[a-mock-can-supply-a-contract-the-producer-lacks]]
     audit_agent_config.py    # audit_agent_config: token waste audit for CLAUDE.md, .cursorrules, etc.; cross-refs against index. Reused by suggest_corrections (_discover_files / _fuzzy_suggest / stale-config findings). Skill-candidate advisory (_check_skill_candidates / _split_sections / _best_subtree): flags always-resident H2 sections whose index-resolved refs concentrate in ONE subtree, gated by `skill_advisor_mode` (default off). ⚠ The signal is CONCENTRATION, not size — it returns [] with no index, and `subtreeShareCap` (0.25) not `concentrationFloor` is the discriminator, because a narrow subtree failing the floor hands selection to its permissive parent. ⚠ Findings state relevance was NOT measured; nothing records which section a turn needed
     suggest_corrections.py   # (v1.108.68) Retrieval-regret synthesis: fuses regret.analyze_regret clusters + audit_agent_config + WeightTuner dry-run into SUGGESTED corrections (routing/vocabulary/index-freshness/stale-config/skill-candidate) with difflib unified-diff CLAUDE.md previews. Read-only charter — never writes a user file; apply_weights touches only tuning.jsonc. Honest no-telemetry hint. ⚠ v1.108.290 passes `inflation` through EVEN WHEN UNMEASURABLE — a caller who cannot see WHY the ratio is absent reads its absence as zero inflation (#500: a number computed and discarded is the same defect as not computing it). ⚠ `_stale_config_corrections` read `f["type"]` while audit findings carry `category`, so stale_config had NEVER emitted; both spellings accepted now. ⚠ skill_candidate keeps `suggested_patch: None` deliberately — a diff showing only the deletion reads as "delete this section"
-    analyze_perf.py          # analyze_perf: per-tool latency telemetry (p50/p95/max/error_rate) + cache hit-rate; reads in-memory session ring or persistent telemetry.db (opt-in via perf_telemetry_enabled); compare_release="X" loads benchmarks/token_baselines/vX.json and adds baseline_diff. ⚠⚠ **`hit_rate` is RAW key-presence and is stamped `hit_rate_basis: "raw_key_presence"`** — a hit is presence in the 256-entry session LRU or `search_symbols`' own cache (#864), i.e. how often the cache ANSWERED, never whether the answer still described the index. arXiv:2608.20280 measured raw 51-60% falling to **1.1-2.2%** once validity was checked; we published the bare number. ⚠ The raw rate is KEPT (it answers a real question) and can no longer be read alone: `hits_validated_fresh`/`hits_validated_stale`/`hits_unvalidated`/`hit_rate_revalidated`/`validated_share` sit beside it. ⚠⚠ **THREE buckets, and `hit_rate_revalidated` is `None` not `0.0` when nothing was validated** — `search_symbols` revalidates via `subject_state`; the shared LRU (`find_references`, `get_blast_radius`) hits only on the caller's index load token (L-330) and counts fresh. An unchecked hit stays UNKNOWN; folding it anywhere invents data (the `ledger_trust` rule). ⚠ Invalidation is PROCESS-LOCAL; another process's write reaches only a cache that checks. ⚠⚠ **`_diff_baseline` differenced latency against a baseline that never measured it** — `float(b.get("p50_ms", 0.0))`, while the only SHIPPED baseline carries `tokens_saved` and no latency keys, so the current p95 was published as `p95_delta_ms`. Absent -> `None` + `not_comparable` naming the side; **calls/tokens keep a meaningful zero on the CURRENT side, latency has none**. ⚠ Its test fixture carried keys the real artifact lacks, so the path was invisible; the guard reads every baseline OFF DISK. ⚠⚠ **`slowest_by_p95` answers how slow ONE call is and was the only ranking** — `heaviest_by_total_ms`/`totals` answer where the time WENT (count x latency; the orderings disagree whenever a fast tool is called often). A share over a zero total REFUSES; a **ring-capped tool's share is a LOWER BOUND** and is named, because the 512-call cap bites hardest on the busiest tool. ⚠ The per-tool shape has ONE producer, `token_tracker.latency_bucket` (this module's `_percentile` is deleted, not wrapped); `p95_is_max` is MEASURED, and fires for every n <= 20
+    analyze_perf.py          # analyze_perf: per-tool latency telemetry (p50/p95/max/error_rate) + cache hit-rate; reads in-memory session ring or persistent telemetry.db (opt-in via perf_telemetry_enabled); compare_release="X" loads benchmarks/token_baselines/vX.json and adds baseline_diff. ⚠⚠ **`hit_rate` is RAW key-presence and is stamped `hit_rate_basis: "raw_key_presence"`** — a hit is presence in the 256-entry session LRU or `search_symbols`' own cache (#864), i.e. how often the cache ANSWERED, never whether the answer still described the index. ⚠ The raw rate is KEPT (it answers a real question) and can no longer be read alone: `hits_validated_fresh`/`hits_validated_stale`/`hits_unvalidated`/`hit_rate_revalidated`/`validated_share` sit beside it. ⚠⚠ **THREE buckets, and `hit_rate_revalidated` is `None` not `0.0` when nothing was validated** — `search_symbols` revalidates via `subject_state`; the shared LRU (`find_references`, `get_blast_radius`) hits only on the caller's index load token (L-330) and counts fresh. An unchecked hit stays UNKNOWN; folding it anywhere invents data (the `ledger_trust` rule). ⚠ Invalidation is PROCESS-LOCAL; another process's write reaches only a cache that checks. ⚠⚠ **`_diff_baseline` differenced latency against a baseline that never measured it** — `float(b.get("p50_ms", 0.0))`, while the only SHIPPED baseline carries `tokens_saved` and no latency keys, so the current p95 was published as `p95_delta_ms`. Absent -> `None` + `not_comparable` naming the side; **calls/tokens keep a meaningful zero on the CURRENT side, latency has none**. ⚠ Its test fixture carried keys the real artifact lacks, so the path was invisible; the guard reads every baseline OFF DISK. ⚠⚠ **`slowest_by_p95` answers how slow ONE call is and was the only ranking** — `heaviest_by_total_ms`/`totals` answer where the time WENT (count x latency; the orderings disagree whenever a fast tool is called often). A share over a zero total REFUSES; a **ring-capped tool's share is a LOWER BOUND** and is named, because the 512-call cap bites hardest on the busiest tool. ⚠ The per-tool shape has ONE producer, `token_tracker.latency_bucket` (this module's `_percentile` is deleted, not wrapped); `p95_is_max` is MEASURED, and fires for every n <= 20
   runtime/
     redact.py            # Single chokepoint redact_trace_record(record, source) — strips emails, IPv4, SQL literals/numerics, JSON value blocks, Python locals reprs, plus all secret patterns from ../redact.py
     http_routes.py       # Phase 6 Starlette route handlers: POST /runtime/otel, POST /runtime/sql, POST /runtime/stack. Off by default — gated by runtime_ingest_enabled config + JCODEMUNCH_HTTP_TOKEN bearer auth. Per-repo asyncio.Lock serialises writes against the same SQLite DB. Body cap (default 5 MB) checked separately for on-wire and decompressed sizes (gzip-bomb guard). Repo selection via X-JCM-Repo header or ?repo= query. Mounted on both SSE and streamable-http transports.
@@ -333,10 +333,6 @@ one ripgrep file; stopping at item level **inverts the `extra` gate**. (3) Walk
 type with no path (`&[u8]`, `(u8, u8)`) must be rendered from its TOKENS;
 returning nothing there files those members under a bare name and puts the
 oracle BELOW the extractor it scores.
-
-⚠ `build_oracle()` once reused a STALE binary after a failed rebuild, reporting
-the numbers UNCHANGED — which reads as "the change had no effect" rather than
-"the change did not compile". It always rebuilds now.
 
 ⚠⚠ **`test_rust_fidelity.py` listed its fixture names as a LITERAL in every
 `parametrize`** — a second roster beside the frozen artifact, and only the
@@ -896,19 +892,13 @@ before/after delta on the SAME job is the only signal.
 4. **Never hand-type a jCodeMunch benchmark number.** The comparison harnesses
    (`run_rag_baseline.py`, `run_odysseus_compare.py`) read
    `benchmarks/jcm_reference.json`, written by `run_benchmark.py --reference`.
-   ⚠ **The failure this closes was invisible for four months:** our side was a
-   2026-03-28 constant while the other side of every ratio was re-measured each
-   run, so published ratios drifted on their own. Re-measuring moved all three
-   per-repo figures AGAINST us and flipped a published winner (gin: `jcm 1.2x
-   leaner` → `RAG 1.1x leaner`). ⚠ **A repo outside the artifact renders "not
+   ⚠ **A repo outside the artifact renders "not
    measured" — there is deliberately no estimator.** The removed one allocated
    our cost proportionally to repo size, i.e. it assumed the opposite of what we
    claim. `tests/test_benchmark_reference.py` fails on a returning `JCODEMUNCH_*`
    constant and asserts the estimator absent BY NAME. ⚠ **FOUR artifacts mirror
    one run** — `results.md`, `METHODOLOGY.md`, README, and
-   `benchmarks/provenance/measured.json`. Re-syncing three and missing the
-   fourth failed `test_provenance.py`, **inside the known 12 local-ONNX env
-   failures**. `--reference` now rewrites the provenance block itself; two
+   `benchmarks/provenance/measured.json`. `--reference` now rewrites the provenance block itself; two
    committed artifacts disagreeing is the same defect in a different costume.
    ⚠ **v1.108.222: the corpus is PINNED by upstream commit** in
    `benchmarks/tasks.json`, and `--reference` refuses to publish a number
@@ -966,19 +956,11 @@ before/after delta on the SAME job is the only signal.
    and prohibition still resolves; a rotation reviewed by eye is how a command goes
    missing.
 6. **A CI step that produces a PUBLIC verdict is product surface — test its text.**
-   `tests/test_health_radar_action.py` opened by asserting that the Action's shell
-   and YAML steps "can only be exercised by running the Action in a real CI
-   environment", and under that exemption
-   `git fetch origin "$BASE" --depth=1` sat unread in the base-checkout step.
    ⚠ **`--depth=1` does not merely limit a download — against an already complete
    clone it SHORTENS it**, writing `.git/shallow`. `churn_surface` is
    `complexity x log(1 + churn)` with churn counted by `git log --since=<N> days
    ago`, so the base saw ONE commit, scored every file at churn <= 1, and came
-   back artificially healthy. ⚠⚠ **Measured 2026-08-10 at a single commit,
-   identical tree hash both sides: shallow 82.2 (B), full 75.5 (C), and
-   `churn_surface` the only axis that moved.** The same commit graded B against
-   itself. Every PR was charged for the gap, publicly, on the contributor's own
-   thread. **Cannot execute it is not cannot check it** — the guard that closes
+   back artificially healthy. **Cannot execute it is not cannot check it** — the guard that closes
    this reads step text, which is weaker than running the Action and is still
    exactly what was missing.
 7. **`confidence` is certainty language; ship a stop rule beside it.** A score
@@ -1008,20 +990,10 @@ before/after delta on the SAME job is the only signal.
    existing install (any `.db`) with no config file, the config a test run creates
    has `tool_surface` ABSENT, resolving to `full`, and `_fresh_config_content` is
    explicit that `upgrade_config` can never back-inject it. A test run could pin a
-   user to a surface nothing migrates them off. Found as three failures @lilubot
-   hit on PR #433 and reasonably blamed on their own machine (#437). Our suite was
-   green because this box has `max_folder_files` commented out, CI green because
-   the runner has no config at all. **A test that passes on two machines and fails
+   user to a surface nothing migrates them off. **A test that passes on two machines and fails
    on a third, for a reason none of the three can see, is the defect.**
 9. **When a fix turns an OLD test red, check whether that test was encoding the
-   defect before "fixing" the code back.** Four instances in one release cycle
-   (2026-08-18/19): `test_generate_full_snippet` required EVERY canonical tool
-   name to appear in the guide, so it could only pass while #495 existed;
-   `test_embed_drift` pinned a literal error wording, which is how that site kept
-   a stale copy through #489; `test_full_surface_still_honours_profile` asserted
-   equality with the baked `_PROFILE_TIERS`, which is #507's premise; and two of
-   my own in #489 asserted on the CONSTANT rather than the call site, so they
-   checked the fix instead of the site.
+   defect before "fixing" the code back.**
    ⚠ **The tell is that the test states the mechanism rather than the outcome.**
    "every canonical name appears", "equals the tier table", "the message is this
    string" are all restatements of an implementation. "what it advertises is what
@@ -1029,10 +1001,7 @@ before/after delta on the SAME job is the only signal.
    the non-vacuity pass on the OLD test too — if it passes only against the
    pre-fix tree, it was the defect's witness, not its guard.
 10. **Run the touched test files BEFORE the full suite** (2026-08-28). The
-   suite is a RELEASE gate, not an edit loop. Measured on #558: full suite 12:55
-   (6 failures) -> fix -> 10:47 -> CI 9:21 = **33 minutes of blocking wait**,
-   where `pytest` on the three affected files reproduces all six failures in
-   **3 seconds**. Order: touched files, then `uv run ruff check src/` (it catches
+   suite is a RELEASE gate, not an edit loop. Order: touched files, then `uv run ruff check src/` (it catches
    the syntax class without running anything), then the suite once as the gate.
    ⚠ **The exception is narrow: a change whose blast radius cannot be named** —
    a shared primitive like `PARSER_GENERATION`, a store schema, a skip-list
@@ -1046,8 +1015,7 @@ before/after delta on the SAME job is the only signal.
    entries that were correct when written. **These numbers are an index, not a
    ranking, and nothing fails a build when one drifts** — so a new practice
    goes on the END.
-   ⚠ **Measure a wait, never estimate it.** "Two suite runs, that's the whole
-   40 minutes" was wrong: 2x13 is 26.
+   ⚠ **Measure a wait, never estimate it.**
 11. **A release does not end at the registry — upgrade, then RESTART, locally**
    (2026-08-29). We develop jcodemunch using jcodemunch, and this box ran
    **1.108.293 against a 1.108.307 tree: fourteen releases, six days.** The
