@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.562] - 2026-12-23 - on Windows, index writes no longer stall behind a lock that was already released
+
 ### Fixed - a released index-write lock no longer stays held on Windows (#1794, @MariusAdrian88)
 
 On Windows a released lock could stay on disk naming the live server's PID, so every later index write waited for a holder that did not exist. In the report, two subagents sharing one server reindexed at once, and the index took no update for 14 minutes; reads stayed stale too, because `refresh_on_read` does not write while the lock looks held. @MariusAdrian88 found both causes, wrote the reproduction and posted a tested patch, which this fix uses with changes from review.

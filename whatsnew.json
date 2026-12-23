@@ -1,6 +1,12 @@
 {
-  "current": "1.108.561",
+  "current": "1.108.562",
   "entries": [
+    {
+      "version": "1.108.562",
+      "date": "2026-12-23",
+      "title": "on Windows, index writes no longer stall behind a lock that was already released",
+      "summary": "On Windows, a released index-write lock no longer stays on disk naming the live server when a reader had the file open, so index writes and refresh_on_read no longer stall until the server exits. register_edit with reindex=true now names each file the reindex did not take, in reindex_failed. Reported with a patch by @MariusAdrian88 (#1794)."
+    },
     {
       "version": "1.108.561",
       "date": "2026-12-22",
