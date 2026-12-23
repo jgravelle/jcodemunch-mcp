@@ -4051,3 +4051,9 @@ From Rust fidelity: the stale-binary incident:
 ⚠ `build_oracle()` once reused a STALE binary after a failed rebuild, reporting
 the numbers UNCHANGED — which reads as "the change had no effect" rather than
 "the change did not compile". It always rebuilds now.
+
+## Current State rotation (2026-12-23, release 1.108.562)
+
+The 1.108.559 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.559):** **the delete check no longer certifies Spring AOP advice or JAX-RS resources**: Spring AOP advice, @Aspect classes and JAX-RS resources and handlers read as entry points in the delete check and both dead-code tools (L-474). Full text: `CHANGELOG.md`.
