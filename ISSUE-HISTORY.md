@@ -3968,3 +3968,9 @@ The 1.108.556 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.557 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.557):** **the delete check no longer certifies what the Swift, Groovy or Apex runtime calls**: runtime entry annotations in three more languages, Rust `mod` edges and crate roots, Scala wildcard edges (#1783). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-22, release 1.108.561)
+
+The 1.108.558 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.558):** **a C# file's importers are in the import graph**: C# type uses resolve to the declaring file, so importer, blast-radius, cycle and coupling answers see C# (#1746, @whakomatic). Full text: `CHANGELOG.md`.

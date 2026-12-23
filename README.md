@@ -213,9 +213,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.561](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.561)** (2026-12-22) — the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls
 - **[v1.108.560](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.560)** (2026-12-20) — a Groovy script's calls are no longer read as definitions
 - **[v1.108.559](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.559)** (2026-12-19) — the delete check no longer certifies Spring AOP advice or JAX-RS resources
-- **[v1.108.558](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.558)** (2026-12-18) — a C# file's importers are in the import graph
 <!-- WHATSNEW:END -->
 
 ---

@@ -138,6 +138,7 @@ These change a reported number or message, not which symbols exist.
 - **L-400.** `get_extraction_candidates` counts more Python call shapes than its documentation says, so it can count a file that never uses the function.
 - **L-447.** After a framework is removed from a project, its entry-point rules apply until the next full index. This can only hide dead code, never report live code as dead.
 - **L-475.** A test method has no caller in your code, because the test runner calls it. A JUnit `@Test` or `@BeforeEach` method and a pytest `test_` function read `safe_to_delete` at 0.85 when nothing else uses them. Deleting one breaks no build and no running code; it removes a test.
+- **L-479.** When several processes open a brand-new index or cache file at the same moment, switching it to WAL mode can fail with "database is locked". Only performance telemetry rows can be lost; the first index save and the parse cache are not affected. A reader that opens a repository while its first index is still being written can also leave a marker that logs a false warning on each load, telling you to re-index for AST-based call graphs. Call graphs work as normal, and a full re-index removes the warning.
 
 ## Reporting a new one
 
