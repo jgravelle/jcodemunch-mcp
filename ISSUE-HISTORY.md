@@ -3974,3 +3974,80 @@ The 1.108.557 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.558 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.558):** **a C# file's importers are in the import graph**: C# type uses resolve to the declaring file, so importer, blast-radius, cycle and coupling answers see C# (#1746, @whakomatic). Full text: `CHANGELOG.md`.
+
+## CLAUDE.md rotation (2026-12-22, incident prose)
+
+Each passage below is verbatim as it stood in `CLAUDE.md`; the rule it illustrated stays there.
+
+From Practice 4: the four-month story and the gin flip:
+
+⚠ **The failure this closes was invisible for four months:** our side was a
+   2026-03-28 constant while the other side of every ratio was re-measured each
+   run, so published ratios drifted on their own. Re-measuring moved all three
+   per-repo figures AGAINST us and flipped a published winner (gin: `jcm 1.2x
+   leaner` → `RAG 1.1x leaner`).
+
+From Practice 4: the re-sync incident:
+
+Re-syncing three and missing the
+   fourth failed `test_provenance.py`, **inside the known 12 local-ONNX env
+   failures**.
+
+From Practice 6: how the exemption opened:
+
+`tests/test_health_radar_action.py` opened by asserting that the Action's shell
+   and YAML steps "can only be exercised by running the Action in a real CI
+   environment", and under that exemption
+   `git fetch origin "$BASE" --depth=1` sat unread in the base-checkout step.
+
+From Practice 6: the 2026-08-10 measurement:
+
+⚠⚠ **Measured 2026-08-10 at a single commit,
+   identical tree hash both sides: shallow 82.2 (B), full 75.5 (C), and
+   `churn_surface` the only axis that moved.** The same commit graded B against
+   itself. Every PR was charged for the gap, publicly, on the contributor's own
+   thread.
+
+From Practice 8: the #437 story:
+
+Found as three failures @lilubot
+   hit on PR #433 and reasonably blamed on their own machine (#437). Our suite was
+   green because this box has `max_folder_files` commented out, CI green because
+   the runner has no config at all.
+
+From Practice 9: the four instances:
+
+Four instances in one release cycle
+   (2026-08-18/19): `test_generate_full_snippet` required EVERY canonical tool
+   name to appear in the guide, so it could only pass while #495 existed;
+   `test_embed_drift` pinned a literal error wording, which is how that site kept
+   a stale copy through #489; `test_full_surface_still_honours_profile` asserted
+   equality with the baked `_PROFILE_TIERS`, which is #507's premise; and two of
+   my own in #489 asserted on the CONSTANT rather than the call site, so they
+   checked the fix instead of the site.
+
+From Practice 10: the #558 timing:
+
+Measured on #558: full suite 12:55
+   (6 failures) -> fix -> 10:47 -> CI 9:21 = **33 minutes of blocking wait**,
+   where `pytest` on the three affected files reproduces all six failures in
+   **3 seconds**.
+
+From Practice 10: the 40-minute quote:
+
+"Two suite runs, that's the whole
+   40 minutes" was wrong: 2x13 is 26.
+
+From Key Files analyze_perf.py: the paper's figures:
+
+arXiv:2608.20280 measured raw 51-60% falling to **1.1-2.2%** once validity was checked; we published the bare number.
+
+From Key Files imports.py: the 13.58 s measurement:
+
+(**13.58s of a 13.75s reindex, 0.27s once excluded**)
+
+From Rust fidelity: the stale-binary incident:
+
+⚠ `build_oracle()` once reused a STALE binary after a failed rebuild, reporting
+the numbers UNCHANGED — which reads as "the change had no effect" rather than
+"the change did not compile". It always rebuilds now.
