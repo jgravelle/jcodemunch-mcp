@@ -36,11 +36,12 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from .sqlite_store import _default_base_path
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,69 @@ _SLOW_WAIT_SECONDS = 1.0
 # while another thread holds the watcher lock; a relative target's second,
 # cwd-independent file is keyed (scope, target, "target") (L-363).
 _held_fds: dict[tuple[str, ...], int] = {}
+
+#: How long a release retries a delete that Windows refuses because a reader
+#: has the lock file open (WinError 32; #1794). A reader holds it for one
+#: ``read_text``, so the retry normally ends within milliseconds. A file that
+#: outlives the wait is recorded in ``_unremoved`` and reclaimed by this
+#: process's next acquire. ⚠ The watcher releases its lock ON THE EVENT LOOP,
+#: where every second here is a second no tool call is answered, so a release
+#: there waits ``_UNLINK_RETRY_SECONDS_ON_LOOP`` instead.
+_UNLINK_RETRY_SECONDS = 0.5
+
+#: The same retry for a release made ON an event loop's thread. Long enough for
+#: an ordinary reader to finish its read; a longer holder (a virus scanner) is
+#: left to ``_unremoved``. Skipping the retry there entirely would turn every
+#: brief collision on a watcher release into a lock no other server can take
+#: over until this process exits.
+_UNLINK_RETRY_SECONDS_ON_LOOP = 0.05
+# Only Windows refuses to delete a file a reader holds open, so only there is a
+# refused delete worth waiting out. A name of its own, not ``sys.platform``
+# read in place: a test that patches the platform also changes how
+# ``_path_hash`` spells a lock's path, and then releases a file it never made.
+_DELETE_REFUSED_WHILE_OPEN = sys.platform == "win32"
+
+
+def _on_event_loop() -> bool:
+    """True when this thread is running an asyncio event loop."""
+    asyncio = sys.modules.get("asyncio")
+    if asyncio is None:
+        return False
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+# The text this process wrote to each lock file it holds, keyed by path.
+_written: dict[str, str] = {}
+
+# Each lock file this process released but could not delete, as (path, text)
+# (#1794). Such a file names this live PID, so every other process and thread
+# reads it as held; only this record shows that nobody holds it. ⚠⚠ Keyed by
+# PATH as well as text: the two files of one hold often carry identical text,
+# and a set of texts kept one record for both, so reclaiming one left the
+# other held for the rest of the process.
+_unremoved: set[tuple[str, str]] = set()
+_unremoved_guard = threading.Lock()
+
+
+def _forget_records_in_child() -> None:
+    """A forked child holds none of its parent's locks, so it keeps no records.
+
+    ⚠⚠ An inherited ``_unremoved`` would let the child delete a file the parent
+    then reclaimed and re-took. ``_remove_unremoved`` also refuses any file
+    that does not name this PID; this clears the records and a guard another
+    thread may have held at the fork.
+    """
+    global _unremoved_guard
+    _written.clear()
+    _unremoved.clear()
+    _unremoved_guard = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_records_in_child)
 
 
 def _client_id() -> str:
@@ -310,6 +374,40 @@ def _darwin_process_start(pid: int) -> Optional[float]:
         return None
 
 
+_kernel32: Any = None
+_kernel32_guard = threading.Lock()
+
+
+def _private_kernel32():
+    """A kernel32 whose ``argtypes`` belong to this module alone (Windows; #1794).
+
+    ⚠⚠ ``argtypes`` on the shared ``ctypes.windll.kernel32`` are one object for
+    every thread and module. This module used to build a new FILETIME class on
+    each call and install it there, so two threads reading a creation time at
+    once made one call raise ``ArgumentError`` -- inside ``acquire``, after its
+    first lock file was taken. Configured once, published only when complete.
+    """
+    global _kernel32
+    if sys.platform != "win32":  # also tells type checkers WinDLL exists below
+        raise OSError("kernel32 exists only on Windows")
+    with _kernel32_guard:
+        if _kernel32 is None:
+            import ctypes
+            from ctypes import wintypes
+
+            k = ctypes.WinDLL("kernel32")
+            k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k.OpenProcess.restype = wintypes.HANDLE
+            k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [
+                ctypes.POINTER(wintypes.FILETIME)
+            ] * 4
+            k.GetProcessTimes.restype = wintypes.BOOL
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            k.CloseHandle.restype = wintypes.BOOL
+            _kernel32 = k
+        return _kernel32
+
+
 def _process_create_time(pid: int) -> Optional[float]:
     """OS creation time of an arbitrary PID as Unix-epoch seconds, or None.
 
@@ -337,25 +435,8 @@ def _process_create_time(pid: int) -> Optional[float]:
         import ctypes
         from ctypes import wintypes
 
-        class _FILETIME(ctypes.Structure):
-            _fields_ = [
-                ("dwLowDateTime", wintypes.DWORD),
-                ("dwHighDateTime", wintypes.DWORD),
-            ]
-
-        kernel32 = ctypes.windll.kernel32
-        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.GetProcessTimes.argtypes = [
-            wintypes.HANDLE,
-            ctypes.POINTER(_FILETIME),
-            ctypes.POINTER(_FILETIME),
-            ctypes.POINTER(_FILETIME),
-            ctypes.POINTER(_FILETIME),
-        ]
-        kernel32.GetProcessTimes.restype = wintypes.BOOL
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CloseHandle.restype = wintypes.BOOL
+        _FILETIME = wintypes.FILETIME
+        kernel32 = _private_kernel32()
 
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
@@ -620,17 +701,21 @@ def acquire(scope: str, target: str, storage_path: Optional[str] = None) -> bool
     legacy cwd-resolved ``lock_path`` name, which an older server in the same
     folder reads, then ``target_lock_path``, which every new server reads from
     any folder. If the second is refused, the first is released, so a refused
-    caller holds nothing.
+    caller holds nothing -- and the same when taking the second one RAISES
+    (#1794: the first file used to stay behind, naming this live PID).
     """
     if not _acquire_file(scope, target, lock_path(scope, target, storage_path), (scope, target)):
         return False
     second = target_lock_path(scope, target, storage_path)
     if second is None:
         return True
-    if _acquire_file(scope, target, second, (scope, target, "target")):
-        return True
-    _release_file(lock_path(scope, target, storage_path), (scope, target))
-    return False
+    got_second = False
+    try:
+        got_second = _acquire_file(scope, target, second, (scope, target, "target"))
+    finally:
+        if not got_second:
+            _release_file(lock_path(scope, target, storage_path), (scope, target))
+    return got_second
 
 
 def _acquire_file(scope: str, target: str, lock_fp: Path, fd_key: tuple[str, ...]) -> bool:
@@ -669,6 +754,13 @@ def _acquire_file(scope: str, target: str, lock_fp: Path, fd_key: tuple[str, ...
             os.close(fd)
 
     def _try_create() -> bool:
+        """``_create_whole``, recording the text so a release can recognise it (#1794)."""
+        if not _create_whole():
+            return False
+        _written[str(lock_fp)] = payload.decode("utf-8")
+        return True
+
+    def _create_whole() -> bool:
         """Put a WHOLE lock file in place, or report that one exists.
 
         ⚠⚠ The metadata is written to a private file and hard-linked into
@@ -723,6 +815,7 @@ def _acquire_file(scope: str, target: str, lock_fp: Path, fd_key: tuple[str, ...
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             os.close(fd)
+            _written.pop(str(lock_fp), None)
             try:
                 lock_fp.unlink()
             except OSError:
@@ -749,6 +842,12 @@ def _acquire_file(scope: str, target: str, lock_fp: Path, fd_key: tuple[str, ...
         return False
     except OSError:
         raw = None
+    if raw is not None and _remove_unremoved(lock_fp, raw):
+        logger.info(
+            "Removed the %s lock file for %s that this process released "
+            "but could not delete then", scope, target,
+        )
+        return _try_create() and _apply_flock()
     try:
         if raw is None:
             raise OSError("lock file unreadable")
@@ -794,23 +893,105 @@ def release(scope: str, target: str, storage_path: Optional[str] = None) -> None
 
     The cwd-independent file goes first, the reverse of :func:`acquire`.
     """
+    deadline = _release_deadline()  # one wait for the whole release, not one per file
     second = target_lock_path(scope, target, storage_path)
     if second is not None:
-        _release_file(second, (scope, target, "target"))
-    _release_file(lock_path(scope, target, storage_path), (scope, target))
+        _release_file(second, (scope, target, "target"), deadline)
+    _release_file(lock_path(scope, target, storage_path), (scope, target), deadline)
 
 
-def _release_file(lock_fp: Path, fd_key: tuple[str, ...]) -> None:
+def _release_deadline() -> float:
+    """When a release stops retrying a refused delete (#1794)."""
+    window = _UNLINK_RETRY_SECONDS_ON_LOOP if _on_event_loop() else _UNLINK_RETRY_SECONDS
+    return time.monotonic() + window
+
+
+def _release_file(
+    lock_fp: Path, fd_key: tuple[str, ...], deadline: Optional[float] = None,
+) -> None:
     if fd_key in _held_fds:
         try:
             os.close(_held_fds[fd_key])
         except OSError:
             pass
         del _held_fds[fd_key]
-    try:
-        lock_fp.unlink()
-    except OSError:
-        pass
+    written = _written.pop(str(lock_fp), None)
+    if deadline is None:
+        deadline = _release_deadline()
+    pause = 0.005
+    while True:
+        try:
+            lock_fp.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError as e:
+            # ⚠⚠ Windows refuses the delete while any reader has the file
+            # open (#1794), and the file then names this LIVE PID, so every
+            # later acquire reads the lock as held. Swallowing this used to
+            # leave a released lock blocking all index writes until exit.
+            if _DELETE_REFUSED_WHILE_OPEN and time.monotonic() < deadline:
+                time.sleep(pause)
+                pause = min(pause * 2, 0.05)
+                continue
+            failure: OSError = e
+        except OSError as e:
+            failure = e
+        break
+    logger.warning("could not remove the released lock file %s: %s", lock_fp, failure)
+    if written is not None:
+        with _unremoved_guard:
+            _unremoved.add((str(lock_fp), written))
+
+
+def _remove_unremoved(lock_fp: Path, raw: str) -> bool:
+    """Delete a lock file this process released but could not delete then (#1794).
+
+    True when the file is gone, so the caller may create its own. ⚠⚠ This is
+    the one path that deletes a file naming a LIVE holder, so every check
+    happens under the guard, and only a file this process wrote and released
+    qualifies:
+
+    - ``(path, raw)`` is in ``_unremoved``, the record a failed release made
+      for THIS path. One thread consumes it; a second thread finds it gone.
+    - The file names THIS PID. A forked child starts with no records
+      (``_forget_records_in_child``), and this refuses one anyway.
+    - The file still holds exactly ``raw``, re-read here: the caller read it
+      before taking the guard.
+
+    Nobody else deletes such a file -- it names this live process -- so the
+    file cannot change between the re-read and the delete.
+    """
+    key = (str(lock_fp), raw)
+    with _unremoved_guard:
+        if key not in _unremoved:
+            return False
+        try:
+            owner = json.loads(raw).get("pid")
+        except (json.JSONDecodeError, AttributeError):
+            owner = None
+        if owner != os.getpid():
+            return False
+        try:
+            current = lock_fp.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            _unremoved.discard(key)
+            return True
+        except OSError:
+            logger.debug("cannot re-read %s", lock_fp, exc_info=True)
+            return False
+        if current != raw:
+            _unremoved.discard(key)  # that file is gone; this text never comes back
+            return False
+        try:
+            lock_fp.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.debug("still cannot remove %s", lock_fp, exc_info=True)
+            return False
+        _unremoved.discard(key)
+        return True
 
 
 class held:  # noqa: N801 — context-manager helper, lowercase reads natural at call sites
