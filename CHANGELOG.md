@@ -2,11 +2,17 @@
 
 ## [Unreleased]
 
+## [1.108.561] - 2026-12-22 - the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls
+
 ### Fixed - the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls
 
 Some methods in a Spring application run with no caller written in source. On spring-petclinic, the delete check graded nine of them `safe_to_delete` at confidence 0.85: two `@InitBinder` methods and a `@ModelAttribute` method, which Spring MVC runs before each handler; the `@Override` of `WebMvcConfigurer.addInterceptors`, which Spring calls through the library interface; and the constructors of four controllers and a `@Component` formatter, which Spring calls when it creates them. Deleting any of them breaks the application.
 
 `@InitBinder` and `@ModelAttribute` now count as framework entry points for Java, Kotlin, Scala and Groovy symbols. A JVM method marked `@Override` is never graded safe on the absence of callers, because its callers reach it through the supertype; the advice names the supertype as the thing to check. An override holds its own method only: a class nothing uses is still safe to delete when it overrides `toString`. A JVM constructor is graded on the class it builds, so the constructor of a `@Controller`, a `@Component`, or a class that holds a route handler reads `entry_point`. The rule is shared, so `find_dead_code` and `get_dead_code_v2` also stop listing `@Override` methods and the two MVC hooks as dead. An unused private method in a `@Controller` or `@Service` class, an unused public method, and the constructor of a class nothing uses keep their verdicts (L-480).
+
+### Documented - opening a brand-new index file from several processes at once
+
+When several processes open a brand-new index or cache file at the same moment, switching it to WAL mode can fail with "database is locked", and only performance telemetry rows are lost. A reader that opens a repository while its first index is being written can leave a marker that logs a false warning on each load, asking for a re-index for AST-based call graphs; call graphs work as normal and a full re-index removes it. `KNOWN-LIMITATIONS.md` says so (L-479).
 
 ## [1.108.560] - 2026-12-20 - a Groovy script's calls are no longer read as definitions
 
