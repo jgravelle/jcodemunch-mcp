@@ -9,6 +9,19 @@ from ._utils import index_status_to_tool_error, resolve_repo
 
 _logger = logging.getLogger(__name__)
 
+#: Most ``reindex_failed`` entries one response carries; ``reindex_failed_total``
+#: counts them all and ``reindex_failed_truncated`` says when some were left out.
+REINDEX_FAILED_CAP = 20
+
+#: Longest ``error`` text one entry carries; a longer one is cut and ends in "...".
+REINDEX_ERROR_MAX_CHARS = 500
+
+
+def _short(text: str) -> str:
+    if len(text) <= REINDEX_ERROR_MAX_CHARS:
+        return text
+    return text[: REINDEX_ERROR_MAX_CHARS - 3] + "..."
+
 
 def register_edit(
     repo: str,
@@ -32,6 +45,9 @@ def register_edit(
 
     Returns:
         Dict with registered count, invalidated_symbols, bm25_cache_cleared, and _meta.
+        When a reindex did not take a file: ``reindex_failed`` (each ``file``,
+        its ``error``, and ``skipped`` for a file the index refuses),
+        ``reindex_failed_total`` and ``reindex_failed_truncated``.
     """
     start = time.perf_counter()
 
@@ -84,18 +100,36 @@ def register_edit(
     from .search_symbols import result_cache_invalidate_repo
     result_cache_invalidate_repo(f"{owner}/{name}")
 
-    # Optionally reindex
+    # Optionally reindex. ⚠⚠ A failure is reported in the result (#1794): it
+    # used to reach only the debug log, so a reindex that never happened --
+    # a stuck index-write lock, every call for 14 minutes -- read as done.
+    failed: list[dict] = []
     if reindex:
         from .index_file import index_file
         for fp in file_paths:
             try:
-                index_file(path=fp, storage_path=storage_path)
+                outcome = index_file(path=fp, storage_path=storage_path)
             except Exception as e:
-                _logger.debug("Failed to reindex %s: %s", fp, e)
+                _logger.debug("reindex of %s raised", fp, exc_info=True)
+                _logger.warning("Failed to reindex %s: %s", fp, e)
+                failed.append({"file": fp, "error": _short(str(e) or type(e).__name__)})
+                continue
+            if isinstance(outcome, dict) and outcome.get("success"):
+                continue
+            outcome = outcome if isinstance(outcome, dict) else {}
+            entry = {"file": fp, "error": _short(str(outcome.get("error") or "index_file reported no success"))}
+            if outcome.get("skipped"):
+                # A file the index refuses by design (wrong type, excluded):
+                # named, but not a warning on every edit of a README.
+                entry["skipped"] = outcome["skipped"]
+                _logger.info("Reindex skipped %s: %s", fp, entry["error"])
+            else:
+                _logger.warning("Failed to reindex %s: %s", fp, entry["error"])
+            failed.append(entry)
 
     elapsed = (time.perf_counter() - start) * 1000
 
-    return {
+    result: dict = {
         "registered": len(file_paths),
         "invalidated_symbols": invalidated_symbols,
         "bm25_cache_cleared": bm25_cleared,
@@ -103,3 +137,8 @@ def register_edit(
             "timing_ms": round(elapsed, 1),
         },
     }
+    if failed:
+        result["reindex_failed"] = failed[:REINDEX_FAILED_CAP]
+        result["reindex_failed_total"] = len(failed)
+        result["reindex_failed_truncated"] = len(failed) > REINDEX_FAILED_CAP
+    return result

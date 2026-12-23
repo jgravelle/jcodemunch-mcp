@@ -126,3 +126,102 @@ class TestRegisterEdit:
 
         assert "_meta" in result
         assert "timing_ms" in result["_meta"]
+
+    def test_reports_a_failed_reindex(self, tmp_path: Path):
+        """A reindex that fails is named in the result, not only in a log (#1794)."""
+        from jcodemunch_mcp.tools.register_edit import register_edit
+        from tests.conftest_helpers import create_mini_index
+        repo, storage_path = create_mini_index(tmp_path)
+
+        missing = str(tmp_path / "gone.py")
+        result = register_edit(
+            repo=repo, file_paths=[missing], reindex=True, storage_path=storage_path
+        )
+        assert [f["file"] for f in result["reindex_failed"]] == [missing]
+        assert result["reindex_failed_total"] == 1
+        assert result["reindex_failed_truncated"] is False
+
+    def test_a_reindex_that_raises_is_reported(self, tmp_path: Path, monkeypatch):
+        """The lock timeout of #1794 arrives as an exception from index_file."""
+        from jcodemunch_mcp.tools import index_file as index_file_mod
+        from jcodemunch_mcp.tools.register_edit import register_edit
+        from tests.conftest_helpers import create_mini_index
+        repo, storage_path = create_mini_index(tmp_path)
+
+        def raises(**_kwargs):
+            raise RuntimeError("Could not acquire index-write lock")
+
+        monkeypatch.setattr(index_file_mod, "index_file", raises)
+        target = str(tmp_path / "test_module.py")
+        result = register_edit(
+            repo=repo, file_paths=[target], reindex=True, storage_path=storage_path
+        )
+        assert result["reindex_failed"] == [
+            {"file": target, "error": "Could not acquire index-write lock"}
+        ]
+
+    def test_a_successful_reindex_adds_no_field(self, tmp_path: Path):
+        from jcodemunch_mcp.tools.register_edit import register_edit
+        from tests.conftest_helpers import create_mini_index
+        repo, storage_path = create_mini_index(tmp_path)
+
+        result = register_edit(
+            repo=repo,
+            file_paths=[str(tmp_path / "test_module.py")],
+            reindex=True,
+            storage_path=storage_path,
+        )
+        assert "reindex_failed" not in result
+        assert "reindex_failed_total" not in result
+        assert "reindex_failed_truncated" not in result
+
+    def test_a_long_error_is_cut(self, tmp_path: Path, monkeypatch):
+        from jcodemunch_mcp.tools import index_file as index_file_mod
+        from jcodemunch_mcp.tools import register_edit as register_edit_mod
+        from tests.conftest_helpers import create_mini_index
+        repo, storage_path = create_mini_index(tmp_path)
+
+        def raises(**_kwargs):
+            raise RuntimeError("x" * 5000)
+
+        monkeypatch.setattr(index_file_mod, "index_file", raises)
+        result = register_edit_mod.register_edit(
+            repo=repo, file_paths=[str(tmp_path / "test_module.py")], reindex=True,
+            storage_path=storage_path,
+        )
+        (entry,) = result["reindex_failed"]
+        assert len(entry["error"]) == register_edit_mod.REINDEX_ERROR_MAX_CHARS
+        assert entry["error"].endswith("...")
+
+    def test_a_refused_file_is_listed_without_a_warning(self, tmp_path: Path, caplog):
+        """A file the index never takes is named with its reason, logged below WARNING."""
+        import logging
+
+        from jcodemunch_mcp.tools.register_edit import register_edit
+        from tests.conftest_helpers import create_mini_index
+        repo, storage_path = create_mini_index(tmp_path)
+
+        notes = tmp_path / "notes.unknownext"
+        notes.write_text("text\n", encoding="utf-8")
+        with caplog.at_level(logging.DEBUG, logger="jcodemunch_mcp.tools.register_edit"):
+            result = register_edit(
+                repo=repo, file_paths=[str(notes)], reindex=True, storage_path=storage_path
+            )
+        (entry,) = result["reindex_failed"]
+        assert entry["file"] == str(notes)
+        assert entry["skipped"]
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    def test_the_failure_list_is_capped(self, tmp_path: Path):
+        from jcodemunch_mcp.tools import register_edit as register_edit_mod
+        from tests.conftest_helpers import create_mini_index
+        repo, storage_path = create_mini_index(tmp_path)
+
+        cap = register_edit_mod.REINDEX_FAILED_CAP
+        missing = [str(tmp_path / f"gone{i}.py") for i in range(cap + 3)]
+        result = register_edit_mod.register_edit(
+            repo=repo, file_paths=missing, reindex=True, storage_path=storage_path
+        )
+        assert len(result["reindex_failed"]) == cap
+        assert result["reindex_failed_total"] == cap + 3
+        assert result["reindex_failed_truncated"] is True

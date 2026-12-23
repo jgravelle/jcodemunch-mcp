@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed - a released index-write lock no longer stays held on Windows (#1794, @MariusAdrian88)
+
+On Windows a released lock could stay on disk naming the live server's PID, so every later index write waited for a holder that did not exist. In the report, two subagents sharing one server reindexed at once, and the index took no update for 14 minutes; reads stayed stale too, because `refresh_on_read` does not write while the lock looks held. @MariusAdrian88 found both causes, wrote the reproduction and posted a tested patch, which this fix uses with changes from review.
+
+Windows will not delete a file that another reader has open, and the release swallowed that error. A release now retries the delete for up to 0.5 s in all, across both of a lock's files, or 0.05 s when it runs on the event loop, where the watcher releases its lock and a longer wait would stall every tool call. A file that still outlives the wait is recorded by its path and text, and this process's next acquire removes it. That reclaim removes only a file this process wrote and released at that path: the file must name this PID and still hold the recorded text, re-read under a guard, and a forked child starts with no records. Until that next acquire, another process still reads the lock as held.
+
+Two threads reading a creation time at once could also make one call raise `ArgumentError`, because each call installed a new structure class on the shared `kernel32`; `acquire` then left its first lock file behind. The module now has its own `kernel32`, and `acquire` releases the first file when taking the second one raises. With the fix, the reporter's two-thread reproduction took 996, 986 and 979 locks in three 5-second runs and left the lock free; the unfixed code took 1 in each run and left the lock held.
+
+`register_edit` with `reindex=true` hid a failed reindex in the debug log, which is how the stuck lock went unseen. The result now names each file the reindex did not take, in `reindex_failed`, with its error, plus `skipped` for a file the index refuses by design (an unsupported type, an excluded path). The list carries at most 20 entries, each error cut at 500 characters, with `reindex_failed_total` and `reindex_failed_truncated`, and is absent when every file was reindexed. A real failure is logged at WARNING; a refused file at INFO.
+
 ## [1.108.561] - 2026-12-22 - the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls
 
 ### Fixed - the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls
