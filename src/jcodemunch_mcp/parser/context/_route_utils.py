@@ -99,15 +99,23 @@ ENTRY_POINT_DECORATOR_RE = re.compile(
 # its advice, which the weaver calls) and the JAX-RS resource names (the
 # resource and its HTTP-method handlers, which the runtime calls). `\b` keeps
 # JUnit's `@BeforeEach`/`@AfterEach` and JAX-RS's `@PathParam` out.
+# (L-480) Also Spring MVC's per-request controller hooks, `@InitBinder` and
+# `@ModelAttribute`, which the dispatcher calls before a handler runs.
 JVM_FRAMEWORK_DECORATOR_RE = re.compile(
     r"@(?:[A-Za-z_]\w*\.)*"
     r"(?:Scheduled|KafkaListener|RabbitListener|JmsListener|EventListener"
-    r"|PostConstruct|PreDestroy|Bean|ExceptionHandler"
+    r"|PostConstruct|PreDestroy|Bean|ExceptionHandler|InitBinder|ModelAttribute"
     r"|Component|Service|Repository|Configuration"
     r"|ControllerAdvice|RestControllerAdvice|SpringBootApplication"
     r"|Aspect|Pointcut|Around|Before|After|AfterReturning|AfterThrowing"
     r"|GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH|Path)\b"
 )
+
+# (L-480) An override is called through its supertype, which is often a
+# library type (`WebMvcConfigurer.addInterceptors`, `Formatter.parse`), so no
+# caller of it appears in the repository. It is never deletable by absence.
+# Read only for JVM-language symbols; `\b` keeps `@OverrideMustInvoke` out.
+JVM_OVERRIDE_DECORATOR_RE = re.compile(r"@(?:java\.lang\.)?Override\b")
 
 _JVM_LANGUAGES = frozenset({"java", "kotlin", "scala", "groovy"})
 
@@ -137,12 +145,24 @@ def is_entry_point_decorator(decorator, language=None) -> bool:
     if ENTRY_POINT_DECORATOR_RE.search(text):
         return True
     if language in _JVM_LANGUAGES:
-        return bool(JVM_FRAMEWORK_DECORATOR_RE.search(text))
+        return bool(
+            JVM_FRAMEWORK_DECORATOR_RE.search(text) or JVM_OVERRIDE_DECORATOR_RE.search(text)
+        )
     if language == "swift":
         return bool(SWIFT_RUNTIME_DECORATOR_RE.match(text.lstrip()))
     if language == "apex":
         return bool(APEX_RUNTIME_DECORATOR_RE.match(text.lstrip()))
     return False
+
+
+def is_jvm_override(decorator, language=None) -> bool:
+    """Whether `decorator` is a JVM `@Override` (L-480).
+
+    It roots the method that carries it, never the class that holds it: an
+    unused class with a `toString` override is still dead, so the delete
+    check's member walk asks this to skip it.
+    """
+    return language in _JVM_LANGUAGES and bool(JVM_OVERRIDE_DECORATOR_RE.search(str(decorator)))
 
 
 # ---------------------------------------------------------------------------

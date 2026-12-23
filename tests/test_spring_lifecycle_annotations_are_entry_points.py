@@ -59,7 +59,8 @@ LOOKALIKES = [
     "@bean",
     "@service",
     "@Deprecated",
-    "@Override",
+    # `@Override` left this list in L-480: an override is called through its
+    # supertype, so it is rooted now (tests/test_spring_mvc_hooks_overrides_and_constructors.py).
 ]
 
 
