@@ -16,6 +16,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Optional
 
+from .path_names import on_another_host
 from .private_keys import (
     NO_KEYS,
     KeyPieces,
@@ -154,7 +155,7 @@ def _behind_a_link(root: str, name: str, seen: Optional[dict] = None) -> bool:
     at, drive = root, os.path.splitdrive(root)[0]
     for part in name.split("/"):
         at = os.path.join(at, part)
-        if os.path.splitdrive(at)[0] != drive:
+        if os.path.splitdrive(at)[0] != drive or on_another_host(at, root):
             raise ValueError(name)
         if seen is None or at not in seen:
             found = os.lstat(at)

@@ -15,17 +15,19 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import importlib
 import io
 import json
 import ntpath
 import os
+import pathlib
 import sqlite3
 import subprocess
 import sys
 
 import pytest
 
-from jcodemunch_mcp import path_names, server
+from jcodemunch_mcp import key_files, path_names, server
 from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.storage.sqlite_store import _cache_clear
 from jcodemunch_mcp.tools.index_folder import index_folder
@@ -38,6 +40,17 @@ from tests.test_index_repo_reports_lost_downloads import (  # noqa: F401
 from tests.test_safety_checks_see_live_code import SIX
 
 HOST = "files.example.invalid"
+
+
+def _patch(monkeypatch, owner, name, call):
+    """Python 3.10's pathlib keeps its own copy of what it asks the system with."""
+    monkeypatch.setattr(owner, name, call)
+    own = getattr(pathlib, "_normal_accessor", None)
+    if owner in (os, io) and hasattr(own, name):
+        if (owner, name) != (os, "open"):  # there `open` is io's
+            monkeypatch.setattr(own, name, call)
+
+
 WINDOWS = sys.platform == "win32"
 
 
@@ -77,7 +90,7 @@ def asked(monkeypatch):
                 raise FileNotFoundError(2, "refused", str(path))
             return real(path, *args, **kwargs)
 
-        monkeypatch.setattr(owner, name, call)
+        _patch(monkeypatch, owner, name, call)
 
     for name in ("stat", "lstat", "open", "listdir", "scandir", "readlink", "mkdir"):
         spy(os, name)
@@ -88,6 +101,9 @@ def asked(monkeypatch):
     if WINDOWS:
         spy(ntpath, "_getfinalpathname")
         spy(ntpath, "_nt_readlink")
+    # Asking the system about the login service took most of the time here.
+    watch = importlib.import_module("jcodemunch_mcp.tools.get_watch_status")
+    monkeypatch.setattr(watch, "service_status", lambda: {"active": False})
     popen = subprocess.Popen.__init__
 
     def start(self, args, *rest, **kwargs):
@@ -345,6 +361,9 @@ def test_the_rule_for_a_name(monkeypatch):
         r"\\?\UNC\h\s\x",
         r"\\.\pipe\x",
         "//./COM1",
+        "///h/s",
+        r"\\h\\s\x",
+        "//",
     ]
     stays = ["a/b.py", "./a", "../a", "a//b", "/a/b", "NUL", "a.py. ", "a.py:s", ""]
     for name in leaves:
@@ -360,6 +379,34 @@ def test_the_rule_for_a_name(monkeypatch):
     assert path_names.join_local("//h/s/project", "//H/S/project/a.py") is not None
     assert path_names.join_local("//h/s/project", "a.py") is not None
     assert (path_names.join_local("//h/s/project", "//h/t/a.py") is None) is WINDOWS
+
+
+@pytest.mark.parametrize("start", ["\\\\?\\UNC", "//?/UNC", "//./unc"])
+def test_a_project_opened_by_a_device_path_stays_on_its_share(asked, start):
+    """Python 3.10 calls `\\\\?\\UNC` the drive of every share written so."""
+    base = f"{start}/{HOST}/s/project"
+    own = [
+        "a.py",
+        "sub/a.py",
+        f"{start}/{HOST}/s/other/a.py",
+        f"{start}/{HOST.upper()}/S/a",
+    ]
+    for name in own:
+        assert path_names.join_local(base, name) is not None, name
+    for name in [
+        f"{start}/other.invalid/s/project/a.py",
+        f"{start}/{HOST}/t/a.py",
+        f"{start}/{HOST}",
+        "//other.invalid/s/a.py",
+        "../../../other.invalid/s/a.py",
+        f"{start}/{HOST}/s/../../other.invalid/s/a.py",
+        "//?/GLOBALROOT/Device/Mup/other.invalid/s",
+    ]:
+        assert (path_names.join_local(base, name) is None) is WINDOWS, name
+        if WINDOWS and not name.startswith(".."):
+            with pytest.raises(ValueError):
+                key_files._behind_a_link(base, name.replace("/", "\\"))
+    assert not asked, asked
 
 
 def test_a_share_in_the_middle_of_an_index_row_is_not_opened(asked, tmp_path):
@@ -456,8 +503,11 @@ def test_a_project_on_a_share_is_indexed_and_read(tmp_path, monkeypatch):
 
     def answer(owner, name):
         real = getattr(owner, name)
-        monkeypatch.setattr(
-            owner, name, lambda path=".", *a, **k: real(here(path), *a, **k)
+        _patch(
+            monkeypatch,
+            owner,
+            name,
+            lambda path=".", *a, **k: real(here(path), *a, **k),
         )
 
     real_scandir = os.scandir
@@ -498,7 +548,7 @@ def test_a_project_on_a_share_is_indexed_and_read(tmp_path, monkeypatch):
             answer(os.path, name)
     for owner in (builtins, io):
         answer(owner, "open")
-    monkeypatch.setattr(os, "scandir", Listing)
+    _patch(monkeypatch, os, "scandir", Listing)
     final = ntpath._getfinalpathname
     monkeypatch.setattr(
         ntpath,

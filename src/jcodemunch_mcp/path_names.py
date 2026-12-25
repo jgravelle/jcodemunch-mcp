@@ -22,11 +22,26 @@ _SEPARATORS = "/\\"
 
 
 def _share(path: PathLike) -> str:
-    """The share or device ``path`` starts with, "" for a drive or a plain name."""
+    """The share or device ``path`` starts with, "" for a drive or a plain name.
+
+    ⚠⚠ Not ``splitdrive``: Python 3.10 answers ``\\\\?\\UNC`` for every share
+    spelled that way, so one host read as another, and nothing for ``//host``."""
     text = os.fspath(path)
     if text[:1] not in _SEPARATORS or text[1:2] not in _SEPARATORS or len(text) < 2:
         return ""
-    return os.path.splitdrive(text)[0].replace("/", "\\").lower() or "\\\\"
+    parts = [p for p in text.replace("/", "\\").lower().split("\\") if p]
+    kept = 2
+    if parts[:1] in (["?"], ["."]):
+        # A device path is walked up past its share by `..`, so that comes first.
+        rest: list[str] = []
+        for part in parts[1:]:
+            if part == "..":
+                del rest[-1:]
+            elif part != ".":
+                rest.append(part)
+        parts = parts[:1] + rest
+        kept = 4 if rest[:1] == ["unc"] else 2
+    return "\\\\" + "\\".join(parts[:kept])
 
 
 def on_another_host(path: PathLike, base: PathLike) -> bool:
@@ -40,7 +55,10 @@ def on_another_host(path: PathLike, base: PathLike) -> bool:
 def join_local(base: PathLike, name: PathLike) -> Optional[Path]:
     """``base / name``, or None when ``name`` leads to another host."""
     joined = os.path.join(os.fspath(base), os.fspath(name))
-    return None if on_another_host(joined, base) else Path(joined)
+    # The name by itself too: whether a join keeps `//host` depends on the Python.
+    if on_another_host(name, base) or on_another_host(joined, base):
+        return None
+    return Path(joined)
 
 
 def leaves_its_folder(name: str) -> bool:
