@@ -57,7 +57,8 @@ from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
 from ..storage.generation import connect_readonly
 from ..runtime.confidence import symbol_hit_count
 from . import _name_reachability
-from ._corpus_adequacy import UNPROVEN_CEILING, assess_corpus
+from ._corpus_adequacy import UNPROVEN_CEILING, assess_corpus, text_blockers
+from ..refresh_on_read import live_tree_check, live_tree_scoped
 # (LEDGER L-349) The read rule lives in one module; check_edit_safe binds
 # the same function.
 from ._importer_reads import content_search_read_every as _content_search_read_every
@@ -291,6 +292,7 @@ def _check_dead_code_conf(repo: str, target_id: str, storage_path: Optional[str]
     return 0.0
 
 
+@live_tree_scoped
 def check_delete_safe(
     repo: str,
     symbol: str,
@@ -322,6 +324,9 @@ def check_delete_safe(
     except ValueError as e:
         return {"error": str(e)}
 
+    # Before the index loads: the check re-indexes a few changed files, or
+    # says why the index cannot be shown to match the tree.
+    live_tree = live_tree_check(f"{owner}/{name}", storage_path)
     store = IndexStore(base_path=storage_path)
     index = store.load_index(owner, name)
     if not index:
@@ -461,7 +466,12 @@ def check_delete_safe(
     # through `_corpus_adequacy`'s globals, so patching it here would silently
     # do nothing -- the `cli/policy.py` monkeypatch trap, found by a test that
     # patched this name and watched the verdict not move.
-    corpus_adequacy = assess_corpus(index)
+    # Signal 3 searches the stored text, and under `cache_mode: metadata_only`
+    # that is missing or an old copy: only a full index writes it (L-489).
+    corpus_adequacy = assess_corpus(
+        index, live_tree=live_tree,
+        extra_blockers=text_blockers(),
+    )
 
     # ── Signal 5: runtime evidence (Phase 7) ────────────────────────────
     runtime_hits = _runtime_hits(store, owner, name, target_id) if include_runtime else None

@@ -277,7 +277,7 @@ def test_the_walk_rule_stops_at_the_deadline_and_says_so(indexed, monkeypatch):
 
     monkeypatch.setattr(_if, "_walk_refusal", slow_rule)
     cands = dict.fromkeys(f"node_modules/m{i}.js" for i in range(40))
-    out, complete = ror._indexable(Path(src), index, cands, time.monotonic() + 0.3)
+    out, complete = ror._indexable(Path(src), _if.WalkRule(index, src), cands, time.monotonic() + 0.3)
     assert out == []
     assert complete is False
     assert 0 < len(asked) < 40, "the deadline cut the walk rule short"

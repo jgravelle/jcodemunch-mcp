@@ -270,10 +270,12 @@ def _compose_dead_code(
     """Top-N dead-code candidates. Failures degrade silently."""
     try:
         from .find_dead_code import find_dead_code
-        result = find_dead_code(
-            f"{owner}/{name}",
-            storage_path=storage_path,
-        )
+        from ..refresh_on_read import without_live_tree_check
+        with without_live_tree_check():
+            result = find_dead_code(
+                f"{owner}/{name}",
+                storage_path=storage_path,
+            )
         candidates = result.get("dead_symbols") or result.get("candidates") or []
         return candidates[:max_n]
     except Exception:

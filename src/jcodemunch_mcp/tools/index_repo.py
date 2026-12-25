@@ -426,6 +426,42 @@ async def index_repo(
             )
             warnings.append(PARSER_UPGRADE_WARNING)
 
+        # `index_folder` on a clone names its index `owner/repo` too. ⚠⚠ Keep
+        # that folder through a full run: without it nothing compares the index
+        # with the disk, and an uncommitted use read as no use. A folder that is
+        # gone is dropped, or no check could pass again. A run that keeps the
+        # rest of the index cannot do either, nor widen an index of subfolders
+        # to the whole repository it is about to hold, so both are full runs.
+        recorded = getattr(existing_index, "source_root", None) or ""
+        folder = recorded if recorded and os.path.isdir(recorded) else ""
+        roots = getattr(existing_index, "source_roots", None) or [""]
+        if incremental and recorded and (not folder or "" not in roots):
+            incremental = False
+            rebuild_reason = "folder_not_whole" if folder else "folder_gone"
+
+        def _say_folder(result: dict, held: str, from_github) -> dict:
+            """Say which folder the index is of now, or that it lost one."""
+            if held:
+                # The root's run drops an indexed folder its walk skips.
+                below = [os.path.normpath(os.path.join(held, r)) for r in roots if r]
+                nested = [path for path in below if os.path.isdir(path)]
+                then = f", and then index_folder on {', '.join(nested)}," if nested else ""
+                said = f"{owner}/{repo} is also the index of a folder on disk ({held}): it stays recorded, and " + (
+                    f"index_repo wrote files of the index from GitHub, so run index_folder(path='{held}'){then} before "
+                    "you use the delete, rename, edit and dead-code checks."
+                    if from_github
+                    else "the delete, rename, edit and dead-code checks compare the index with it."
+                )
+            elif recorded:
+                said = (
+                    f"The folder {owner}/{repo} was the index of is gone ({recorded}), so it is no longer "
+                    "recorded and the delete, rename, edit and dead-code checks compare the index with no folder."
+                )
+            else:
+                return result
+            result["warnings"] = [*result.get("warnings", []), said]
+            return result
+
         # Fast-path incremental check: if the stored tree SHA matches the current
         # one, no files have changed — skip all file downloads entirely.
         if incremental and current_tree_sha and existing_index is not None:
@@ -445,7 +481,7 @@ async def index_repo(
                 _stamp_incremental_outcome(
                     _sha_match_result, _requested_incremental, True
                 )
-                return _sha_match_result
+                return _say_folder(_sha_match_result, folder, existing_index.file_blob_shas)
 
         # Fetch .gitignore
         gitignore_content = await fetch_gitignore(owner, repo, github_token)
@@ -496,7 +532,7 @@ async def index_repo(
                 _stamp_incremental_outcome(
                     _blob_no_change, _requested_incremental, True
                 )
-                return _blob_no_change
+                return _say_folder(_blob_no_change, folder, existing_index.file_blob_shas)
             files_to_fetch = set(_changed) | set(_new)
             _blob_diff = (_changed, _new, _deleted)
             logger.info(
@@ -568,7 +604,7 @@ async def index_repo(
                 _stamp_incremental_outcome(
                     _incr_no_change, _requested_incremental, True
                 )
-                return _incr_no_change
+                return _say_folder(_incr_no_change, folder, existing_index.file_blob_shas)
 
             files_to_parse = set(changed) | set(new)
             raw_files_subset = {p: current_files[p] for p in files_to_parse if p in current_files}
@@ -583,9 +619,11 @@ async def index_repo(
                 )
             )
 
-            # Only record blob SHAs for files we successfully fetched
-            # (failed fetches keep their old SHA so they're retried next run)
-            incr_blob_shas = {p: blob_shas[p] for p in current_files if p in blob_shas}
+            # A file not read gets a value no blob has, so the next run that finds
+            # another tree on GitHub asks for it again.
+            # ⚠⚠ Every row this save writes is marked, read or not: an unmarked
+            # one says `index_folder` read it from the folder.
+            incr_blob_shas = {p: blob_shas[p] if p in current_files else "unknown" for p in files_to_parse}
             updated = store.incremental_save(
                 owner=owner, name=repo,
                 changed_files=changed, new_files=new, deleted_files=deleted,
@@ -596,6 +634,10 @@ async def index_repo(
                 git_head=current_tree_sha,
                 imports=incr_file_imports,
                 file_blob_shas=incr_blob_shas,
+                file_hashes={
+                    fp: hashlib.sha256(content.encode("utf-8")).hexdigest()
+                    for fp, content in raw_files_subset.items()
+                },
             )
 
             result = {
@@ -612,7 +654,7 @@ async def index_repo(
             if warnings:
                 result["warnings"] = warnings
             _stamp_incremental_outcome(result, _requested_incremental, True)
-            return result
+            return _say_folder(result, updated.source_root if updated else folder, updated and updated.file_blob_shas)
 
         # Full index path
         logger.info("index_repo full — parsing %d files", len(current_files))
@@ -662,7 +704,7 @@ async def index_repo(
             languages=languages,
             file_hashes=file_hashes,
             file_summaries=file_summaries,
-            source_root="",
+            keep_folder=True,
             file_languages=file_languages,
             display_name=repo,
             git_head=current_tree_sha,
@@ -706,7 +748,7 @@ async def index_repo(
         _stamp_incremental_outcome(
             result, _requested_incremental, False, rebuild_reason
         )
-        return result
+        return _say_folder(result, index.source_root, index.file_blob_shas)
 
     except Exception as e:
         logger.error("index_repo failed — %s/%s: %s", owner, repo, e, exc_info=True)

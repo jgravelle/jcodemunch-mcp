@@ -10,7 +10,7 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from .. import config as _config
 from ..parser.symbols import Symbol
@@ -1428,6 +1428,8 @@ class IndexStore:
         parser_generation: Optional[int] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        keep_folder: bool = False,
+        github_writes: Optional[str] = None,
     ) -> "CodeIndex":
         """Save index via SQLite backend."""
         # Validate owner/name for path separators (before any slug computation)
@@ -1462,6 +1464,8 @@ class IndexStore:
             parser_generation=parser_generation,
             prune_embeddings=prune_embeddings,
             publication_stats=publication_stats,
+            keep_folder=keep_folder,
+            github_writes=github_writes,
         )
 
         # Clean up any legacy JSON now that data is safely in SQLite.
@@ -1607,6 +1611,10 @@ class IndexStore:
         """The listed files whose cached text is absent."""
         return self._sqlite.missing_cached_copies(owner, name, file_paths)
 
+    def files_without_their_text(self, owner: str, name: str, index) -> list[str]:
+        """The files with no stored text, or whose copy holds another spelling's."""
+        return self._sqlite.files_without_their_text(owner, name, index)
+
     def detect_changes(
         self,
         owner: str,
@@ -1652,6 +1660,14 @@ class IndexStore:
         """
         return self._sqlite.detect_changes_with_mtimes(owner, name, current_mtimes, hash_fn)
 
+    def github_writes(self, owner: str, name: str) -> Optional[str]:
+        """Changes at every `index_repo` save; see the SQLite method."""
+        return self._sqlite.github_writes(owner, name)
+
+    def record_folder(self, owner: str, name: str, folder: str, git_root: str) -> bool:
+        """Give an index made from GitHub its folder; see the SQLite method."""
+        return self._sqlite.record_folder(owner, name, folder, git_root)
+
     def update_symbol_summaries(
         self, owner: str, name: str, summaries: dict[str, tuple[str, str]]
     ) -> int:
@@ -1687,6 +1703,7 @@ class IndexStore:
         file_cap_status: Optional[dict] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        github_writes: Any = ...,
     ) -> Optional[CodeIndex]:
         """Incrementally update via SQLite backend."""
         # Compute file_languages for changed/new files using existing logic.
@@ -1711,6 +1728,7 @@ class IndexStore:
             file_cap_status=file_cap_status,
             prune_embeddings=prune_embeddings,
             publication_stats=publication_stats,
+            github_writes=github_writes,
         )
 
     def save_branch_delta(self, owner: str, name: str, branch: str, **kwargs) -> None:

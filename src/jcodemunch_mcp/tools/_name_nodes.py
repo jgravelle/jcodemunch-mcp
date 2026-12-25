@@ -1,0 +1,470 @@
+"""What a name in a source file IS, read from the syntax node it sits on.
+
+`plan_refactoring.name_in_use` asks whether a new name is already taken where a
+renamed symbol would meet it. A text match cannot answer that: on this
+project's own tree, 148 of 886 safe renames came back undecided because the new
+name stood in a comment, a docstring or a keyword argument. Line rules cannot
+either: `count=1` alone on a line is a binding or an argument depending on a
+parenthesis lines above it.
+
+⚠⚠ ONE DIRECTION ONLY. An occurrence is dropped when its node is KNOWN to
+neither bind nor read the bare name. Everything else is `BARE`: a node type
+nobody listed, an occurrence inside an ERROR node, a language without a
+grammar here, a file that does not parse. An unknown that was dropped would
+turn into `safe: true`.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import NamedTuple, Optional
+
+from ..word_rule import word_pattern
+
+logger = logging.getLogger(__name__)
+
+#: Binds or reads the bare name, or could.
+BARE = "bare"
+#: Names a member of something: `x.count`, `@count`, a field in a class body.
+MEMBER = "member"
+
+_GRAMMARS = frozenset({"python", "javascript", "typescript", "tsx", "ruby", "go", "rust"})
+
+_STRINGS = frozenset({
+    "string", "string_content", "string_fragment", "string_literal", "template_string",
+    "raw_string_literal", "raw_string_literal_content", "interpreted_string_literal",
+    "interpreted_string_literal_content", "heredoc_content", "bare_string", "char_literal",
+    "regex", "regex_pattern",
+})
+
+_CLASS_NODES = frozenset({
+    "class_definition", "class_declaration", "class", "abstract_class_declaration",
+    "interface_declaration", "module", "impl_item", "trait_item", "struct_item",
+})
+
+_FUNCTION_NODES = frozenset({
+    "function_definition", "lambda", "function_declaration", "function_expression",
+    "arrow_function", "method_definition", "generator_function_declaration",
+    "generator_function", "method", "singleton_method", "function_item",
+    "closure_expression", "method_declaration", "func_literal",
+})
+
+#: The owner of a member of a class nothing names. It could be any class.
+UNNAMED = "?"
+
+_SELF_WORDS = frozenset({"self", "cls", "this", "super", "Self"})
+
+
+class Occurrence(NamedTuple):
+    line: int
+    kind: str
+    #: Is this the name in a definition (`def NAME`, `const NAME =`)?
+    defines: bool = False
+    #: MEMBER only. The type it is known to belong to, `""` for an object whose
+    #: type nothing here names (`other.count`).
+    owner: Optional[str] = None
+    #: BARE only. The class whose body directly holds it, if one does.
+    class_body: Optional[str] = None
+    #: Python, BARE only: this occurrence means the module-level (or built-in)
+    #: name, by the scope Python resolves it in. A local, a parameter and a name
+    #: an enclosing function binds do not.
+    module_name: bool = False
+    #: ... and it is what binds that name there: an import, a `def`, an `=`.
+    binds_module: bool = False
+    #: False when no node could be read: no tree, or an ERROR node.
+    certain: bool = True
+
+
+def occurrences(text: str, language: str, name: str) -> list[Occurrence]:
+    """Every occurrence of *name* in *text* that could matter to a rename, in order."""
+    matches = list(re.finditer(word_pattern(name), text))
+    if not matches:
+        return []
+    root = _parse(text, language)
+    out: list[Occurrence] = []
+    bare: list[tuple[int, object]] = []
+    line, seen, byte = 1, 0, 0
+    for m in matches:
+        gap = text[seen:m.start()]
+        line += gap.count("\n")
+        byte += len(gap.encode("utf-8", "replace"))
+        seen = m.start()
+        if root is None:
+            out.append(Occurrence(line, BARE, certain=False))
+            continue
+        size = len(m.group().encode("utf-8", "replace"))
+        occ = _classify(root, byte, byte + size, language, line)
+        if occ is not None:
+            if occ.kind == BARE and occ.certain:
+                bare.append((len(out), root.descendant_for_byte_range(byte, byte + size)))
+            out.append(occ)
+    if language == "python":
+        for (i, _node), found in zip(bare, _python_scopes([node for _i, node in bare])):
+            out[i] = out[i]._replace(module_name=found[0], binds_module=found[1])
+    return out
+
+
+def _parse(text: str, language: str):
+    """The root node, or None when the file cannot be read as a tree."""
+    from ..parser.grammar_pack import get_parser  # noqa: PLC0415
+    from ..parser.languages import LANGUAGE_REGISTRY  # noqa: PLC0415
+
+    if language not in _GRAMMARS:
+        return None
+    try:
+        parser = get_parser(LANGUAGE_REGISTRY[language].ts_language)
+        return parser.parse(text.encode("utf-8", "replace")).root_node
+    except Exception:
+        logger.debug("no syntax tree for a %s file; every match counts", language, exc_info=True)
+        return None
+
+
+def _text(node) -> str:
+    return node.text.decode("utf-8", "replace") if node is not None else ""
+
+
+def _field_of(node) -> Optional[str]:
+    parent = node.parent
+    if parent is None:
+        return None
+    for i, child in enumerate(parent.children):
+        if child.id == node.id:
+            return parent.field_name_for_child(i)
+    return None
+
+
+def _classify(root, lo: int, hi: int, language: str, line: int) -> Optional[Occurrence]:
+    node = root.descendant_for_byte_range(lo, hi)
+    if node is None:
+        return Occurrence(line, BARE, certain=False)
+    up = node
+    while up is not None:
+        if up.type == "ERROR" or up.is_missing:
+            return Occurrence(line, BARE, certain=False)
+        up = up.parent
+
+    kind = node.type
+    if "comment" in kind:
+        return None
+    if kind in _STRINGS:
+        # `println!("{count}")` reads the variable, and the grammar has no node for it.
+        if language == "rust" and _in_format_braces(node, lo):
+            return Occurrence(line, BARE)
+        return None
+
+    parent = node.parent
+    ptype = parent.type if parent is not None else ""
+    field = _field_of(node)
+
+    if ptype == "keyword_argument" and field == "name":
+        return None
+    if ptype == "keyword_pattern" and parent.children[0].id == node.id:
+        return None  # `case Point(count=x)`
+    if _is_import_source(node, field):
+        return None
+    if _is_object_key(node, field, language):
+        return None
+
+    if kind in ("instance_variable", "class_variable"):
+        return Occurrence(line, MEMBER, owner=_enclosing_class(node, language))
+    receiver = _receiver(node, field, language)
+    if receiver is not None:
+        return Occurrence(line, MEMBER, owner=_receiver_owner(node, receiver, language))
+    if kind in ("property_identifier", "private_property_identifier", "field_identifier"):
+        # A field or method name where it is declared, or a key.
+        return Occurrence(line, MEMBER, owner=_enclosing_class(node, language))
+    if (
+        ptype in ("required_parameter", "optional_parameter")
+        and any(c.type in ("accessibility_modifier", "readonly", "override_modifier") for c in parent.children)
+    ):
+        # `constructor(private count: number)` declares a field.
+        return Occurrence(line, BARE, class_body=_enclosing_class(node, language))
+
+    return Occurrence(
+        line,
+        BARE,
+        defines=(field == "name" and ptype not in ("aliased_import", "import_specifier"))
+        or (field == "left" and ptype.startswith("assignment")),
+        class_body=_direct_class(node, language),
+    )
+
+
+def _in_format_braces(node, lo: int) -> bool:
+    before = node.text[: lo - node.start_byte].replace(b"{{", b"").replace(b"}}", b"")
+    return before.rfind(b"{") > before.rfind(b"}")
+
+
+def _is_import_source(node, field: Optional[str]) -> bool:
+    """The name on the far side of an import: `import NAME as x`, `from NAME import x`."""
+    parent = node.parent
+    if parent is None:
+        return False
+    if parent.type == "import_specifier":
+        return field == "name" and parent.child_by_field_name("alias") is not None
+    if parent.type != "dotted_name":
+        return False
+    statement = parent.parent
+    if statement is None or statement.type not in (
+        "aliased_import", "import_statement", "import_from_statement", "relative_import",
+    ):
+        return False
+    if statement.type == "aliased_import":
+        return _field_of(parent) == "name"
+    if statement.type == "relative_import" or _field_of(parent) == "module_name":
+        return True
+    # `import os.count` binds `os`.
+    return parent.children[0].id != node.id
+
+
+def _is_object_key(node, field: Optional[str], language: str) -> bool:
+    parent = node.parent
+    if parent is None:
+        return False
+    if parent.type in ("pair", "pair_pattern") and field == "key":
+        if language == "python":
+            return False  # `{count: 1}` reads `count`
+        # Ruby's `{ count: }` reads it too.
+        return parent.child_by_field_name("value") is not None
+    if parent.type in ("field_initializer", "field_pattern") and node.type == "field_identifier":
+        return True
+    if parent.type == "literal_element" and language == "go":
+        keyed = parent.parent
+        return (
+            keyed is not None and keyed.type == "keyed_element"
+            and keyed.children[0].id == parent.id and _go_struct_literal(keyed)
+        )
+    return False
+
+
+def _go_struct_literal(keyed) -> bool:
+    """Is the literal's type a struct declared in this file?
+
+    `T{count: 1}` names a field when T is a struct and READS `count` when T is
+    a map, and the two parse alike. Only a declaration settles it.
+    """
+    value = keyed.parent
+    literal = value.parent if value is not None else None
+    if literal is None or literal.type != "composite_literal":
+        return False
+    kind = literal.child_by_field_name("type")
+    if kind is None:
+        return False
+    if kind.type == "struct_type":
+        return True
+    if kind.type != "type_identifier":
+        return False
+    root = literal
+    while root.parent is not None:
+        root = root.parent
+    for top in root.children:
+        if top.type != "type_declaration":
+            continue
+        for spec in top.children:
+            if spec.type == "type_spec" and _text(spec.child_by_field_name("name")) == _text(kind):
+                body = spec.child_by_field_name("type")
+                return body is not None and body.type == "struct_type"
+    return False
+
+
+def _receiver(node, field: Optional[str], language: str):
+    """The node left of the "." (or `::`), or None when nothing is."""
+    parent = node.parent
+    if parent is None:
+        return None
+    if parent.type == "attribute" and field == "attribute":
+        return parent.child_by_field_name("object")
+    if parent.type == "member_expression" and field == "property":
+        return parent.child_by_field_name("object")
+    if parent.type == "selector_expression" and field == "field":
+        return parent.child_by_field_name("operand")
+    if parent.type == "field_expression" and field == "field":
+        return parent.child_by_field_name("value")
+    if parent.type in ("scoped_identifier", "scoped_type_identifier") and field == "name":
+        above = parent.parent
+        while above is not None and above.type in ("scoped_use_list", "use_list", "use_as_clause"):
+            above = above.parent
+        if above is not None and above.type == "use_declaration":
+            # `use m::count;` binds it; `use m::count as c;` does not.
+            return parent if parent.parent.type == "use_as_clause" else None
+        return parent.child_by_field_name("path")
+    if parent.type == "call" and language == "ruby" and field == "method":
+        return parent.child_by_field_name("receiver")
+    if parent.type == "token_tree" and language == "rust":
+        # A macro's arguments are bare tokens: `println!("{}", x.count)`.
+        dot = node.prev_sibling
+        if dot is not None and dot.type in (".", "::"):
+            return dot.prev_sibling or dot
+    return None
+
+
+def _receiver_owner(node, receiver, language: str) -> str:
+    word = _text(receiver)
+    if word.startswith("super("):
+        word = "super"
+    if language == "go":
+        method = node.parent
+        while method is not None and method.type != "method_declaration":
+            method = method.parent
+        name, owner = _go_receiver(method)
+        return owner if word and word == name else word
+    if word in _SELF_WORDS:
+        return _enclosing_class(node, language) or ""
+    return word if re.fullmatch(r"\w+", word) else ""
+
+
+def _go_receiver(method) -> tuple[str, str]:
+    spec = method.child_by_field_name("receiver") if method is not None else None
+    m = re.match(r"\(\s*(\w+)\s+\*?\s*(\w+)", _text(spec))
+    return (m.group(1), m.group(2)) if m else ("", "")
+
+
+def _enclosing_class(node, language: str) -> Optional[str]:
+    up = node.parent
+    while up is not None:
+        if language == "go":
+            if up.type == "method_declaration":
+                return _go_receiver(up)[1] or None
+            if up.type == "type_spec":
+                return _text(up.child_by_field_name("name")) or None
+        elif up.type in _CLASS_NODES and up.parent is not None:
+            return _class_name(up)
+        up = up.parent
+    return None
+
+
+def _class_name(node) -> str:
+    """The class's own name, :data:`UNNAMED` for a class that has none."""
+    name = node.child_by_field_name("type" if node.type == "impl_item" else "name")
+    if name is None and node.parent.type == "variable_declarator":
+        name = node.parent.child_by_field_name("name")  # `const Store = class { ... }`
+    words = re.findall(r"\w+", _text(name).split("<", 1)[0])
+    return words[-1] if words else UNNAMED
+
+
+def _direct_class(node, language: str) -> Optional[str]:
+    """The class whose body holds *node* with no function between them."""
+    up = node.parent
+    while up is not None:
+        if up.type in _FUNCTION_NODES:
+            return None
+        if up.type in _CLASS_NODES and up.parent is not None:
+            return _class_name(up)
+        up = up.parent
+    return None
+
+
+# ── Which scope a Python name means ───────────────────────────────────────
+
+_COMPREHENSIONS = frozenset({
+    "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression",
+})
+_PATTERNS = frozenset({
+    "pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern",
+    "dictionary_splat_pattern", "tuple", "list", "parenthesized_expression",
+})
+_STAR_IMPORT = re.compile(r"^[ \t]*from\s+\S+\s+import\s*\(?\s*\*", re.M)
+
+
+def star_import(text: str) -> bool:
+    """Does the file bind names nothing in it spells?"""
+    return _STAR_IMPORT.search(text) is not None
+
+
+def _python_scopes(nodes: list) -> list[tuple[bool, bool]]:
+    """``(means the module-level name, binds it there)`` for each occurrence of ONE name."""
+    placed = []
+    roles: dict[int, set[str]] = {}
+    for node in nodes:
+        role = _python_role(node)
+        scope = _python_scope(node)
+        if role == "walrus":
+            # `[(n := f(x)) for x in xs]` binds n outside the comprehension.
+            while scope.type in _COMPREHENSIONS:
+                scope = _python_scope(scope)
+            role = "bind"
+        roles.setdefault(scope.id, set()).add(role)
+        placed.append((scope, role))
+    out = []
+    for scope, role in placed:
+        module = _means_module(scope, roles)
+        out.append((module, module and role == "bind"))
+    return out
+
+
+def _means_module(scope, roles: dict[int, set[str]]) -> bool:
+    here, first = scope, True
+    while here.parent is not None:
+        known = roles.get(here.id, ())
+        if "global" in known:
+            return True
+        # A class body's names are seen in that body only.
+        if "bind" in known and (first or here.type != "class_definition"):
+            return False
+        here, first = _python_scope(here), False
+    return True
+
+
+def _python_scope(node):
+    """The scope *node* is evaluated in: a function, lambda, class, comprehension or the module."""
+    child, up = node, node.parent
+    outside = False  # inside a parameter's default or annotation
+    while up is not None:
+        kind = up.type
+        if kind in ("default_parameter", "typed_default_parameter", "typed_parameter"):
+            outside = outside or child.type == "type" or _field_of(child) == "value"
+        elif kind in ("function_definition", "lambda"):
+            field = _field_of(child)
+            if field not in ("name", "return_type") and not (field == "parameters" and outside):
+                return up
+            outside = False
+        elif kind == "class_definition":
+            if _field_of(child) == "body":
+                return up
+        elif kind in _COMPREHENSIONS:
+            clauses = [c for c in up.children if c.type == "for_in_clause"]
+            # The first iterable is evaluated before the comprehension's scope exists.
+            if not (
+                clauses and child.id == clauses[0].id
+                and _within(node, clauses[0].child_by_field_name("right"))
+            ):
+                return up
+        elif up.parent is None:
+            return up
+        child, up = up, up.parent
+    return child
+
+
+def _within(node, outer) -> bool:
+    return outer is not None and outer.start_byte <= node.start_byte and node.end_byte <= outer.end_byte
+
+
+def _python_role(node) -> str:
+    """``bind``, ``walrus``, ``global``, ``nonlocal`` or ``read``."""
+    child, up = node, node.parent
+    while up is not None and up.type in _PATTERNS:
+        child, up = up, up.parent
+    if up is None:
+        return "read"
+    kind, field = up.type, _field_of(child)
+    if kind in ("global_statement", "nonlocal_statement"):
+        return kind.split("_", 1)[0]
+    if kind in ("assignment", "augmented_assignment", "for_statement", "for_in_clause") and field == "left":
+        return "bind"
+    if kind == "named_expression" and field == "name":
+        return "walrus"
+    if kind in ("parameters", "lambda_parameters", "as_pattern_target", "delete_statement", "splat_pattern"):
+        return "bind"
+    if kind == "typed_parameter" and child.type != "type":
+        return "bind"
+    if field == "name" and kind in (
+        "default_parameter", "typed_default_parameter", "function_definition", "class_definition",
+    ):
+        return "bind"
+    if kind == "aliased_import" and field == "alias":
+        return "bind"
+    if kind == "as_pattern" and up.children[-1].id == child.id:
+        return "bind"  # `case Point() as count`
+    if kind == "dotted_name" and up.parent is not None:
+        return "bind" if up.parent.type in ("import_statement", "import_from_statement", "case_pattern") else "read"
+    return "read"

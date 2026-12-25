@@ -25,6 +25,10 @@ from .get_blast_radius import (
 from ._call_graph import _symbol_body
 from ..word_rule import fill_name_template, word_left, word_pattern, word_right
 from ..storage import record_savings
+from ..parser.symbols import MEMBER_KINDS
+from ..refresh_on_read import live_tree_check, live_tree_scoped
+from ._corpus_adequacy import NO_STORED_TEXT, partial_index, text_blockers
+from ._identifier_rules import check_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -762,6 +766,7 @@ def _capture_multiline_sig(
     return sig_lines, line_sep, sig_end_idx
 
 
+@live_tree_scoped
 def plan_refactoring(
     repo: str,
     symbol: str,
@@ -775,6 +780,10 @@ def plan_refactoring(
     """Generate an edit-ready refactoring plan."""
     store = IndexStore(storage_path)
     owner, name = repo.split("/", 1)
+    # A rename plan answers "safe" on its collision check and lists every
+    # file to edit: both read the tree, so it is checked first (see
+    # check_delete_safe), and re-indexes a few changed files.
+    live_tree = live_tree_check(repo, storage_path) if refactor_type == "rename" else None
     index = store.load_index(owner, name)
     if index is None:
         return {"error": f"No index found for {repo}"}
@@ -782,6 +791,7 @@ def plan_refactoring(
     depth = max(1, min(3, depth))
 
     # Resolve symbol(s)
+    sym: dict = {}
     if refactor_type == "extract":
         sym_names = [s.strip() for s in symbol.split(",")]
         syms = []
@@ -799,7 +809,22 @@ def plan_refactoring(
     if refactor_type == "rename":
         if not new_name:
             return {"error": "new_name required for rename"}
-        return _plan_rename(index, store, owner, name, sym, new_name, depth)
+        language = sym.get("language") or (getattr(index, "file_languages", None) or {}).get(sym["file"])
+        validity, why = check_identifier(new_name, language, sym)
+        if validity == "invalid":
+            return {
+                "error": (
+                    f"{new_name!r} is not a usable {language} name "
+                    f"({(why or '').replace('_', ' ')}); renaming to it would break the file."
+                ),
+                "invalid_name": {"new_name": new_name, "language": language, "reason": why},
+            }
+        result = _plan_rename(index, store, owner, name, sym, new_name, depth)
+        if live_tree is not None and live_tree.get("current") is not True:
+            _not_live(result, live_tree)
+        elif partial_index(index):
+            _not_certified(result, {"reason": "partial_index", "note": partial_index(index)})
+        return result
 
     elif refactor_type == "move":
         if not new_file:
@@ -2098,7 +2123,7 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
     sym_file = sym["file"]
 
     # Collision check
-    collision = _check_collision(index, new_name, sym_file, store, owner, name, depth)
+    collision = _check_collision(index, new_name, sym_file, store, owner, name, depth, sym)
 
     # Find affected files (importers that reference the name)
     affected, unresolvable = _find_affected_files(index, store, owner, name, sym_file, sym_name, depth)
@@ -2166,7 +2191,231 @@ def _generate_rename_blocks(content, old_name, new_name, language):
     return blocks
 
 
-def _check_collision(index, new_name, sym_file, store, owner, name, depth):
+def _not_live(result: dict, live_tree: dict) -> None:
+    """A rename plan over a tree the index could not be shown to match.
+
+    The collision check found nothing in files it may not hold as they are,
+    and the edit list can miss a file added since: ``safe`` is never True
+    then, and a warning names the reason.
+    """
+    reason = live_tree.get("reason", "unknown")
+    note = (
+        f"The source tree could not be shown to match the index ({reason}), so a "
+        "name or a use added since it was built is invisible here: re-index and plan again."
+    )
+    _not_certified(
+        result, {"reason": "live_tree_not_current", "live_tree": dict(live_tree), "note": note}
+    )
+
+
+def _not_certified(result: dict, why: dict) -> None:
+    """``safe`` is never True on this plan, and a warning carries ``why``."""
+    check = result.get("collision_check")
+    # Order: a collision (False) stands; the live tree outranks the graph's
+    # unresolvable and name_in_use, as in check_rename_safe.
+    if isinstance(check, dict) and check.get("safe") is not False:
+        check["safe"] = None
+        check["unresolvable"] = dict(why)
+    result.setdefault("warnings", []).append(dict(why))
+    summary = result.get("summary")
+    if isinstance(summary, dict):
+        summary["warnings"] = len(result["warnings"])
+
+
+#: Languages where a function and a variable share one namespace, so a binding
+#: the index does not hold as a symbol can collide with a renamed function.
+#: Java, Kotlin, Groovy, C#, Scala and PHP keep the collision-only answer.
+NAME_IN_USE_LANGUAGES = frozenset({"python", "javascript", "typescript", "tsx", "ruby", "go", "rust"})
+
+
+def name_in_use(index, store, owner: str, name: str, files, new_name: str, sym: dict) -> Optional[dict]:
+    """The first place ``new_name`` could collide though no indexed symbol carries it.
+
+    ⚠⚠ The collision checks compare ``new_name`` with indexed SYMBOLS, and a
+    module variable (``compute = 7``), a local or an import alias is not one,
+    so ``helper`` -> ``compute`` answered ``safe: true`` with ``compute``
+    bound in the importer. A text match alone is far too broad, so each one is
+    read from its syntax node (``_name_nodes``): a comment, a string, a keyword
+    argument, an object key and a member of something else are not uses of the
+    bare name. What cannot be read counts.
+
+    A function, in the defining file and its importers, meets the name where
+
+    - no indexed symbol's span holds it (module level, or a symbol the index
+      has no span for, or a file it has no symbols for); or
+    - the innermost symbol around it also uses the old name BARE, so the new
+      name would shadow it or be shadowed. ``mod.helper()`` cannot be
+      shadowed. The target's own name in its definition is not a use; a
+      recursive call is; or
+    - (Python) any function there means the module-level or built-in name by
+      it: ``len(xs)`` in a function that never names ``helper`` calls the
+      renamed function once ``helper`` is called ``len``, and ``global state``
+      overwrites it. A file that never binds the old name bare
+      (``import util``, ``import helper as h``) is not asked this, nor about
+      its module level.
+
+    A method, property or field meets it only as a member of its own class
+    (``self``, ``this``, the class's name, Go's receiver, Ruby's ``@name``) or
+    as a name bound directly in the class body, in the defining file.
+    ``{"reason": "name_in_use", "file", "line", "text", "note"}`` or None.
+    """
+    from ._name_nodes import occurrences, star_import  # noqa: PLC0415
+
+    unparsed = _named_in_unparsed(index, store, owner, name, files, new_name)
+    if unparsed is not None:
+        return unparsed
+    languages = getattr(index, "file_languages", None) or {}
+    language = sym.get("language") or languages.get(sym.get("file"))
+    if text_blockers() and (language in NAME_IN_USE_LANGUAGES or _unparsed(index).intersection(files)):
+        return {"reason": "no_stored_text", "note": NO_STORED_TEXT[0].upper() + NO_STORED_TEXT[1:] + "."}
+    if language not in NAME_IN_USE_LANGUAGES:
+        return None
+    member = sym.get("kind") in MEMBER_KINDS
+    by_file: dict[str, list] = {}
+    for s in index.symbols:
+        if s.get("file") in files:
+            by_file.setdefault(s["file"], []).append(s)
+    for fpath in sorted(files):
+        if member and fpath != sym.get("file"):
+            continue
+        content, err = _get_file_content_safe(store, owner, name, fpath)
+        if err or not content:
+            continue
+        lang = language if fpath == sym.get("file") else languages.get(fpath, "")
+        found = occurrences(content, lang, new_name)
+        if not found:
+            continue
+        symbols = by_file.get(fpath, [])
+        if member:
+            hit = _member_hit(found, index, sym)
+        else:
+            old = occurrences(content, lang, sym.get("name") or "")
+            hit = _bare_hit(
+                found,
+                [sp for sp in map(_line_span, symbols) if sp],
+                _uses_of_old_name(old, sym, fpath),
+                bound=(
+                    lang != "python" or fpath == sym.get("file") or star_import(content)
+                    or any(occ.binds_module or not occ.certain for occ in old)
+                ),
+            )
+        if hit is None:
+            continue
+        note = (
+            f"{new_name!r} is already a name in {fpath} (line {hit.line}) where the renamed "
+            "symbol would meet it, though no indexed symbol is called that: a "
+            "variable, a parameter, an import alias or an attribute. Read that line first."
+        )
+        if not symbols:
+            note += f" The index holds no symbols for {fpath}, so every use of the name there counts."
+        lines = content.split("\n")
+        return {
+            "reason": "name_in_use",
+            "file": fpath,
+            "line": hit.line,
+            "text": lines[hit.line - 1].strip()[:200],
+            "note": note,
+        }
+    return None
+
+
+def _unparsed(index) -> set[str]:
+    """The files whose last parse failed."""
+    from .index_folder import PARSE_FAILED_FILES_KEY  # noqa: PLC0415
+
+    return set((getattr(index, "coverage", None) or {}).get(PARSE_FAILED_FILES_KEY) or ())
+
+
+def _named_in_unparsed(index, store, owner: str, name: str, files, new_name: str) -> Optional[dict]:
+    """The new name in the text of a file whose last parse failed.
+
+    The index holds no symbols for one, so a function already called that was
+    no conflict in the languages answered by symbols alone.
+    """
+    word = re.compile(word_pattern(new_name))
+    for fpath in sorted(_unparsed(index).intersection(files)):
+        content, err = _get_file_content_safe(store, owner, name, fpath)
+        for n, line in enumerate(content.split("\n"), 1):
+            if err or word.search(line):
+                return {
+                    "reason": "name_in_use",
+                    "file": fpath,
+                    "line": n,
+                    "text": line.strip()[:200],
+                    "note": (
+                        f"{fpath} could not be parsed, so the index holds no symbols for it, and "
+                        f"{new_name!r} may be defined there. Read that file first."
+                    ),
+                }
+    return None
+
+
+def _line_span(symbol: dict) -> Optional[tuple[int, int]]:
+    try:
+        lo = int(symbol.get("line") or 0)
+        hi = int(symbol.get("end_line") or lo)
+    except (TypeError, ValueError):
+        return None
+    return (lo, max(lo, hi)) if lo > 0 else None
+
+
+def _uses_of_old_name(found: list, sym: dict, fpath: str) -> list[int]:
+    """The lines that use the old name bare, the target's own definition of it left out."""
+    from ._name_nodes import BARE  # noqa: PLC0415
+
+    bare = [occ for occ in found if occ.kind == BARE]
+    span = _line_span(sym) if fpath == sym.get("file") else None
+    if span:
+        own = next((occ for occ in bare if occ.defines and span[0] <= occ.line <= span[1]), None)
+        if own is not None:
+            bare.remove(own)
+    return [occ.line for occ in bare]
+
+
+def _bare_hit(found: list, spans: list, uses: list[int], bound: bool = True):
+    """The first use of the new name that a renamed function would meet.
+
+    ``bound``: the file holds the old name bare at module level, so the new
+    name lands there too. False only where that is known not to be so.
+    """
+    from ._name_nodes import BARE  # noqa: PLC0415
+
+    for occ in found:
+        if occ.kind != BARE:
+            continue
+        around = [sp for sp in spans if sp[0] <= occ.line <= sp[1]]
+        if not occ.certain or (bound and (not around or occ.module_name)):
+            return occ
+        if not around:
+            continue
+        size = min(hi - lo for lo, hi in around)
+        # Two symbols on one line are equally innermost: either one counts.
+        inner = [sp for sp in around if sp[1] - sp[0] == size]
+        if any(lo <= used <= hi for lo, hi in inner for used in uses):
+            return occ
+    return None
+
+
+def _member_hit(found: list, index, sym: dict):
+    """The first use of the new name that a renamed member would meet."""
+    from ._name_nodes import MEMBER, UNNAMED  # noqa: PLC0415
+
+    parent = index.get_symbol(sym.get("parent")) if sym.get("parent") else None
+    cls = parent.get("name") if parent else None
+    span = _line_span(parent) if parent else None
+    for occ in found:
+        if not occ.certain:
+            if span is None or span[0] <= occ.line <= span[1]:
+                return occ
+        elif occ.kind == MEMBER:
+            if cls is None or occ.owner in (cls, UNNAMED):
+                return occ
+        elif occ.class_body is not None and (cls is None or occ.class_body in (cls, UNNAMED)):
+            return occ
+    return None
+
+
+def _check_collision(index, new_name, sym_file, store, owner, name, depth, sym=None):
     """Check if new_name collides with existing symbols in affected files.
 
     ``safe`` is tri-state: ``None`` when nothing collided in the files checked
@@ -2185,6 +2434,12 @@ def _check_collision(index, new_name, sym_file, store, owner, name, depth):
         return {"safe": False, "conflicts": conflicts}
     if unresolvable:
         return {"safe": None, "conflicts": [], "unresolvable": unresolvable}
+    in_use = (
+        name_in_use(index, store, owner, name, files_to_check, new_name, sym)
+        if sym is not None else None
+    )
+    if in_use:
+        return {"safe": None, "conflicts": [], "unresolvable": in_use}
     return {"safe": True, "conflicts": []}
 
 

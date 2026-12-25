@@ -41,7 +41,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from ..retrieval.verdict import index_coverage_meta
+from ..retrieval.verdict import index_coverage_meta, index_truncation_meta
 from ..security import resolve_within
 
 logger = logging.getLogger(__name__)
@@ -72,10 +72,25 @@ DATA_LANGUAGES = frozenset({"json", "yaml", "toml", "xml"})
 LOAD_AUGMENTED_LANGUAGES = frozenset({"csharp", "go", "kotlin", "java", "scala", "racket", "php", "rust"})
 
 
+#: Why an answer that searched file text proves nothing under that setting.
+NO_STORED_TEXT = (
+    "under `cache_mode: metadata_only` the index's copy of a file's text can be "
+    "missing or out of date, so no search of it proves a name unused or free "
+    "(set `cache_mode: full` and run index_folder with `incremental: false`)"
+)
+
+
+def text_blockers() -> list[str]:
+    """``["no_stored_text"]`` when the stored text cannot carry an absence claim."""
+    from ..storage.text_filter import _bodies_written
+
+    return [] if _bodies_written() else ["no_stored_text"]
+
+
 class CorpusAdequacy:
     """Whether an absence claim over this index is publishable, and why not."""
 
-    __slots__ = ("index_freshness", "withheld", "coverage_complete", "blockers")
+    __slots__ = ("index_freshness", "withheld", "coverage_complete", "blockers", "live_tree", "partial")
 
     def __init__(
         self,
@@ -83,11 +98,17 @@ class CorpusAdequacy:
         withheld: dict,
         coverage_complete: Optional[bool],
         blockers: list[str],
+        live_tree: Optional[dict] = None,
+        partial: Optional[str] = None,
     ):
         self.index_freshness = index_freshness
         self.withheld = withheld
         self.coverage_complete = coverage_complete
         self.blockers = blockers
+        # `refresh_on_read.live_tree_check`'s answer, kept when it was not current.
+        self.live_tree = live_tree
+        # `partial_index`'s sentence: the walk stopped at its file cap.
+        self.partial = partial
 
     @property
     def adequate(self) -> bool:
@@ -109,6 +130,8 @@ class CorpusAdequacy:
             out["withheld"] = dict(self.withheld)
         if self.blockers:
             out["blockers"] = list(self.blockers)
+        if self.live_tree:
+            out["live_tree"] = dict(self.live_tree)
         return out
 
     def warning(self) -> Optional[str]:
@@ -120,6 +143,22 @@ class CorpusAdequacy:
             parts.append(
                 "the index was built at a revision the working tree has since "
                 "moved off, so an importer added after it is invisible"
+            )
+        if "live_tree_not_current" in self.blockers:
+            live = self.live_tree or {}
+            reason = live.get("reason", "unknown")
+            if live.get("unchecked"):
+                reason += f", {live['unchecked']}"
+            parts.append(
+                "the source tree could not be shown to match the index "
+                f"(reason: {reason}), so a use added since it was built may be "
+                "invisible"
+            )
+        if "partial_index" in self.blockers:
+            parts.append("the index stopped at its file cap, so whole files are missing from it")
+        if "no_stored_text" in self.blockers:
+            parts.append(
+                NO_STORED_TEXT
             )
         if "index_freshness_unknown" in self.blockers:
             parts.append(
@@ -150,6 +189,7 @@ class CorpusAdequacy:
             + "; ".join(parts)
             + f". Confidence is capped at {UNPROVEN_CEILING}; re-index (and raise "
             "max_file_size if files were withheld) to restore proof."
+            + (f" {self.partial}" if self.partial else "")
         )
 
 
@@ -299,12 +339,28 @@ def withheld_view(index, store, withheld: dict):
     return _IndexWithWithheld(index, withheld), _StoreWithWithheld(store, withheld)
 
 
-def assess_corpus(index, *, extra_blockers=()) -> CorpusAdequacy:
+def partial_index(index) -> Optional[str]:
+    """What an index cut off by its file cap is missing and the setting that
+    lifts the cap, or None for an index that holds every file its walk found.
+
+    The absence answers say this whatever the live tree shows: such an index is
+    KNOWN to lack files, and nothing on disk tells one it left out from a new one.
+    """
+    block = index_truncation_meta(getattr(index, "file_cap_status", None))
+    return block["note"] if block else None
+
+
+def assess_corpus(index, *, extra_blockers=(), live_tree=None) -> CorpusAdequacy:
     """Assess whether this index can back a proof of unreachability.
 
     ``extra_blockers`` lets a caller add a cause it alone can see — the
     unresolved runtime-discovery sites of #569 — without this module growing a
     dependency on the dead-code tools it serves.
+
+    ``live_tree`` is ``refresh_on_read.live_tree_check``'s answer, taken by the
+    caller before it loaded ``index``. Anything but ``current: True`` blocks:
+    repo-level freshness compares HEAD only, so an uncommitted use read
+    ``fresh`` and a delete was certified over it.
     """
     freshness = _repo_freshness(index)
     coverage = index_coverage_meta(index) or {}
@@ -326,5 +382,9 @@ def assess_corpus(index, *, extra_blockers=()) -> CorpusAdequacy:
         # thereby incomplete, which is why this tests ``is False``.
         blockers.append("corpus_incomplete")
     blockers.extend(extra_blockers)
+    live = None
+    if live_tree is not None and live_tree.get("current") is not True:
+        blockers.append("live_tree_not_current")
+        live = live_tree
 
-    return CorpusAdequacy(freshness, withheld, complete, blockers)
+    return CorpusAdequacy(freshness, withheld, complete, blockers, live, partial_index(index))

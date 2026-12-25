@@ -19,10 +19,14 @@ from bisect import bisect_left
 from collections import deque
 from typing import Optional
 
+from functools import wraps
+
+from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ..storage import IndexStore
 from ..parser.imports import resolve_specifier
 from ..parser.symbols import STATE_KINDS
 from ._utils import resolve_repo as _resolve_repo
+from ._corpus_adequacy import NO_STORED_TEXT, partial_index, text_blockers
 from ._call_graph import (
     LANGUAGES_CALLED_ACROSS_FILES_WITHOUT_AN_IMPORT,
     FileWords,
@@ -1124,7 +1128,7 @@ def _mark_callers_from_references(
                 break
 
 
-def get_dead_code_v2(
+def _get_dead_code_v2(
     repo: str,
     min_confidence: float = 0.5,
     include_tests: bool = False,
@@ -1867,4 +1871,92 @@ def _call_graph_only_dead_code(
             "repository has no dead code. Lower min_confidence to "
             f"{_CALL_GRAPH_ONLY_CONFIDENCE} to see the candidates."
         )
+    return result
+
+
+@live_tree_scoped
+@wraps(_get_dead_code_v2)
+def get_dead_code_v2(
+    repo: str,
+    min_confidence: float = 0.5,
+    include_tests: bool = False,
+    max_results: int = 100,
+    file_pattern: Optional[str] = None,
+    storage_path: Optional[str] = None,
+    degeneracy_cutoff: Optional[float] = None,
+    entry_point_patterns: Optional[list[str]] = None,
+) -> dict:
+    # ⚠⚠ A dead symbol is a claim about the TREE: the live-tree check runs
+    # before the index loads, and re-indexes a few changed files. When the tree
+    # cannot be shown to match the index, no row may claim more than
+    # `UNPROVEN_CEILING`, the cap `find_dead_code` applies to the same cause.
+    try:
+        owner, name = _resolve_repo(repo, storage_path)
+    except ValueError as e:
+        return {"error": str(e)}
+    live_tree = live_tree_check(f"{owner}/{name}", storage_path)
+    result = _get_dead_code_v2(
+        repo,
+        min_confidence=min_confidence,
+        include_tests=include_tests,
+        max_results=max_results,
+        file_pattern=file_pattern,
+        storage_path=storage_path,
+        degeneracy_cutoff=degeneracy_cutoff,
+        entry_point_patterns=entry_point_patterns,
+    )
+    if not isinstance(result, dict) or "error" in result:
+        return result
+    # A note and nothing else: the rows and `signal_warning`, which the health
+    # grade reads, are what they were on an index cut off by its file cap.
+    partial = partial_index(
+        IndexStore(base_path=storage_path).open_selective(owner, name, symbol_ids=())
+    )
+    if partial:
+        result["partial_index"] = partial
+    if text_blockers():
+        result = _capped(result, "no_stored_text", NO_STORED_TEXT[0].upper() + NO_STORED_TEXT[1:] + ".", min_confidence)
+    if live_tree.get("current") is True:
+        return result
+    return _withheld_for_live_tree(result, live_tree, min_confidence)
+
+
+def _capped(result: dict, blocker: str, note: str, min_confidence: float) -> dict:
+    """Cap every row at ``UNPROVEN_CEILING``; past ``min_confidence``, return none."""
+    from ._corpus_adequacy import UNPROVEN_CEILING
+
+    rows = result.get("dead_symbols") or []
+    for row in rows:
+        conf = row.get("confidence")
+        if isinstance(conf, (int, float)) and conf > UNPROVEN_CEILING:
+            row["uncapped_confidence"] = conf
+            row["confidence"] = UNPROVEN_CEILING
+            row["confidence_capped_by"] = list(row.get("confidence_capped_by") or []) + [
+                blocker
+            ]
+    if min_confidence > UNPROVEN_CEILING and rows:
+        result["dead_symbols"] = []
+        meta = result.get("_meta")
+        if isinstance(meta, dict):
+            meta["total_matches"] = 0
+            meta["truncated"] = False
+    prior = result.get("signal_warning")
+    result["signal_warning"] = f"{prior} {note}" if prior else note
+    return result
+
+
+def _withheld_for_live_tree(result: dict, live_tree: dict, min_confidence: float) -> dict:
+    """Cap the rows and say why the tree could not be shown to match."""
+    from ._corpus_adequacy import UNPROVEN_CEILING
+
+    reason = live_tree.get("reason", "unknown")
+    if live_tree.get("unchecked"):
+        reason += f", {live_tree['unchecked']}"
+    note = (
+        f"The source tree could not be shown to match the index (reason: {reason}), "
+        "so a use added since it was built may be invisible. Confidence is capped at "
+        f"{UNPROVEN_CEILING}; re-index to restore proof."
+    )
+    _capped(result, "live_tree_not_current", note, min_confidence)
+    result["live_tree"] = dict(live_tree)
     return result

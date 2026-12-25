@@ -16,7 +16,7 @@ import uuid
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Callable, NamedTuple, Optional, cast
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 
 from ..parser.imports import written_imports
 from ..parser.symbols import Symbol
@@ -641,6 +641,11 @@ def _cache_put(
 # else reloads: a different token, a changed meta row, a token absent on
 # either side (an index written before this key, or by an older release).
 _CONTENT_GENERATION_KEY = "content_generation"
+
+
+def _content_generation(conn: sqlite3.Connection) -> Optional[str]:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (_CONTENT_GENERATION_KEY,)).fetchone()
+    return row[0] if row is not None else None
 
 
 def _bump_content_generation(conn: sqlite3.Connection) -> None:
@@ -1388,6 +1393,10 @@ def _unlink_retry(path: Path, retries: int = 3, delay: float = 0.1) -> bool:
     return False  # unreachable, but satisfies type checkers
 
 
+# Meta row: a new value at every `index_repo` save (see `github_writes`).
+_GITHUB_WRITES = "github_writes"
+
+
 class IndexIdentityConflict(ValueError):
     """The index slot for a repository already holds a different repository.
 
@@ -1855,19 +1864,13 @@ class SQLiteIndexStore:
                 (branch, git_head, datetime.now().isoformat(), base_head),
             )
 
+            held = self._hold_back(conn, raw_files, branch)
             conn.commit()
         finally:
             conn.close()
 
-        # Write raw content files for branch delta
-        content_dir = self._content_dir(owner, name)
-        content_dir.mkdir(parents=True, exist_ok=True)
-        for file_path, content in raw_files.items():
-            file_dest = self._safe_content_path(content_dir, file_path)
-            if not file_dest:
-                raise ValueError(f"Unsafe file path in raw_files: {file_path}")
-            file_dest.parent.mkdir(parents=True, exist_ok=True)
-            self._write_cached_text(file_dest, content)
+        self._write_content(self._content_dir(owner, name), raw_files)
+        self._settle(db_path, held, branch)
 
         # Evict branch-specific cache entry
         safe_name = self._safe_repo_component(name, "name")
@@ -2155,8 +2158,15 @@ class SQLiteIndexStore:
         parser_generation: Optional[int] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        keep_folder: bool = False,
+        github_writes: Optional[str] = None,
     ) -> "CodeIndex":
         """Save a full index to SQLite. Replaces all existing data.
+
+        ``keep_folder``: record the folder the index names when this save gets
+        the lock, if it is still on disk, whatever ``source_root`` says.
+        ``github_writes``: for a save of a folder's files, what
+        :meth:`github_writes` said before the run read or stored any of them.
 
         ``parser_generation``: the generation to record, when the save carries
         files from the old index that this run did not re-parse. Left out, the
@@ -2181,6 +2191,12 @@ class SQLiteIndexStore:
 
         if file_hashes is None:
             file_hashes = {fp: _file_hash(content) for fp, content in raw_files.items()}
+        not_own = self._not_their_own(
+            self._content_dir_or_none(owner, name), {fp: file_hashes.get(fp) for fp in normalized_source_files}, raw_files
+        )
+        if not_own:
+            file_hashes = {**file_hashes, **dict.fromkeys(not_own, "")}
+            file_mtimes = {fp: mt for fp, mt in (file_mtimes or {}).items() if fp not in not_own}
 
         # Serialize symbols with the helper whose shape matches a row read
         # back from disk: this list becomes the index the cache pre-warms
@@ -2251,7 +2267,7 @@ class SQLiteIndexStore:
                 normalized_source_files, raw_files,
                 file_hashes, file_languages, file_mtimes,
                 file_blob_shas, file_summaries, file_sizes, imports,
-                prune_embeddings, publication_stats,
+                prune_embeddings, publication_stats, keep_folder, github_writes,
             )
         _evict_result_cache(owner, name)
         return saved
@@ -2274,6 +2290,8 @@ class SQLiteIndexStore:
         imports,
         prune_embeddings=False,
         publication_stats=None,
+        keep_folder=False,
+        github_writes=None,
     ):
         """Inner body of save_index; runs under the indexwrite lock."""
         conn = self._connect(db_path)
@@ -2288,6 +2306,27 @@ class SQLiteIndexStore:
             row = conn.execute("SELECT value FROM meta WHERE key = 'repo'").fetchone()
             if row is not None and _meta_names_other_repo({"repo": row[0]}, owner, name):
                 raise IndexIdentityConflict(f"{owner}/{name}", row[0])
+            written = conn.execute("SELECT value FROM meta WHERE key = ?", (_GITHUB_WRITES,)).fetchone()
+            github = written[0] if written is not None else None
+            if file_blob_shas and keep_folder:
+                github = uuid.uuid4().hex
+            elif index.source_root and github != github_writes:
+                # ⚠⚠ `index_repo` saved during this run, and its text may be in
+                # the stored copies this run wrote. Which ones is not known.
+                file_blob_shas = index.file_blob_shas = dict.fromkeys(normalized_source_files, "unknown")
+            if keep_folder:
+                # ⚠⚠ Read here, not by the caller: `index_repo` downloads for
+                # minutes, and an `index_folder` that recorded a clone meanwhile
+                # lost it, so nothing compared the index with that clone.
+                recorded = self._read_meta(conn)
+                folder = recorded.get("source_root") or ""
+                index.source_root = folder if folder and os.path.isdir(folder) else ""
+                index.git_root = (recorded.get("git_root") or "") if index.source_root else ""
+                # The folders indexed below it: the check names their runs too.
+                nested = [r for r in _safe_json_load_list(recorded.get("source_roots") or "[]") if r]
+                index.source_roots = ["", *nested] if nested and index.source_root else []
+                index.racket_config_digest = _racket_config_digest_for(index.source_root, index.languages)
+                index.racket_reader_generation = _racket_reader_generation_for(index.source_root, index.languages)
             conn.execute("DELETE FROM symbols")
             conn.execute("DELETE FROM files")
             # Keep embedding metadata beside retained live vectors (#522).
@@ -2299,6 +2338,8 @@ class SQLiteIndexStore:
             )
 
             self._write_meta(conn, index)
+            if github is not None:
+                conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (_GITHUB_WRITES, github))
             _bump_content_generation(conn)
 
             # Insert symbols
@@ -2354,6 +2395,7 @@ class SQLiteIndexStore:
             # The meta this save wrote, read in its own transaction, so the
             # pre-warmed entry records the content generation it holds (L-343).
             saved_meta = self._read_meta(conn)
+            held = self._hold_back(conn, raw_files)
             conn.commit()
         finally:
             conn.close()
@@ -2361,18 +2403,12 @@ class SQLiteIndexStore:
         if pruned_embeddings:
             embeddings._invalidate_matrix()
 
-        # Write raw content files
         content_dir = self._content_dir(owner, name)
-        content_dir.mkdir(parents=True, exist_ok=True)
-        for file_path, content in raw_files.items():
-            file_dest = self._safe_content_path(content_dir, file_path)
-            if not file_dest:
-                raise ValueError(f"Unsafe file path in raw_files: {file_path}")
-            file_dest.parent.mkdir(parents=True, exist_ok=True)
-            self._write_cached_text(file_dest, content)
+        self._write_content(content_dir, raw_files)
         from . import text_filter as _text_filter
 
         _text_filter.record(content_dir, raw_files.items())
+        self._settle(db_path, held)
 
         # Pre-warm cache so the next load_index() is instant
         # Use safe_name to match the key used by load_index's _cache_get
@@ -2894,6 +2930,7 @@ class SQLiteIndexStore:
         file_cap_status: Optional[dict] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        github_writes: Any = ...,
     ) -> Optional["CodeIndex"]:
         """Incrementally update an existing index (delta write).
 
@@ -2904,6 +2941,7 @@ class SQLiteIndexStore:
 
         ``prune_embeddings`` grants snapshot cleanup only when the caller has
         established complete full-root coverage before this publication.
+        ``github_writes``: as for :meth:`save_index`; left out, it is not compared.
         """
         if publication_stats is not None:
             publication_stats["embeddings_reclaimed"] = 0
@@ -2930,10 +2968,77 @@ class SQLiteIndexStore:
                 new_symbols, raw_files, languages, git_head, file_summaries,
                 file_languages, imports, context_metadata, file_blob_shas,
                 file_hashes, file_mtimes, package_names, file_cap_status,
-                prune_embeddings, publication_stats,
+                prune_embeddings, publication_stats, github_writes,
             )
         _evict_result_cache(owner, name)
         return saved
+
+    def github_writes(self, owner: str, name: str) -> Optional[str]:
+        """Changes at every `index_repo` save; None for an index without one.
+
+        A full `index_folder` run stores the files' text first and the rows at
+        the end. ⚠⚠ Read under the write lock: `index_repo` too stores text
+        after it commits this value, and a run that began in between would hold
+        the new value over text that is still being replaced.
+        """
+        db_path = self._db_path(owner, name)
+        if not db_path.is_file():
+            return None
+        from . import process_locks
+        from .generation import connect_readonly
+
+        def read() -> Optional[str]:
+            conn = connect_readonly(db_path)
+            try:
+                row = conn.execute("SELECT value FROM meta WHERE key = ?", (_GITHUB_WRITES,)).fetchone()
+            except sqlite3.OperationalError:  # no table yet: another process is making it
+                logger.debug("github_writes: %s not readable yet", db_path, exc_info=True)
+                return None
+            finally:
+                conn.close()
+            return row[0] if row is not None else None
+
+        if read() is None:
+            return None
+        lock_target, storage_root = f"{owner}/{name}", str(self.base_path)
+        with process_locks.held("indexwrite", lock_target, storage_root, wait_seconds=60.0) as got_lock:
+            if not got_lock:
+                detail = process_locks.current_holder_diagnostic("indexwrite", lock_target, storage_root)
+                raise RuntimeError(f"Could not acquire index-write lock for {lock_target} after 60s{detail}")
+            return read()
+
+    def record_folder(self, owner: str, name: str, folder: str, git_root: str) -> bool:
+        """Say which folder an index without one is of. True when written.
+
+        ⚠⚠ Never moves an index that names a folder already. Raises when the
+        row cannot be written: the caller must not go on over an index that no
+        check compares with the disk.
+        """
+        db_path = self._db_path(owner, name)
+        if not db_path.exists():
+            return False
+        from . import process_locks
+
+        lock_target, storage_root = f"{owner}/{name}", str(self.base_path)
+        with process_locks.held("indexwrite", lock_target, storage_root, wait_seconds=60.0) as got_lock:
+            if not got_lock:
+                detail = process_locks.current_holder_diagnostic("indexwrite", lock_target, storage_root)
+                raise RuntimeError(f"Could not acquire index-write lock for {lock_target} after 60s{detail}")
+            conn = self._connect(db_path)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._read_meta(conn).get("source_root"):
+                    return False
+                conn.executemany(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    [("source_root", folder), ("git_root", git_root)],
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            _cache_evict(owner, name)
+        _evict_result_cache(owner, name)
+        return True
 
     def update_symbol_summaries(
         self, owner: str, name: str, summaries: dict[str, tuple[str, str]]
@@ -3137,6 +3242,7 @@ class SQLiteIndexStore:
         file_cap_status: Optional[dict] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        github_writes: Any = ...,
     ) -> Optional["CodeIndex"]:
         """Inner body of incremental_save; runs under the indexwrite lock."""
         db_path = self._db_path(owner, name)
@@ -3198,6 +3304,14 @@ class SQLiteIndexStore:
 
             _bump_content_generation(conn)
 
+            from_github = file_blob_shas is not None
+            if not from_github and github_writes is not ...:
+                written = conn.execute("SELECT value FROM meta WHERE key = ?", (_GITHUB_WRITES,)).fetchone()
+                if (written[0] if written is not None else None) != github_writes:
+                    # ⚠⚠ `index_repo` saved during this run, and may have put
+                    # symbols of its own beside those this save writes.
+                    file_blob_shas = dict.fromkeys([*changed_files, *new_files], "unknown")
+
             # The stored BM25 statistics describe the symbols as they were;
             # cleared in this transaction, refilled by the next search (#1343).
             from . import bm25_stats
@@ -3210,16 +3324,16 @@ class SQLiteIndexStore:
                 placeholders = ",".join("?" * len(files_to_remove))
                 conn.execute(f"DELETE FROM symbols WHERE file IN ({placeholders})", tuple(files_to_remove))
 
-            # Preserve existing hash/mtime for changed files before deleting them
+            # Preserve the existing hash of changed files before replacing them
             preserved: dict[str, dict] = {}
             if changed_files:
                 placeholders = ",".join("?" * len(changed_files))
                 rows = conn.execute(
-                    f"SELECT path, hash, mtime_ns FROM files WHERE path IN ({placeholders})",
+                    f"SELECT path, hash FROM files WHERE path IN ({placeholders})",
                     changed_files,
                 ).fetchall()
                 for r in rows:
-                    preserved[r["path"]] = {"hash": r["hash"] or "", "mtime_ns": r["mtime_ns"]}
+                    preserved[r["path"]] = {"hash": r["hash"] or ""}
 
             # Delete file records for deleted files
             if deleted_files:
@@ -3252,7 +3366,10 @@ class SQLiteIndexStore:
                     (
                         fp,
                         inp_hashes.get(fp, existing.get("hash", "")),
-                        inp_mtimes.get(fp, existing.get("mtime_ns")),
+                        # ⚠⚠ Never the old row's time: it is that of the text this
+                        # one replaces. `index_repo` has no time to give, and a
+                        # clone's kept time hid every same-size difference.
+                        inp_mtimes.get(fp),
                         (file_languages or {}).get(fp, ""),
                         (file_summaries or {}).get(fp, ""),
                         (file_blob_shas or {}).get(fp, ""),
@@ -3262,6 +3379,10 @@ class SQLiteIndexStore:
                 )
 
             # Update meta
+            if from_github:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (_GITHUB_WRITES, uuid.uuid4().hex)
+                )
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 ("indexed_at", datetime.now().isoformat()),
@@ -3330,6 +3451,16 @@ class SQLiteIndexStore:
             embeddings = EmbeddingStore(db_path)
             pruned_embeddings = embeddings.prune_unreferenced(conn) if prune_embeddings else 0
 
+            content_dir = self._content_dir(owner, name)
+            not_own = self._not_their_own(
+                content_dir, dict(conn.execute("SELECT path, hash FROM files").fetchall()), raw_files, deleted_files
+            )
+            if not_own:
+                conn.executemany(
+                    "UPDATE files SET hash = '', mtime_ns = NULL WHERE path = ?", [(fp,) for fp in not_own]
+                )
+                old_index = None  # its copy of those rows is not blank
+
             # Always read meta (small). Only read all rows when no cached index to patch.
             meta = self._read_meta(conn)
             if old_index is None:
@@ -3338,6 +3469,8 @@ class SQLiteIndexStore:
             else:
                 all_symbol_rows = all_file_rows = None  # unused in patch path
 
+            respelled = self._other_spellings(conn, deleted_files, raw_files)
+            held = self._hold_back(conn, raw_files)
             conn.commit()
         finally:
             conn.close()
@@ -3346,22 +3479,16 @@ class SQLiteIndexStore:
             embeddings._invalidate_matrix()
 
         # Update content cache
-        content_dir = self._content_dir(owner, name)
-        content_dir.mkdir(parents=True, exist_ok=True)
         for fp in deleted_files:
             dead = self._safe_content_path(content_dir, fp)
-            if dead and dead.exists():
+            if dead and dead.is_file() and not self._still_used(dead, content_dir, respelled.get(fp, ())):
                 dead.unlink()
-        for fp, content in raw_files.items():
-            dest = self._safe_content_path(content_dir, fp)
-            if not dest:
-                raise ValueError(f"Unsafe file path: {fp}")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            self._write_cached_text(dest, content)
+        self._write_content(content_dir, raw_files)
         from . import text_filter as _text_filter
 
         _text_filter.forget(content_dir, deleted_files)
         _text_filter.record(content_dir, raw_files.items())
+        self._settle(db_path, held)
 
         if old_index is not None:
             # Fast path: patch in-memory — O(delta), no full table read.
@@ -3442,12 +3569,17 @@ class SQLiteIndexStore:
 
         conn = self._connect(db_path)
         try:
-            rows = conn.execute("SELECT path, hash, mtime_ns FROM files").fetchall()
+            rows = conn.execute("SELECT path, hash, mtime_ns, size_bytes, blob_sha FROM files").fetchall()
         finally:
             conn.close()
 
-        old_hashes = {r["path"]: r["hash"] for r in rows if r["hash"]}
+        # A file `index_repo` marked is a row to compare or drop, hash or not.
+        old_hashes = {r["path"]: r["hash"] for r in rows if r["hash"] or r["blob_sha"]}
         old_mtimes = {r["path"]: r["mtime_ns"] for r in rows if r["mtime_ns"] is not None}
+        # ⚠⚠ `index_repo` wrote these: neither their time nor their symbols are
+        # shown to be the folder's, and the safety checks refuse while one is
+        # left. Read from the folder again, whatever the time or the hash says.
+        github = {r["path"] for r in rows if r["blob_sha"]}
 
         old_set = set(old_hashes.keys())
         new_set = set(current_mtimes.keys())
@@ -3464,18 +3596,30 @@ class SQLiteIndexStore:
             cur_mtime = current_mtimes[fp]
             old_mtime = old_mtimes.get(fp)
 
-            if old_mtime is not None and cur_mtime == old_mtime:
+            if fp not in github and old_mtime is not None and cur_mtime == old_mtime:
                 # mtime unchanged — skip hash, file is unchanged.
                 updated_mtimes[fp] = cur_mtime
                 continue
 
             # mtime differs (or no stored mtime) — compute hash to verify.
             h = hash_fn(fp)
-            if h != old_hashes[fp]:
+            if h != old_hashes[fp] or fp in github:
                 changed_files.append(fp)
                 computed_hashes[fp] = h
             # Update mtime regardless.
             updated_mtimes[fp] = cur_mtime
+
+        # A file moved over another of the same size and time leaves its mtime
+        # as it was. The file that is gone or changed is the evidence, and this
+        # run drops it, so what was stored with its size and time is hashed.
+        stamps = {r["path"]: (r["mtime_ns"], r["size_bytes"]) for r in rows if r["mtime_ns"] and r["hash"]}
+        moved = {stamps[fp] for fp in (*deleted_files, *changed_files) if fp in stamps}
+        for fp in sorted(old_set & new_set) if moved else ():
+            if stamps.get(fp) in moved and fp not in github and current_mtimes[fp] == old_mtimes.get(fp):
+                h = hash_fn(fp)
+                if h != old_hashes[fp]:
+                    changed_files.append(fp)
+                    computed_hashes[fp] = h
 
         # Hash all new files.
         for fp in new_files:
@@ -4109,9 +4253,8 @@ class SQLiteIndexStore:
         The "unchanged" checks compare a file's hash with its index row and
         never asked whether the cached copy exists, so a targeted re-index of
         a file whose copy was pruned or never copied said "unchanged" and
-        repaired nothing. One existence check per listed file, so only the
-        targeted routes call this; a full incremental run would pay it for
-        every file. Empty under ``cache_mode: metadata_only``, which keeps no
+        repaired nothing. A long list is answered from one walk of the stored
+        text, so asking for every file of a repository is cheap. Empty under ``cache_mode: metadata_only``, which keeps no
         copy by design, and when the content folder cannot be named (UNKNOWN
         forces nothing).
         """
@@ -4123,12 +4266,17 @@ class SQLiteIndexStore:
         if content_dir is None:
             return []
         missing = []
+        file_paths = list(file_paths)
+        stored = self._stored_names(content_dir) if len(file_paths) > self._ONE_BY_ONE else ()
         for fp in file_paths:
+            if fp in stored:
+                continue
+            # Not under that exact name: another letter case, or really gone.
             path = self._safe_content_path(content_dir, fp)
             if path is None:
                 continue
             try:
-                present = path.exists()
+                present = path.exists() and not path.is_dir()
             except OSError:
                 # Python 3.10/3.11 raise here on some errnos (a permission error):
                 # a check that could not be made forces nothing.
@@ -4137,6 +4285,28 @@ class SQLiteIndexStore:
             if not present:
                 missing.append(fp)
         return missing
+
+    #: Up to this many files are asked for one at a time, without a walk.
+    _ONE_BY_ONE = 20
+
+    @staticmethod
+    def _stored_names(content_dir: Path) -> set:
+        """Every file of the stored text, named as an index names it. A folder
+        that cannot be listed leaves its files out, and they are asked for."""
+        found: set = set()
+        folders = [("", str(content_dir))]
+        while folders:
+            prefix, path = folders.pop()
+            try:
+                with os.scandir(path) as entries:
+                    for e in entries:
+                        if e.is_dir(follow_symlinks=False):
+                            folders.append((f"{prefix}{e.name}/", e.path))
+                        elif e.is_file(follow_symlinks=False):
+                            found.add(prefix + e.name)
+            except OSError:
+                logger.debug("could not list stored text in %s", path, exc_info=True)
+        return found
 
     # ── Content cache helpers (reused from IndexStore) ──────────────
 
@@ -4168,6 +4338,194 @@ class SQLiteIndexStore:
                 return None
             self._resolved_content_dirs[dir_key] = base_str
         return resolve_within(content_dir, relative_path, base_resolved=base_str)
+
+    #: Where a file's hash and mtime are kept: in the index, and in a branch's delta.
+    _STAMPS = {
+        False: ("files", "hash", "mtime_ns", "path = ?"),
+        True: ("branch_deltas", "file_hash", "file_mtime_ns", "file = ? AND branch = ?"),
+    }
+
+    def _hold_back(self, conn: sqlite3.Connection, paths, branch: Optional[str] = None) -> tuple:
+        """Commit these files' rows without the hash and mtime that call them read.
+
+        ⚠⚠ The rows and the stored text cannot change in one step, and either
+        order alone leaves a hash over text that is not its own when the save
+        stops between them: nothing then reads the file again. A row without a
+        hash is read by the next run, whatever the disk holds by then.
+        :meth:`_settle` puts the values back once every text is stored.
+
+        The blank rows get a content generation of their own: a process that
+        loads them meanwhile must not find its copy still good afterwards.
+        """
+        table, digest, mtime, where = self._STAMPS[branch is not None]
+        keys = [(fp,) if branch is None else (fp, branch) for fp in paths]
+        held = []
+        for key in keys:
+            row = conn.execute(f"SELECT {digest}, {mtime} FROM {table} WHERE {where}", key).fetchone()
+            if row is not None:
+                held.append((row[0], row[1], *key))
+        conn.executemany(f"UPDATE {table} SET {digest} = '', {mtime} = NULL WHERE {where}", keys)
+        if not held:
+            return ()
+        saved = _content_generation(conn)
+        _bump_content_generation(conn)
+        return held, saved, _content_generation(conn)
+
+    def _settle(self, db_path: Path, held_back: tuple, branch: Optional[str] = None) -> None:
+        """Every text is stored: the rows :meth:`_hold_back` held are true now."""
+        if not held_back:
+            return
+        held, saved, blank = held_back
+        table, digest, mtime, where = self._STAMPS[branch is not None]
+        conn = self._connect(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany(f"UPDATE {table} SET {digest} = ?, {mtime} = ? WHERE {where}", held)
+            # The save's own generation again, so the copy it caches stays good;
+            # a new one if another writer has bumped it since.
+            if saved is not None and _content_generation(conn) == blank:
+                conn.execute("UPDATE meta SET value = ? WHERE key = ?", (saved, _CONTENT_GENERATION_KEY))
+            else:
+                _bump_content_generation(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _shares_copies(content_dir: Path) -> bool:
+        """Does the stored text sit on a disk where `app` and `APP` are one name?
+
+        Asked of the nearest folder that is there and has a letter to change:
+        a name without one (`123-456`) is the same name on every disk.
+        """
+        for folder in (content_dir, *content_dir.parents):
+            other = "".join(c.swapcase() if c.isascii() else c for c in folder.name)
+            if other == folder.name or not folder.exists():
+                continue
+            try:
+                return os.path.samefile(folder, folder.with_name(other))
+            except OSError:
+                return False
+        return False
+
+    @staticmethod
+    def _respelled(paths) -> list[list[str]]:
+        """The groups of ``paths`` that are one name but for letters."""
+        from ..path_prefix import letters
+
+        groups: dict[str, list[str]] = {}
+        for path in paths:
+            groups.setdefault(letters(path), []).append(path)
+        return [group for group in groups.values() if len(group) > 1]
+
+    def _not_their_own(self, content_dir: Optional[Path], hashes: dict, raw_files: dict, gone=()) -> list[str]:
+        """The files whose stored copy will hold the text of another spelling.
+
+        ⚠⚠ Where two spellings share ONE copy, the last text written is the
+        text of both rows. A row that keeps the hash of a text no longer there
+        reads as current as soon as the disk returns to that text (a checkout
+        does), and its uses are not in the copy. Without a hash it is read
+        again. ``gone`` are the rows this save has dropped: their text may be
+        what is there.
+        """
+        from .text_filter import _bodies_written
+
+        groups = self._respelled(dict.fromkeys([*hashes, *gone]))
+        if not groups or content_dir is None or not _bodies_written() or not self._shares_copies(content_dir):
+            return []
+        out = []
+        order = {fp: i for i, fp in enumerate(raw_files)}
+        for group in groups:
+            written = [fp for fp in group if fp in order]
+            if written:
+                text = raw_files[max(written, key=order.__getitem__)]
+            else:
+                copy = self._safe_content_path(content_dir, group[0])
+                text = self._read_cached_text(copy) if copy else None
+            held = None if text is None else _file_hash(text)
+            out += [fp for fp in group if hashes.get(fp) and hashes[fp] != held]
+        return out
+
+    def files_without_their_text(self, owner: str, name: str, index) -> list[str]:
+        """The files with no stored text, or whose copy holds another spelling's."""
+        paths = sorted(getattr(index, "source_files", None) or ())
+        out = self.missing_cached_copies(owner, name, paths)
+        groups = self._respelled(paths)
+        content_dir = self._content_dir_or_none(owner, name) if groups else None
+        if content_dir is not None:
+            hashes = getattr(index, "file_hashes", None) or {}
+            out += self._not_their_own(content_dir, {fp: hashes.get(fp) for fp in paths}, {})
+            if self._shares_copies(content_dir):
+                out += [fp for group in groups for fp in group if not hashes.get(fp)]
+        return sorted(set(out))
+
+    @staticmethod
+    def _other_spellings(conn: sqlite3.Connection, gone, written=()) -> dict[str, list[str]]:
+        """The files still indexed whose name is a ``gone`` one's but for letters,
+        and whose own text a shared copy holds or is about to: a file this save
+        writes, or one that kept its hash (:meth:`_not_their_own` has run).
+
+        ⚠⚠ Any other may be left with the dropped file's text, and no second
+        spelling remains to show it. Its copy goes, so it reads as missing.
+        """
+        from ..path_prefix import letters
+
+        if not gone:
+            return {}
+        named: dict[str, list[str]] = {letters(fp): [] for fp in gone}
+        for path, digest in conn.execute("SELECT path, hash FROM files"):
+            same = named.get(letters(path))
+            if same is not None and (digest or path in written):
+                same.append(path)
+        return {fp: named[letters(fp)] for fp in gone}
+
+    def _still_used(self, dead: Path, content_dir: Path, respelled) -> bool:
+        """Is this stored text also that of a file still indexed?
+
+        ⚠⚠ After `app` becomes `APP` one file can have two rows. On a disk that
+        ignores letter case both name ONE stored copy, and dropping the old row
+        deleted the text of the new one, whose hash still called it read.
+        """
+        for fp in respelled:
+            other = self._safe_content_path(content_dir, fp)
+            try:
+                if other and os.path.samefile(dead, other):
+                    return True
+            except OSError:
+                continue  # no copy under that name: another file system rule
+        return False
+
+    def _write_content(self, content_dir: Path, raw_files: dict[str, str]) -> None:
+        """Store each file's text. Raises when one cannot be stored."""
+        content_dir.mkdir(parents=True, exist_ok=True)
+        for fp, content in raw_files.items():
+            dest = self._safe_content_path(content_dir, fp)
+            if not dest:
+                raise ValueError(f"Unsafe file path in raw_files: {fp}")
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                self._write_cached_text(dest, content)
+            except OSError:
+                if not self._clear_other_kind(content_dir, dest):
+                    raise
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                self._write_cached_text(dest, content)
+
+    @staticmethod
+    def _clear_other_kind(content_dir: Path, dest: Path) -> bool:
+        """Remove stored text that is in the way because a directory became a
+        file (or the reverse): copies of paths that cannot exist any more."""
+        if dest.is_dir():
+            shutil.rmtree(dest)
+            return True
+        base = content_dir.resolve()
+        for parent in dest.parents:
+            if parent == base or base not in parent.parents:
+                return False
+            if parent.is_file():
+                parent.unlink()
+                return True
+        return False
 
     def _write_cached_text(self, path: Path, content: str) -> None:
         """Write cached text atomically, without newline translation.
@@ -4430,7 +4788,7 @@ class SQLiteIndexStore:
 
         mtime_only_dict = {fp: mt for mt, fp in mtime_only}
 
-        new_file_mtimes = _patch_dict(old.file_mtimes, file_mtimes, files_to_remove)
+        new_file_mtimes = _patch_dict(old.file_mtimes, file_mtimes, files_to_remove | set(new_files))
         new_file_mtimes.update(mtime_only_dict)  # mtime-only drift updates
         new_file_hashes = _patch_dict(old.file_hashes, file_hashes, files_to_remove)
         new_file_languages = _patch_dict(old.file_languages, file_languages, files_to_remove)

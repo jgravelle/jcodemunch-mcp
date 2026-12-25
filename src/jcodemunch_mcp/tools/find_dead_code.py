@@ -11,6 +11,7 @@ from typing import Optional, cast
 
 from ._csharp_imports import WHY_NO_IMPORT_GRAPH_ANY, csharp_file_without_import_graph
 from ..storage import IndexStore
+from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ..parser.imports import resolve_specifier
 from ._utils import index_status_to_tool_error, resolve_repo
 from ..parser.context._route_utils import is_entry_point_decorator
@@ -27,6 +28,7 @@ from ._runtime_discovery import discover_dynamic_packages
 from ._corpus_adequacy import (
     UNPROVEN_CEILING,
     assess_corpus,
+    text_blockers,
     read_withheld_files,
     withheld_view,
 )
@@ -208,6 +210,7 @@ def _build_reverse_adjacency(
 WITHHELD_FILES_LISTED = 20
 
 
+@live_tree_scoped
 def find_dead_code(
     repo: str,
     granularity: str = "symbol",
@@ -234,6 +237,8 @@ def find_dead_code(
     except ValueError as e:
         return {"error": str(e)}
 
+    # Before the index loads (see check_delete_safe).
+    live_tree = live_tree_check(f"{owner}/{name}", storage_path)
     store = IndexStore(base_path=storage_path)
     index = store.load_index(owner, name)
     if not index:
@@ -413,8 +418,11 @@ def find_dead_code(
     adequacy = assess_corpus(
         index,
         extra_blockers=(
-            ["runtime_discovery_unresolved"] if dynamic.unresolved else []
+            (["runtime_discovery_unresolved"] if dynamic.unresolved else [])
+            # A main guard or a package.json script is read from stored text.
+            + text_blockers()
         ),
+        live_tree=live_tree,
     )
     ceiling = adequacy.ceiling
     # (L-352) Released only if the withheld files are still the only blocker
