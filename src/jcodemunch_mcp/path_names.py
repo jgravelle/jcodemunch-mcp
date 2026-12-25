@@ -21,8 +21,9 @@ _WINDOWS = os.name == "nt"
 _SEPARATORS = "/\\"
 
 
-def _share(path: PathLike) -> str:
-    """The share or device ``path`` starts with, "" for a drive or a plain name.
+def _share(path: PathLike) -> Optional[str]:
+    """The share or device ``path`` starts with, "" for a drive or a plain name,
+    None for a device path that `..` leads out of it again.
 
     ⚠⚠ Not ``splitdrive``: Python 3.10 answers ``\\\\?\\UNC`` for every share
     spelled that way, so one host read as another, and nothing for ``//host``."""
@@ -32,15 +33,14 @@ def _share(path: PathLike) -> str:
     parts = [p for p in text.replace("/", "\\").lower().split("\\") if p]
     kept = 2
     if parts[:1] in (["?"], ["."]):
-        # A device path is walked up past its share by `..`, so that comes first.
-        rest: list[str] = []
-        for part in parts[1:]:
-            if part == "..":
-                del rest[-1:]
-            elif part != ".":
-                rest.append(part)
-        parts = parts[:1] + rest
-        kept = 4 if rest[:1] == ["unc"] else 2
+        kept = 4 if parts[1:2] == ["unc"] else 2
+        # ⚠⚠ Never fold `..` away: the first host is asked whatever follows it,
+        # and `..` can lead from one share to another here.
+        depth = 0
+        for part in parts[kept:]:
+            depth += {"..": -1, ".": 0}.get(part, 1)
+            if depth < 0:
+                return None
     return "\\\\" + "\\".join(parts[:kept])
 
 
@@ -49,7 +49,8 @@ def on_another_host(path: PathLike, base: PathLike) -> bool:
 
     A project kept on a share reads its own files. Only Windows sends such a
     path anywhere; elsewhere it is an ordinary local path."""
-    return _WINDOWS and _share(path) not in ("", _share(base))
+    share = _share(path)
+    return _WINDOWS and (share is None or share not in ("", _share(base)))
 
 
 def join_local(base: PathLike, name: PathLike) -> Optional[Path]:

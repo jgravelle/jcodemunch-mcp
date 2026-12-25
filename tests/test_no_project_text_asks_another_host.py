@@ -399,6 +399,9 @@ def test_a_project_opened_by_a_device_path_stays_on_its_share(asked, start):
         f"{start}/{HOST}",
         "//other.invalid/s/a.py",
         "../../../other.invalid/s/a.py",
+        # The host is asked first, whatever `..` makes of the rest.
+        f"{start}/other.invalid/s/../../{HOST}/s/project/a.py",
+        f"../../../other.invalid/s/../../{HOST}/s/project/a.py",
         f"{start}/{HOST}/s/../../other.invalid/s/a.py",
         "//?/GLOBALROOT/Device/Mup/other.invalid/s",
     ]:
@@ -407,6 +410,23 @@ def test_a_project_opened_by_a_device_path_stays_on_its_share(asked, start):
             with pytest.raises(ValueError):
                 key_files._behind_a_link(base, name.replace("/", "\\"))
     assert not asked, asked
+
+
+@pytest.mark.parametrize("start", ["\\\\?\\C:", "//?/C:"])
+def test_a_project_opened_by_a_device_drive_stays_on_its_drive(start):
+    base = f"{start}/w/project"
+    for name in ("a.py", "../a.py", "../../a.py", f"{start}/w/a.py"):
+        assert path_names.join_local(base, name) is not None, name
+    for name in (
+        r"\\?\UNC\other.invalid\s\..\..\..\C:\w\project\a.py",
+        r"\\?\UNC\other.invalid\..\..\C:\a.py",
+        "//?/UNC/other.invalid/s/../../../C:/a.py",
+        r"..\..\..\UNC\other.invalid\s\a.py",
+        r"..\..\..\UNC\other.invalid\s\..\..\..\C:\a.py",
+        "//other.invalid/s/a.py",
+        r"\\?\D:\a.py",
+    ):
+        assert (path_names.join_local(base, name) is None) is WINDOWS, name
 
 
 def test_a_share_in_the_middle_of_an_index_row_is_not_opened(asked, tmp_path):
