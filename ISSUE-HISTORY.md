@@ -4057,3 +4057,9 @@ the numbers UNCHANGED — which reads as "the change had no effect" rather than
 The 1.108.559 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.559):** **the delete check no longer certifies Spring AOP advice or JAX-RS resources**: Spring AOP advice, @Aspect classes and JAX-RS resources and handlers read as entry points in the delete check and both dead-code tools (L-474). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-25, release 1.108.563)
+
+The 1.108.560 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.560):** **a Groovy script's calls are no longer read as definitions**: A Groovy script's calls are no longer indexed as definitions, a field set by a call is a field, and every Groovy symbol ends at its own text, so the delete check sees those callers; PARSER_GENERATION 48 (L-477). L-476 documents a slow Go const block. Full text: `CHANGELOG.md`.
