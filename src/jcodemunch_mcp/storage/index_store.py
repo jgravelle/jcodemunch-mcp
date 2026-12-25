@@ -1607,6 +1607,10 @@ class IndexStore:
         """The listed files whose cached text is absent."""
         return self._sqlite.missing_cached_copies(owner, name, file_paths)
 
+    def files_without_their_text(self, owner: str, name: str, index) -> list[str]:
+        """The files with no stored text, or whose copy holds another spelling's."""
+        return self._sqlite.files_without_their_text(owner, name, index)
+
     def detect_changes(
         self,
         owner: str,

@@ -596,6 +596,10 @@ async def index_repo(
                 git_head=current_tree_sha,
                 imports=incr_file_imports,
                 file_blob_shas=incr_blob_shas,
+                file_hashes={
+                    fp: hashlib.sha256(content.encode("utf-8")).hexdigest()
+                    for fp, content in raw_files_subset.items()
+                },
             )
 
             result = {

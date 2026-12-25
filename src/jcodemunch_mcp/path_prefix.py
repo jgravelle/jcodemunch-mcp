@@ -22,8 +22,12 @@ def dir_prefix(folder: str) -> str:
     return folder if folder.endswith(os.sep) else folder + os.sep
 
 
-def _letters(path: str) -> str:
-    return unicodedata.normalize("NFC", path).casefold()
+def letters(path: str) -> str:
+    """`path` with letter case and Unicode form taken out."""
+    if path.isascii():
+        return path.lower()
+    folded = unicodedata.normalize("NFC", path).casefold()
+    return unicodedata.normalize("NFC", folded)
 
 
 def below_on_disk(path: str, root: str) -> Optional[str]:
@@ -43,11 +47,11 @@ def below_on_disk(path: str, root: str) -> Optional[str]:
         return None
     if not wanted.st_ino:
         return None
-    letters = _letters(root)
+    name = letters(root)
     here = os.path.dirname(path)
     while True:
         try:
-            if _letters(here) == letters and os.path.samestat(os.stat(here), wanted):
+            if letters(here) == name and os.path.samestat(os.stat(here), wanted):
                 return path[len(dir_prefix(here)) :].replace("\\", "/") or None
         except OSError:
             pass  # a deleted file's folder may be gone too; its parents are not

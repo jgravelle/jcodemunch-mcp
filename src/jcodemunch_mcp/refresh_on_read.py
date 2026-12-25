@@ -783,6 +783,11 @@ _HINTS = {
     "not_indexed_paths": "Add the directory of files you never index (a dependency or build tree) to .gitignore.",
     "too_large": "Raise max_file_size and run index_folder, or add the file to .gitignore.",
     "unreadable": "Make the file readable, or add it to .gitignore.",
+    "text_missing": (
+        "The index lost its copy of the file's text. Run index_folder with incremental: false, or "
+        "index_repo with incremental: false for a repository indexed from GitHub. Two files whose names differ only by letter "
+        "case share one copy on a disk that ignores case, so only one of them can be answered for there."
+    ),
     "parse_failed": "Fix the file's syntax, or add it to .gitignore.",
 }
 
@@ -842,9 +847,15 @@ def _withheld(files: list, index, source_root: str) -> dict:
     return _not_current(
         "withheld",
         **{**_to_index(index, source_root, [rel for rel, _why in files]), **({"hint": " ".join(hints)} if hints else {})},
-        files=[{"file": rel, "reason": why} for rel, why in files[:WITHHELD_LISTED]],
-        files_total=len(files),
+        **_listed(files),
     )
+
+
+def _listed(files: list) -> dict:
+    return {
+        "files": [{"file": rel, "reason": why} for rel, why in files[:WITHHELD_LISTED]],
+        "files_total": len(files),
+    }
 
 
 def _coverage_reason(index, rel: str) -> Optional[str]:
@@ -939,8 +950,8 @@ def live_tree_check(repo: str, storage_path: Optional[str] = None) -> dict:
     ``refresh_off`` (something changed and ``refresh_on_read`` is off, so
     nothing re-indexes it), or ``withheld`` (a changed or new source file the
     index does not hold as it is on disk: ``files`` names each with its
-    reason, ``too_large``, ``unreadable``, ``parse_failed`` or
-    ``not_indexed``). ``hint`` says what clears a reason that re-indexing alone
+    reason, ``too_large``, ``unreadable``, ``parse_failed``, ``not_indexed``
+    or ``text_missing``, the index's own copy of its text being gone). ``hint`` says what clears a reason that re-indexing alone
     does not. Never raises.
     """
     scope = _SCOPE.get()
@@ -979,6 +990,11 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
             return {"current": True, "basis": "no_index"}
         source_root = getattr(index, "source_root", "") or ""
         if not source_root:
+            lost = store.files_without_their_text(owner, name, index)
+            if lost:
+                return _not_current(
+                    "withheld", hint=_HINTS["text_missing"], **_listed([(rel, "text_missing") for rel in lost])
+                )
             return {"current": True, "basis": "no_source_root"}
         if not os.path.isdir(source_root):
             # Moved, deleted or not mounted: the code is somewhere, and nobody
@@ -996,6 +1012,15 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
         # is left to the coverage record (`assess_corpus`'s `withheld_files`),
         # or one such file would block every answer for good.
         root = Path(source_root)
+        # ⚠⚠ A row whose stored text is gone names no use at all, and every
+        # reader took that for "not used". Whatever lost it, the file is read
+        # again, and the answer is current only once the text is there.
+        differ = {path for _kind, path in changes}
+        changes += [
+            ("modified", str(root / rel))
+            for rel in store.files_without_their_text(owner, name, index)
+            if str(root / rel) not in differ
+        ]
         refused = [
             (rel, why) for rel, why in withheld
             if not _recorded_unchanged(index, rel, root / rel)
@@ -1024,7 +1049,18 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
         after = store.open_selective(owner, name, symbol_ids=())
         if after is None:
             after = store.load_index(owner, name)
-        missed = _not_taken(after, changes, root)
+        # A save can take the text of a file it was not asked about: one it
+        # dropped shared it, or one it wrote now fills it. That row is blank.
+        hashes, times = getattr(after, "file_hashes", None) or {}, getattr(after, "file_mtimes", None) or {}
+        lost = [
+            rel for rel in getattr(after, "source_files", None) or () if not hashes.get(rel) and not times.get(rel)
+        ]
+        named = {Path(p).relative_to(root).as_posix() for _k, p in changes}
+        if lost or any(kind == "deleted" for kind, _path in changes):
+            lost += store.files_without_their_text(owner, name, after)
+        elif after is not None:
+            lost = store.missing_cached_copies(owner, name, sorted(named.intersection(after.source_files)))
+        missed = _not_taken(after, changes, root) or [(rel, "text_missing") for rel in sorted(set(lost))]
         if missed:
             return _withheld(missed, index, source_root)
         if not complete:

@@ -3592,6 +3592,8 @@ def index_folder(
                 mtime_only_updates: dict[str, int] = {}
 
                 _fast_phase("classify")
+                # An unchanged file whose stored text is gone is parsed again.
+                _fast_lost = set(store.missing_cached_copies(owner, repo_name, sorted(set(changed_files))))
                 for rel_path in set(changed_files) | set(new_files):
                     abs_path = rel_path_map_fast[rel_path]
                     try:
@@ -3612,7 +3614,10 @@ def index_folder(
                         cur_mtime = None
 
                     # Content unchanged — skip parse, just record new mtime
-                    if rel_path in changed_files and new_hash == old_hashes.get(rel_path, ""):
+                    if (
+                        rel_path in changed_files and rel_path not in _fast_lost
+                        and new_hash == old_hashes.get(rel_path, "")
+                    ):
                         if cur_mtime is not None:
                             mtime_only_updates[rel_path] = cur_mtime
                         continue
@@ -4555,24 +4560,22 @@ def index_folder(
                             "index_folder: force_reparse promoted %d unchanged file(s)",
                             len(_forced),
                         )
-                # A listed file whose cached copy is gone is re-parsed
-                # even when unchanged, so `paths=[file]` repairs it. Listed
-                # files only: the check is one stat per file.
-                _settled = set(changed) | set(new) | set(deleted)
-                _restore = store.missing_cached_copies(
-                    owner, repo_name,
-                    [
-                        fp for fp in sorted(file_mtimes)
-                        if fp not in _settled
-                        and fp in (existing_index.file_hashes or {})
-                    ],
-                )
-                if _restore:
-                    changed = sorted(set(changed) | set(_restore))
-                    logger.info(
-                        "index_folder: %d listed file(s) had no cached copy; re-parsed",
-                        len(_restore),
-                    )
+
+            # A file whose cached copy is gone is re-parsed even when unchanged:
+            # nothing that reads its text sees what it uses.
+            _settled = set(changed) | set(new) | set(deleted)
+            _restore = store.missing_cached_copies(
+                owner, repo_name,
+                [
+                    fp for fp in sorted(file_mtimes)
+                    if fp not in _settled
+                    and existing_index is not None
+                    and fp in (existing_index.file_hashes or {})
+                ],
+            )
+            if _restore:
+                changed = sorted(set(changed) | set(_restore))
+                logger.info("index_folder: %d file(s) had no cached copy; re-parsed", len(_restore))
 
             # A file the unreadable record names, and readable now, is read
             # again whatever its mtime (`_unverified_to_recheck`).

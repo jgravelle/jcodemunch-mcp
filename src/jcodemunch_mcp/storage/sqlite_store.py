@@ -2180,6 +2180,12 @@ class SQLiteIndexStore:
 
         if file_hashes is None:
             file_hashes = {fp: _file_hash(content) for fp, content in raw_files.items()}
+        not_own = self._not_their_own(
+            self._content_dir_or_none(owner, name), {fp: file_hashes.get(fp) for fp in normalized_source_files}, raw_files
+        )
+        if not_own:
+            file_hashes = {**file_hashes, **dict.fromkeys(not_own, "")}
+            file_mtimes = {fp: mt for fp, mt in (file_mtimes or {}).items() if fp not in not_own}
 
         # Serialize symbols with the helper whose shape matches a row read
         # back from disk: this list becomes the index the cache pre-warms
@@ -3324,6 +3330,16 @@ class SQLiteIndexStore:
             embeddings = EmbeddingStore(db_path)
             pruned_embeddings = embeddings.prune_unreferenced(conn) if prune_embeddings else 0
 
+            content_dir = self._content_dir(owner, name)
+            not_own = self._not_their_own(
+                content_dir, dict(conn.execute("SELECT path, hash FROM files").fetchall()), raw_files, deleted_files
+            )
+            if not_own:
+                conn.executemany(
+                    "UPDATE files SET hash = '', mtime_ns = NULL WHERE path = ?", [(fp,) for fp in not_own]
+                )
+                old_index = None  # its copy of those rows is not blank
+
             # Always read meta (small). Only read all rows when no cached index to patch.
             meta = self._read_meta(conn)
             if old_index is None:
@@ -3332,6 +3348,7 @@ class SQLiteIndexStore:
             else:
                 all_symbol_rows = all_file_rows = None  # unused in patch path
 
+            respelled = self._other_spellings(conn, deleted_files, raw_files)
             held = self._hold_back(conn, raw_files)
             conn.commit()
         finally:
@@ -3341,10 +3358,9 @@ class SQLiteIndexStore:
             embeddings._invalidate_matrix()
 
         # Update content cache
-        content_dir = self._content_dir(owner, name)
         for fp in deleted_files:
             dead = self._safe_content_path(content_dir, fp)
-            if dead and dead.is_file():
+            if dead and dead.is_file() and not self._still_used(dead, content_dir, respelled.get(fp, ())):
                 dead.unlink()
         self._write_content(content_dir, raw_files)
         from . import text_filter as _text_filter
@@ -4111,9 +4127,8 @@ class SQLiteIndexStore:
         The "unchanged" checks compare a file's hash with its index row and
         never asked whether the cached copy exists, so a targeted re-index of
         a file whose copy was pruned or never copied said "unchanged" and
-        repaired nothing. One existence check per listed file, so only the
-        targeted routes call this; a full incremental run would pay it for
-        every file. Empty under ``cache_mode: metadata_only``, which keeps no
+        repaired nothing. A long list is answered from one walk of the stored
+        text, so asking for every file of a repository is cheap. Empty under ``cache_mode: metadata_only``, which keeps no
         copy by design, and when the content folder cannot be named (UNKNOWN
         forces nothing).
         """
@@ -4125,12 +4140,17 @@ class SQLiteIndexStore:
         if content_dir is None:
             return []
         missing = []
+        file_paths = list(file_paths)
+        stored = self._stored_names(content_dir) if len(file_paths) > self._ONE_BY_ONE else ()
         for fp in file_paths:
+            if fp in stored:
+                continue
+            # Not under that exact name: another letter case, or really gone.
             path = self._safe_content_path(content_dir, fp)
             if path is None:
                 continue
             try:
-                present = path.exists()
+                present = path.exists() and not path.is_dir()
             except OSError:
                 # Python 3.10/3.11 raise here on some errnos (a permission error):
                 # a check that could not be made forces nothing.
@@ -4139,6 +4159,28 @@ class SQLiteIndexStore:
             if not present:
                 missing.append(fp)
         return missing
+
+    #: Up to this many files are asked for one at a time, without a walk.
+    _ONE_BY_ONE = 20
+
+    @staticmethod
+    def _stored_names(content_dir: Path) -> set:
+        """Every file of the stored text, named as an index names it. A folder
+        that cannot be listed leaves its files out, and they are asked for."""
+        found: set = set()
+        folders = [("", str(content_dir))]
+        while folders:
+            prefix, path = folders.pop()
+            try:
+                with os.scandir(path) as entries:
+                    for e in entries:
+                        if e.is_dir(follow_symlinks=False):
+                            folders.append((f"{prefix}{e.name}/", e.path))
+                        elif e.is_file(follow_symlinks=False):
+                            found.add(prefix + e.name)
+            except OSError:
+                logger.debug("could not list stored text in %s", path, exc_info=True)
+        return found
 
     # ── Content cache helpers (reused from IndexStore) ──────────────
 
@@ -4222,6 +4264,110 @@ class SQLiteIndexStore:
             conn.commit()
         finally:
             conn.close()
+
+    @staticmethod
+    def _shares_copies(content_dir: Path) -> bool:
+        """Does the stored text sit on a disk where `app` and `APP` are one name?
+
+        Asked of the nearest folder that is there and has a letter to change:
+        a name without one (`123-456`) is the same name on every disk.
+        """
+        for folder in (content_dir, *content_dir.parents):
+            other = "".join(c.swapcase() if c.isascii() else c for c in folder.name)
+            if other == folder.name or not folder.exists():
+                continue
+            try:
+                return os.path.samefile(folder, folder.with_name(other))
+            except OSError:
+                return False
+        return False
+
+    @staticmethod
+    def _respelled(paths) -> list[list[str]]:
+        """The groups of ``paths`` that are one name but for letters."""
+        from ..path_prefix import letters
+
+        groups: dict[str, list[str]] = {}
+        for path in paths:
+            groups.setdefault(letters(path), []).append(path)
+        return [group for group in groups.values() if len(group) > 1]
+
+    def _not_their_own(self, content_dir: Optional[Path], hashes: dict, raw_files: dict, gone=()) -> list[str]:
+        """The files whose stored copy will hold the text of another spelling.
+
+        ⚠⚠ Where two spellings share ONE copy, the last text written is the
+        text of both rows. A row that keeps the hash of a text no longer there
+        reads as current as soon as the disk returns to that text (a checkout
+        does), and its uses are not in the copy. Without a hash it is read
+        again. ``gone`` are the rows this save has dropped: their text may be
+        what is there.
+        """
+        from .text_filter import _bodies_written
+
+        groups = self._respelled(dict.fromkeys([*hashes, *gone]))
+        if not groups or content_dir is None or not _bodies_written() or not self._shares_copies(content_dir):
+            return []
+        out = []
+        order = {fp: i for i, fp in enumerate(raw_files)}
+        for group in groups:
+            written = [fp for fp in group if fp in order]
+            if written:
+                text = raw_files[max(written, key=order.__getitem__)]
+            else:
+                copy = self._safe_content_path(content_dir, group[0])
+                text = self._read_cached_text(copy) if copy else None
+            held = None if text is None else _file_hash(text)
+            out += [fp for fp in group if hashes.get(fp) and hashes[fp] != held]
+        return out
+
+    def files_without_their_text(self, owner: str, name: str, index) -> list[str]:
+        """The files with no stored text, or whose copy holds another spelling's."""
+        paths = sorted(getattr(index, "source_files", None) or ())
+        out = self.missing_cached_copies(owner, name, paths)
+        groups = self._respelled(paths)
+        content_dir = self._content_dir_or_none(owner, name) if groups else None
+        if content_dir is not None:
+            hashes = getattr(index, "file_hashes", None) or {}
+            out += self._not_their_own(content_dir, {fp: hashes.get(fp) for fp in paths}, {})
+            if self._shares_copies(content_dir):
+                out += [fp for group in groups for fp in group if not hashes.get(fp)]
+        return sorted(set(out))
+
+    @staticmethod
+    def _other_spellings(conn: sqlite3.Connection, gone, written=()) -> dict[str, list[str]]:
+        """The files still indexed whose name is a ``gone`` one's but for letters,
+        and whose own text a shared copy holds or is about to: a file this save
+        writes, or one that kept its hash (:meth:`_not_their_own` has run).
+
+        ⚠⚠ Any other may be left with the dropped file's text, and no second
+        spelling remains to show it. Its copy goes, so it reads as missing.
+        """
+        from ..path_prefix import letters
+
+        if not gone:
+            return {}
+        named: dict[str, list[str]] = {letters(fp): [] for fp in gone}
+        for path, digest in conn.execute("SELECT path, hash FROM files"):
+            same = named.get(letters(path))
+            if same is not None and (digest or path in written):
+                same.append(path)
+        return {fp: named[letters(fp)] for fp in gone}
+
+    def _still_used(self, dead: Path, content_dir: Path, respelled) -> bool:
+        """Is this stored text also that of a file still indexed?
+
+        ⚠⚠ After `app` becomes `APP` one file can have two rows. On a disk that
+        ignores letter case both name ONE stored copy, and dropping the old row
+        deleted the text of the new one, whose hash still called it read.
+        """
+        for fp in respelled:
+            other = self._safe_content_path(content_dir, fp)
+            try:
+                if other and os.path.samefile(dead, other):
+                    return True
+            except OSError:
+                continue  # no copy under that name: another file system rule
+        return False
 
     def _write_content(self, content_dir: Path, raw_files: dict[str, str]) -> None:
         """Store each file's text. Raises when one cannot be stored."""
