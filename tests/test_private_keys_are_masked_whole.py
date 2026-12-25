@@ -153,6 +153,9 @@ def test_code_that_only_names_the_markers_stays_readable():
     code = f'if s.startswith("{begin}"):\n    value = compute(a, b)\n    return pass_through\nok = s.endswith("{end}")\nlog("done")\n'
     out, _count = mask_private_keys(code)
     assert out.splitlines()[1:] == code.splitlines()[1:]
+    # No END line, and a long name alone on the next one.
+    out, _count = mask_private_keys(f"# {begin}\nhandlePrivateKeyHeader\n")
+    assert "handlePrivateKeyHeader" in out
 
 
 @pytest.mark.parametrize(
@@ -395,6 +398,18 @@ def test_symbol_source_in_every_shape(repo):
     )
 
 
+def test_the_lines_around_a_symbol_are_cut_from_the_masked_file(repo):
+    """`load` begins two lines below the key: the lines shown before it hold the
+    key's end and no BEGIN line."""
+    load = search_symbols(repo.id, "load", storage_path=repo.store)["results"][0]["id"]
+    for around in range(4, 9):
+        got = get_symbol_source(
+            repo.id, load, context_lines=around, storage_path=repo.store
+        )
+        assert "***" in got["context_before"]
+        _clean(got, repo.key)
+
+
 def test_a_masked_symbol_still_verifies(repo):
     sid = search_symbols(repo.id, "SIGNING", storage_path=repo.store)["results"][0][
         "id"
@@ -531,6 +546,73 @@ def test_a_summarizer_prompt_holds_no_key():
         BaseSummarizer.__new__(BaseSummarizer), [symbol]
     )
     assert MARK in prompt and "SIGNING = " in prompt and not _seen(prompt, key)
+
+
+def test_a_summarizer_context_line_and_a_cut_body_hold_no_key(monkeypatch):
+    """A body that begins inside the key has no BEGIN line."""
+    from jcodemunch_mcp.parser.symbols import Symbol
+    from jcodemunch_mcp.summarizer.batch_summarize import BaseSummarizer
+
+    key = _key(8)
+    block = "\n".join(_block("PRIVATE KEY", key))
+    text = f'K = """{block}"""\n'
+    symbol = Symbol(
+        id="a",
+        file="a.py",
+        name="part",
+        qualified_name="part",
+        kind="constant",
+        language="python",
+        signature="part",
+        ecosystem_context=f"note: {block}",
+        byte_offset=text.index(key[1]) + 8,
+        byte_length=200,
+    )
+    summarizer = BaseSummarizer()
+    summarizer.source_for = lambda _file: text
+    monkeypatch.setattr(summarizer, "_body_chars", lambda: 500)
+    prompt = summarizer._build_prompt([symbol])
+    assert "note: " in prompt and "***" in prompt.split("Input:")[1]
+    assert not _seen(prompt, key), prompt
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_snapshot_a_hook_writes_holds_no_key(tmp_path, monkeypatch, on):
+    """A stored summary goes into it without passing the server's redaction."""
+    import sqlite3
+
+    from jcodemunch_mcp.cli.hooks.landmarks import _build_landmark_section
+    from jcodemunch_mcp.storage.sqlite_store import _cache_clear
+
+    key, token = (
+        _key(9),
+        "gh"
+        + "p_"
+        + "".join(_key(10, 1, 35, 1))[:36].translate(str.maketrans("+/=", "abc")),
+    )
+    monkeypatch.setenv("CODE_INDEX_PATH", str(tmp_path / "store"))
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "conf.py").write_text("def load():\n    return 1\n")
+    (src / "use.py").write_text(
+        "from conf import load\n\n\ndef go():\n    return load()\n"
+    )
+    assert index_folder(str(src), use_ai_summaries=False)["success"]
+    summary = "Holds " + json.dumps("\n".join(_block("PRIVATE KEY", key))) + " " + token
+    for db in (tmp_path / "store").glob("*.db"):
+        con = sqlite3.connect(db)
+        if "symbols" in {r[0] for r in con.execute("SELECT name FROM sqlite_master")}:
+            with con:
+                con.execute("UPDATE symbols SET summary = ?", (summary,))
+        con.close()
+    _cache_clear()
+    if not on:
+        monkeypatch.setenv("JCODEMUNCH_REDACT_RESPONSE_SECRETS", "0")
+    said = _build_landmark_section(
+        context={"files_edited": [{"file": "conf.py"}], "files_accessed": []}
+    )
+    assert "Holds " in said, said
+    assert (token in said) is (key[2] in said) is (not on)
 
 
 def test_a_runtime_trace_holds_no_key():

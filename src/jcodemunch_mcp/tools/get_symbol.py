@@ -719,7 +719,7 @@ def get_symbol_source(
 
         if verify and source:
             # The indexed bytes, not the reply's text, where a key is masked.
-            source = store.get_symbol_content(owner, name, sid, _index=index, raw=True) or source
+            source = store.get_symbol_content(owner, name, sid, _index=index, raw=True) or source  # type: ignore[arg-type]
             actual_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
             stored_hash = symbol.get("content_hash", "")
             entry["content_verified"] = actual_hash == stored_hash if stored_hash else None

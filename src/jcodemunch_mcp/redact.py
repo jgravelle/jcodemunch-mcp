@@ -151,6 +151,12 @@ _KEY_GAP = 12
 _ANY_CALL = "\0"
 
 
+def _end(pattern: re.Pattern, line: str, start: int = 0) -> int:
+    """Where ``pattern``, which can match nothing at all, ends."""
+    found = pattern.match(line, start)
+    return found.end() if found else start
+
+
 def _mask_run(length: int) -> str:
     return (_KEY_MARK + "*" * (length - len(_KEY_MARK))) if length >= len(_KEY_MARK) else "*" * length
 
@@ -158,26 +164,26 @@ def _mask_run(length: int) -> str:
 def _key_spans_in_line(line: str) -> Optional[list[tuple[int, int]]]:
     """Where the key text of one line is: ``[]`` for a blank or header line, None
     when the line is something else."""
-    start = _KEY_LINE_START.match(line).end()
+    start = _end(_KEY_LINE_START, line)
     end = len(line.rstrip(_KEY_LINE_TAIL))
     if line[:end].endswith("+"):  # `"MIIE" +`: the operator, not the key's own `+`
         before = line[: end - 1].rstrip(" \t")
         if before[-1:] in ("'", '"', "`"):
             end = len(before)
     end = max(start, len(line[:end].rstrip(_KEY_LINE_TAIL)))
-    header = _KEY_HEADERS.match(line, start)
-    start = min(end, header.end())
+    after_header = _end(_KEY_HEADERS, line, start)
+    header, start = after_header > start, min(end, after_header)
     if start == end:
         return []
     spans = []
     for word in re.finditer(r"[^ \t]+", line[start:end]):
         if not _KEY_TEXT.fullmatch(word.group()):
-            return [] if header.group() else None
+            return [] if header else None
         spans.append((start + word.start(), start + word.end()))
     # A key with its line ends turned into spaces has full lines before the last
     # word; `return someName` does not.
     if any(b - a < _KEY_LINE_MIN for a, b in spans[:-1]):
-        return [] if header.group() else None
+        return [] if header else None
     return spans
 
 
@@ -250,7 +256,7 @@ def _mask_key_lines(text: str, start: int, stop: int, closed: bool) -> list[tupl
         else:
             runs = [m.span() for m in _KEY_LONG_RUN.finditer(line)]
             if not closed:  # the key's last line, with other text after it
-                runs = [run for run in runs if run[0] <= _KEY_LINE_START.match(line).end()]
+                runs = [run for run in runs if run[0] <= _end(_KEY_LINE_START, line)]
             spans += [(at + a, at + b) for a, b in runs]
             if not closed and not first:
                 break
