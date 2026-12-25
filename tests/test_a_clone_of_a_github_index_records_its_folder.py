@@ -345,13 +345,13 @@ def test_no_hint_sends_a_user_without_a_folder_to_index_repo(unchecked):
 
 
 def test_githubs_own_index_answers_as_before(clone, tmp_path, monkeypatch):
-    """However `index_repo` ran, it stores no time and no coverage record."""
+    """However `index_repo` ran, it stores no time, and its coverage record says whose it is."""
     _src, store = clone
     more = {**FILES, "z.py": "z = 2\n", "new.py": "n = 1\n"}
     for files, options in ((FILES, {}), (more, {}), (FILES, {"incremental": False}), (more, {})):
         _github(monkeypatch, store, {})(files, **options)
         held = _held(store)
-        assert not held.file_mtimes and not held.coverage and not held.source_root
+        assert not held.file_mtimes and held.coverage["github"] is True and not held.source_root
         assert ror.live_tree_check("o/r", store) == {"current": True, "basis": "no_source_root"}
         assert _tool_answer("check_delete_safe", "o/r", store) == "safe_to_delete"
 
@@ -582,8 +582,11 @@ def test_a_file_index_repo_could_not_read_keeps_its_mark(clone, monkeypatch, unr
 
     src, store = clone
     assert _index(src, store)["success"]
-    second = {**FILES, "z.py": USE}
+    # Both differ from the folder, so both rows are GitHub's now. A file the
+    # folder holds as GitHub does stays the folder's and gets no mark.
+    second = {**FILES, "z.py": USE, "pkg/a.py": "a = 2\n"}
     _github(monkeypatch, store, {})(second)
+    assert {"z.py", "pkg/a.py"} <= set(_held(store).file_blob_shas)
     _write(src, {"z.py": USE})
     upstream = {}
     run = _github(monkeypatch, store, upstream)
@@ -618,8 +621,9 @@ def test_a_file_index_repo_could_not_read_keeps_its_mark(clone, monkeypatch, unr
 
 @pytest.mark.parametrize("on_disk", ["edited", "deleted"])
 def test_a_folders_own_file_index_repo_could_not_read_is_cleared(clone, monkeypatch, on_disk):
-    """New to `index_repo`, so its row got a mark and no hash. The named run
-    never dropped a deleted one, and kept the old function beside the new."""
+    """`index_repo` leaves the row as the folder's. 1.108.563 gave it a mark and
+    no hash; the named run never dropped a deleted one of those, and kept the
+    old function beside the new. Such rows are still in users' indexes."""
     import importlib
 
     src, store = clone
@@ -645,8 +649,10 @@ def test_a_folders_own_file_index_repo_could_not_read_is_cleared(clone, monkeypa
     run({**upstream, "z.py": "z = 6\n"})
     with IndexStore(base_path=store)._sqlite._connect(next((src.parent / "store").glob("o-r*.db"))) as con:
         row = con.execute("SELECT hash, blob_sha FROM files WHERE path = 'pkg/a.py'").fetchone()
+        assert row[0] and not row[1]
+        con.execute("UPDATE files SET hash = '', blob_sha = 'unknown' WHERE path = 'pkg/a.py'")
     con.close()
-    assert tuple(row) == ("", "unknown")
+    _cache_clear()
     _cleared(src, store)
     held = [s["name"] for s in _held(store).symbols if s["file"] == "pkg/a.py"]
     assert held == (["new"] if on_disk == "edited" else [])
@@ -795,7 +801,9 @@ def test_every_reply_says_a_folder_is_recorded_and_only_then(clone, tmp_path, mo
             _strip_blobs(tmp_path, blobs=exit_ == "same_text")
         got = _reply(monkeypatch, store, files, **({"incremental": False} if exit_ == "full" else {}))
         assert got["success"], got
-        assert ("No changes" in got.get("message", "")) is exit_.startswith("same_"), got
+        # With no folder and no blob SHA there is nothing to keep: a full run.
+        same = exit_.startswith("same_") and (recorded or exit_ != "same_text")
+        assert ("No changes" in got.get("message", "")) is same, got
         assert len(says(got)) == recorded, got
         # The full run above wrote GitHub's files, so the call is named.
         assert all((call in w) is bool(_held(store).file_blob_shas) for w in says(got)), got

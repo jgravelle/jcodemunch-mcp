@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed - index_repo keeps a record of its downloads
+
+`index_repo` now keeps a record of its downloads in the index and reports on them in its reply. The full entry comes with the release.
+
 ## [1.108.563] - 2026-12-25 - delete, rename and dead-code checks read the files on disk before they answer
 
 ### Fixed - delete, rename and dead-code checks read the files on disk before they answer

@@ -292,7 +292,10 @@ class TestWithheldFilesBreakCompleteness:
         # budget or raised is real, current and wanted, and its symbols are
         # missing because of our parser. Exact equality stays, so a reason
         # added or dropped by accident still fails here.
-        assert WITHHELD_SKIP_REASONS == {"too_large", "file_limit", "unreadable", "parse_failed"}
+        # `not_downloaded` joined in L-493: GitHub gave no answer for the file.
+        assert WITHHELD_SKIP_REASONS == {
+            "too_large", "file_limit", "unreadable", "parse_failed", "not_downloaded",
+        }
 
     def test_file_limit_counts_too(self):
         assert _cov({"file_limit": 300})["complete"] is False

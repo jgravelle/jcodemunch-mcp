@@ -799,6 +799,20 @@ _HINTS = {
         "case share one copy on a disk that ignores case, so only one of them can be answered for there."
     ),
     "parse_failed": "Fix the file's syntax, or add it to .gitignore.",
+    "not_downloaded": (
+        "Some files could not be downloaded from GitHub, so this index lacks them or holds an older text. "
+        "Run index_repo again: it asks only for those. Without a token GitHub allows few requests an hour; "
+        "set GITHUB_TOKEN."
+    ),
+    "tree_cut_short": (
+        "GitHub cut this repository's file list short, so files are missing. "
+        "Clone it and run index_folder on the clone."
+    ),
+    "downloads": (
+        "This GitHub index does not record whether every file was downloaded: an older version built it, or "
+        "its last run was stopped. Run index_repo once. If that run reports files it could not download, set "
+        "GITHUB_TOKEN and run it again. If you work in a clone, run index_folder on the clone instead."
+    ),
 }
 
 
@@ -866,6 +880,30 @@ def _listed(files: list) -> dict:
         "files": [{"file": rel, "reason": why} for rel, why in files[:WITHHELD_LISTED]],
         "files_total": len(files),
     }
+
+
+def _github_gap(index) -> Optional[dict]:
+    """Why an index with no local tree is not all of its repository, or None.
+
+    ⚠⚠ There is nothing on disk to compare, so the record `index_repo` writes is
+    the only sign of a file it could not download. An index with GitHub's blob
+    SHAs and no record is from a version that lost such files without a word, or
+    from a run stopped inside its save: unknown, and one `index_repo` run settles it.
+    """
+    from .tools.index_repo import NOT_DOWNLOADED_FILES_KEY, TREE_CUT_SHORT_KEY
+
+    cov = getattr(index, "coverage", None) or {}
+    missing = int((cov.get("withheld") or {}).get("not_downloaded") or 0)
+    if missing:
+        listed = _listed([(rel, "not_downloaded") for rel in cov.get(NOT_DOWNLOADED_FILES_KEY) or ()])
+        return _not_current(
+            "withheld", hint=_HINTS["not_downloaded"], **{**listed, "files_total": missing}
+        )
+    if cov.get(TREE_CUT_SHORT_KEY):
+        return _not_current("withheld", hint=_HINTS["tree_cut_short"])
+    if not cov and getattr(index, "file_blob_shas", None):
+        return _not_current("undetermined", unchecked="downloads")
+    return None
 
 
 def _coverage_reason(index, rel: str) -> Optional[str]:
@@ -962,7 +1000,8 @@ def live_tree_check(repo: str, storage_path: Optional[str] = None) -> dict:
     ``stale_files`` of the files, so none is compared), or ``withheld`` (a changed or new source file the
     index does not hold as it is on disk: ``files`` names each with its
     reason, ``too_large``, ``unreadable``, ``parse_failed``, ``not_indexed``
-    or ``text_missing``, the index's own copy of its text being gone). ``hint`` says what clears a reason that re-indexing alone
+    ``text_missing``, the index's own copy of its text being gone, or
+    ``not_downloaded``, a GitHub file `index_repo` asked for in vain). ``hint`` says what clears a reason that re-indexing alone
     does not. Never raises.
     """
     scope = _SCOPE.get()
@@ -1006,14 +1045,16 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
                 return _not_current(
                     "withheld", hint=_HINTS["text_missing"], **_listed([(rel, "text_missing") for rel in lost])
                 )
-            # ⚠⚠ Judged by content: `index_repo` stores no file time and an empty
-            # coverage record, in any version; `index_folder` stores both. Before
+            # ⚠⚠ Judged by content: `index_repo` stores no file time, and an empty
+            # coverage record or one marked as its own; `index_folder` stores both. Before
             # 1.108.563 it left the folder out, so this is a clone's index that
             # reads as GitHub's own. After the text: a starter pack looks the same,
             # has no text, and its user has no clone.
-            if getattr(index, "file_mtimes", None) or getattr(index, "coverage", None):
+            from .tools.index_repo import left_by_a_clone
+
+            if left_by_a_clone(index):
                 return _not_current("github_text", unchecked="clone_not_recorded")
-            return {"current": True, "basis": "no_source_root"}
+            return _github_gap(index) or {"current": True, "basis": "no_source_root"}
         if not os.path.isdir(source_root):
             # Moved, deleted or not mounted: the code is somewhere, and nobody
             # looked at it. No call either: there is no folder to index.

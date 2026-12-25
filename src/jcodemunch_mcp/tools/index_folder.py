@@ -266,6 +266,7 @@ WITHHELD_SKIP_REASONS = frozenset({
     "unreadable",    # a permission or IO failure, NOT a statement about the file
     "parse_failed",  # its parse ran past the budget or raised: the file is in the
                      # tree, its symbols are not in the index (L-316)
+    "not_downloaded",  # index_repo asked GitHub for it and got no answer (L-493)
 })
 
 #: Coverage key holding the paths whose most recent parse failed. It lives in
