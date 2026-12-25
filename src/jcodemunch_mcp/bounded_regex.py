@@ -11,7 +11,8 @@ child is started on the first line that needs it and ends with the search.
 
 ⚠⚠ The worst case is computed from the parsed pattern and the LENGTH of the
 line, never from a list of bad spellings: a guard on `(a+)+` alone is what let
-`(a|aa)+` through.
+`(a|aa)+` through. What the computation does not know for certain (a scoped
+flag, an ASCII-only class, a construct not named in `_Cost`) goes to the child.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import math
 import re
 import subprocess
 import sys
+import threading
 import time
 from typing import Iterator, Optional, Sequence
 
@@ -40,6 +42,10 @@ _INLINE_STEPS = 2e7
 #: Steps between two looks at the clock.
 _CLOCK_STEPS = 1e6
 _CHUNK = 256
+#: A longer pattern goes to the child without being costed: that takes time too.
+_MAX_COSTED = 1000
+#: How long after its time a child that did not end itself is stopped from here.
+_GRACE = 2.0
 
 # ⚠ `dump_traceback_later(exit=True)` ends the child from a C thread that needs
 # no interpreter lock, so it works inside a match and when this process is gone.
@@ -52,9 +58,12 @@ pattern = re.compile(source, flags)
 for request in read:
     seconds, texts = json.loads(request)
     faulthandler.dump_traceback_later(seconds, exit=True, file=null)
-    found = [i for i, text in enumerate(texts) if pattern.search(text)]
+    for i, text in enumerate(texts):
+        if pattern.search(text):
+            write.write(b"%d\\n" % i)
+            write.flush()
     faulthandler.cancel_dump_traceback_later()
-    write.write(json.dumps(found).encode() + b"\\n")
+    write.write(b"end\\n")
     write.flush()
 """
 
@@ -74,11 +83,14 @@ class BoundedRegex:
         self._pattern = re.compile(source, flags)
         self._child: Optional[subprocess.Popen] = None
         self._costs: dict[int, float] = {}
+        #: Set when :meth:`matching` ran out of time: what it returned is not all.
+        self.cut = False
+        self._tree = None
         try:
-            self._tree = _parser.parse(source, flags)
+            if len(source) <= _MAX_COSTED:
+                self._tree = _parser.parse(source, flags)
         except Exception:
             logger.debug("no parse tree for a regex; it runs in the child", exc_info=True)
-            self._tree = None
 
     def __del__(self) -> None:
         if getattr(self, "_child", None) is not None:
@@ -99,7 +111,7 @@ class BoundedRegex:
 
     def steps(self, length: int) -> float:
         """At most how many steps a search of a text of *length* takes."""
-        if self._tree is None:
+        if self._tree is None or self._pattern.flags & (re.ASCII | re.LOCALE):
             return math.inf
         # `(?i)` in the pattern counts as much as the flag beside it.
         cost = _Cost(length + 1, self._pattern.flags)
@@ -110,18 +122,25 @@ class BoundedRegex:
             return math.inf
 
     def matching(self, texts: Sequence[str]) -> list[int]:
-        """The indexes that match, charged to the ``seconds`` this pattern was given."""
+        """The indexes that match, charged to the ``seconds`` this pattern was given.
+
+        When those run out, the ones found until then, and :attr:`cut` is set.
+        """
         began = time.perf_counter()
+        found: list[int] = []
         try:
-            return list(self.hits(texts, began + self._left))
-        finally:
-            self._left -= time.perf_counter() - began
+            for index in self.hits(texts, began + self._left):
+                found.append(index)
+        except RegexBudgetExceeded:
+            self.cut = True
+        self._left -= time.perf_counter() - began
+        return found
 
     def hits(self, texts: Sequence[str], deadline: float) -> Iterator[int]:
         """The indexes of the texts that match, in order.
 
         Raises :class:`RegexBudgetExceeded` when *deadline* (a
-        ``time.perf_counter()`` value) passes first.
+        ``time.perf_counter()`` value) passes first, after what was found.
         """
         search = self._pattern.search
         for at in range(0, len(texts), _CHUNK):
@@ -130,8 +149,11 @@ class BoundedRegex:
             chunk = texts[at:at + _CHUNK]
             worst = self._worst(max(map(len, chunk)))
             if worst > _INLINE_STEPS:
-                for found in self._ask_child(chunk, deadline):
-                    yield at + found
+                found, ended = self._ask_child(chunk, deadline)
+                for index in found:
+                    yield at + index
+                if not ended:
+                    raise RegexBudgetExceeded
                 continue
             look = max(1, int(_CLOCK_STEPS / worst))
             for offset, text in enumerate(chunk):
@@ -147,13 +169,25 @@ class BoundedRegex:
         if size not in self._costs:
             self._costs[size] = self.steps(size)
         cost = self._costs[size]
+        if cost <= _INLINE_STEPS or math.isinf(cost):
+            return cost
         # The rounding alone must not send a line to the helper.
-        return cost if cost <= _INLINE_STEPS else self.steps(length)
+        if length not in self._costs:
+            self._costs[length] = self.steps(length)
+        return self._costs[length]
 
-    def _ask_child(self, texts: Sequence[str], deadline: float) -> list[int]:
+    def _ask_child(self, texts: Sequence[str], deadline: float) -> tuple[list[int], bool]:
+        """The indexes the child found, and whether it got through all of *texts*."""
         left = deadline - time.perf_counter()
+        found: list[int] = []
         if left <= 0:
-            raise RegexBudgetExceeded
+            return found, False
+        # The child ends itself. This is for a program that is not our child at
+        # all (`sys.executable` can be an application that embeds Python) and
+        # so neither answers nor ends.
+        stop = threading.Timer(left + _GRACE, self._stop_child)
+        stop.daemon = True
+        stop.start()
         try:
             if self._child is None:
                 self._child = subprocess.Popen(
@@ -165,15 +199,23 @@ class BoundedRegex:
                 )
                 self._send([self.source, int(self.flags)])
             self._send([left, list(texts)])
-            answer = self._child.stdout.readline()  # type: ignore[union-attr]
-            if answer.endswith(b"\n"):
-                return json.loads(answer)
+            for answer in iter(self._child.stdout.readline, b""):  # type: ignore[union-attr]
+                if answer.strip() == b"end":
+                    return found, True
+                found.append(int(answer))
         except (OSError, TypeError, ValueError):
             # No interpreter to start, a pattern it cannot be given, an answer
             # that is not one: the search is cut, never run here instead.
             logger.warning("the regex helper process could not be used", exc_info=True)
+        finally:
+            stop.cancel()
         self.close()
-        raise RegexBudgetExceeded
+        return found, False
+
+    def _stop_child(self) -> None:
+        child = self._child
+        if child is not None:
+            child.kill()
 
     def _send(self, message) -> None:
         pipe = self._child.stdin  # type: ignore[union-attr]
@@ -185,6 +227,9 @@ _REPEATS = frozenset(
     getattr(_op, name) for name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT") if hasattr(_op, name)
 )
 _ATOMIC = getattr(_op, "ATOMIC_GROUP", None)
+
+#: The tokens whose cost depends on what follows them.
+_CAN_REPEAT = _REPEATS | {_op.SUBPATTERN, _op.BRANCH, _ATOMIC}
 
 # The characters a token can start with: ASCII code points, and three marks for
 # everything past ASCII ("w" a word character, "s" a space, "x" neither).
@@ -209,19 +254,27 @@ class _Cost:
 
     ⚠ ``x*y`` has ONE way when nothing that starts ``y`` can start another
     ``x``: spaces and then "=" never come back. Without that rule half the ordinary
-    searches of code would be sent to the helper.
+    searches of code would be sent to the helper. Every place ``x*`` can give
+    back is still TRIED, so what stands before ``y`` and takes no character
+    (``\\B``, an optional part) is paid once a place.
+
+    *follow* is that: ``(what can start after the tokens, the steps spent at a
+    place where none of it stands)``.
     """
+
+    #: Nothing is known about what follows.
+    ANYTHING: "tuple[frozenset, float]" = (_ALL, math.inf)
 
     def __init__(self, n: int, flags: int):
         self.n = n
         self.ignore_case = bool(flags & re.IGNORECASE)
 
-    def of(self, tokens, follow=frozenset()) -> tuple[float, float]:
-        """*follow*: what can start after the tokens; empty when the search ends there."""
+    def of(self, tokens, follow=(frozenset(), 1.0)) -> tuple[float, float]:
+        """The default *follow* is the end of the pattern: nothing after it can fail."""
         ways, steps = 1.0, 0.0
         tokens = list(tokens)
         for i in range(len(tokens) - 1, -1, -1):
-            follow_here = self.first(tokens[i + 1:], follow)
+            follow_here = self.ahead(tokens[i + 1:], follow) if tokens[i][0] in _CAN_REPEAT else self.ANYTHING
             own_ways, own_steps = self.token(*tokens[i], follow_here)
             steps = own_steps + own_ways * steps
             ways *= own_ways
@@ -232,18 +285,29 @@ class _Cost:
     def token(self, op, arg, follow) -> tuple[float, float]:
         if op in _REPEATS:
             low, high, body = arg
-            high = min(int(high), self.n)
-            low = min(int(low), high)
-            ways, steps = self.of(body, _ALL if high > 1 else follow)
+            low, high = int(low), int(high)
+            if body.getwidth()[0] > 0:
+                high = min(high, self.n)
+                low = min(low, high)
+            else:
+                # An empty turn uses no text, and every turn asked for is taken.
+                high = low + min(high - low, self.n)
+            ways, steps = self.of(body, self.ANYTHING if high > 1 else follow)
             if ways > 1:
                 if high <= 1:
                     return 1 + ways, 1 + steps
                 if high * math.log2(ways) > 60:
                     return math.inf, math.inf
                 return ways ** high * high, steps * ways ** high * high
-            one_way = low == high or not (self.first(body, _ALL) & follow)
-            return (1.0 if one_way else high - low + 1.0), high * max(1.0, steps)
+            if low == high:
+                return 1.0, high * max(1.0, steps)
+            letters, refused = follow
+            if self.first(body, _ALL) & letters:
+                return high - low + 1.0, high * max(1.0, steps)
+            return 1.0, high * (max(1.0, steps) + refused)
         if op is _op.SUBPATTERN:
+            if arg[1] or arg[2]:
+                return math.inf, math.inf  # `(?i:...)`: other rules inside than outside
             return self.of(arg[-1], follow)
         if op is _ATOMIC:
             return self.of(arg, follow)
@@ -253,12 +317,44 @@ class _Cost:
             return (max(ways) if self.apart(arg[1]) else sum(ways)), 1 + sum(s for _w, s in each)
         if op in (_op.ASSERT, _op.ASSERT_NOT):
             # A look around is entered once and never re-entered: it adds steps, not ways.
-            return 1.0, 1 + self.of(arg[1], _ALL)[1]
+            return 1.0, 1 + self.of(arg[1], self.ANYTHING)[1]
         if op is _op.GROUPREF:
             return 1.0, float(self.n)
-        if op in (_op.LITERAL, _op.NOT_LITERAL, _op.ANY, _op.IN, _op.AT):
+        if op is _op.IN:
+            return 1.0, 1.0 + len(arg) // 16  # a long list of ranges is walked
+        if op in (_op.LITERAL, _op.NOT_LITERAL, _op.ANY, _op.AT):
             return 1.0, 1.0
         return math.inf, math.inf
+
+    def ahead(self, tokens, follow) -> tuple[frozenset, float]:
+        """The *follow* of what stands before *tokens*."""
+        return self.first(tokens, follow[0]), self.refusal(tokens, follow[1])
+
+    def refusal(self, tokens, after: float) -> float:
+        """The steps the tokens take at a place where nothing they can start with stands.
+
+        Each one fails on its first character, so only what can take none is
+        passed; *after* is the same for what follows them all.
+        """
+        steps = 0.0
+        for op, arg in tokens:
+            if op in _REPEATS:
+                steps += 1.0 + self.refusal(arg[2], 0.0)
+                empty = int(arg[0]) == 0 or arg[2].getwidth()[0] == 0
+                if int(arg[0]) > 1 and arg[2].getwidth()[0] == 0:
+                    return math.inf
+            elif op is _op.SUBPATTERN:
+                steps += 1.0 + self.refusal(arg[-1], 0.0)
+                empty = arg[-1].getwidth()[0] == 0
+            elif op is _op.BRANCH:
+                steps += 1.0 + sum(self.refusal(branch, 0.0) for branch in arg[1])
+                empty = any(branch.getwidth()[0] == 0 for branch in arg[1])
+            else:
+                steps += max(1.0, self.token(op, arg, self.ANYTHING)[1])
+                empty = op is _op.AT
+            if not empty:
+                return steps
+        return steps + after
 
     def first(self, tokens, follow) -> frozenset:
         """What the tokens can start with; *follow* shows through what can be empty."""
@@ -291,7 +387,7 @@ class _Cost:
                 for code in range(value[0], min(value[1], 127) + 1):
                     out |= self.letter(code)
                 if value[1] > 127:
-                    out |= {"w", "s", "x"}
+                    out |= self.letter(value[1])
             elif kind is _op.CATEGORY:
                 out |= _CATEGORIES.get(value, _ALL)
             else:
@@ -311,7 +407,8 @@ class _Cost:
         """Can only one of the alternatives match at any one place?"""
         words = []
         for branch in branches:
-            if not all(op is _op.LITERAL for op, _arg in branch):
+            # Past ASCII, `re` calls more letters the same than `casefold` does.
+            if not all(op is _op.LITERAL and (arg < 128 or not self.ignore_case) for op, arg in branch):
                 break
             word = "".join(chr(arg) for _op_, arg in branch)
             words.append(word.casefold() if self.ignore_case else word)

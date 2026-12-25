@@ -6,7 +6,9 @@ index. ⚠ The swap runs at one fixed place, right before the file is opened: a
 race that is only likely would pass against the defect.
 """
 
+import errno
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -76,6 +78,64 @@ def test_a_folder_swapped_for_one_outside_brings_nothing_in(package, tmp_path, m
     got = index_dependency._copy_snapshot(package, tmp_path / "out", 10)
     assert swapped and _copied(tmp_path / "out") == {"other.py": "y = 2\n"}
     assert got["skipped"] == {"changed_during_copy": 1} and got["code_rels"] == ["other.py"]
+
+
+def test_a_folder_swapped_back_before_the_check_brings_nothing_in(package, tmp_path, monkeypatch):
+    """The path means the outside file at the open and at the look-up, and is right again between."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "module.py").write_text("OUTSIDE = 1\n", encoding="utf-8")
+    victim = package / "module.py"
+    real_open, real_stat, asked = os.open, os.stat, []
+
+    def opening(path, *args, **kwargs):
+        return real_open(outside / "module.py" if Path(path) == victim else path, *args, **kwargs)
+
+    def looking(path, *args, **kwargs):
+        if not isinstance(path, int) and Path(path) == victim and sys._getframe(1).f_code.co_name == "_copy_checked":
+            asked.append(1)
+            path = outside / "module.py"
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(index_dependency.os, "open", opening)
+    monkeypatch.setattr(index_dependency.os, "stat", looking)
+    got = index_dependency._copy_snapshot(package, tmp_path / "out", 10)
+    monkeypatch.undo()
+    assert _copied(tmp_path / "out") == {"other.py": "y = 2\n"}
+    assert got["skipped"] == {"changed_during_copy": 1}
+
+
+def test_an_open_file_gives_its_own_name(package, monkeypatch):
+    with open(package / "module.py", "rb") as f:
+        name = index_dependency._opened_name(f.fileno())
+    assert name is not None and Path(name) == Path(os.path.realpath(package / "module.py"))
+
+
+def test_without_that_name_the_path_must_still_lead_to_the_file(package, tmp_path, monkeypatch):
+    monkeypatch.setattr(index_dependency, "_opened_name", lambda _fd: None)
+    got = index_dependency._copy_snapshot(package, tmp_path / "plain", 10)
+    assert got["files_copied"] == 2 and got["skipped"] == {}
+    victim, real = package / "module.py", os.open
+    monkeypatch.setattr(
+        index_dependency.os, "open",
+        lambda path, *a, **k: real(tmp_path / "private.py" if Path(path) == victim else path, *a, **k),
+    )
+    got = index_dependency._copy_snapshot(package, tmp_path / "out", 10)
+    assert got["skipped"] == {"changed_during_copy": 1} and "module.py" not in _copied(tmp_path / "out")
+
+
+def test_a_file_that_is_a_link_by_now_is_named_as_changed(package, tmp_path, monkeypatch):
+    """What POSIX answers when `O_NOFOLLOW` meets a link."""
+    victim, real = package / "module.py", os.open
+
+    def opening(path, *args, **kwargs):
+        if Path(path) == victim:
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(index_dependency.os, "open", opening)
+    got = index_dependency._copy_snapshot(package, tmp_path / "out", 10)
+    assert got["skipped"] == {"changed_during_copy": 1}
 
 
 def test_a_file_swapped_for_a_link_brings_nothing_in(package, tmp_path, monkeypatch):

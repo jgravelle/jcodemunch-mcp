@@ -175,6 +175,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
         "watcher.py::watch_folders",
     ),
     "A division of two numbers.": (
+        "bounded_regex.py::hits",
         "cli/delivery.py::_render_human",
         "cli/delivery.py::main",
         "cli/receipt.py::render_text",

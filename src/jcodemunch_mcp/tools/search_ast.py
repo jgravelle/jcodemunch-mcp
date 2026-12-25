@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .. import path_glob
-from ..bounded_regex import BoundedRegex, RegexBudgetExceeded
+from ..bounded_regex import BoundedRegex
 from ..storage import IndexStore
 from ..parser.languages import LANGUAGE_EXTENSIONS, LANGUAGE_REGISTRY
 from ._utils import resolve_repo
@@ -1194,12 +1194,9 @@ def search_ast(
                 parsed = _parse_custom_pattern(det_name)
                 if parsed is None:
                     continue
-                try:
-                    file_matches = _run_custom_pattern(parsed, tree.root_node,
-                                                       lang_name, source_bytes, custom_regex)
-                except RegexBudgetExceeded:
-                    timed_out = True
-                    file_matches = []
+                file_matches = _run_custom_pattern(parsed, tree.root_node,
+                                                   lang_name, source_bytes, custom_regex)
+                timed_out = custom_regex is not None and custom_regex.cut
                 severity = _Severity.INFO
 
             for match in file_matches:

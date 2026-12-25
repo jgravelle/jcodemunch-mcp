@@ -16,6 +16,7 @@ Why snapshot-then-index instead of indexing in place:
   (realpath before copy; a new version is a new snapshot dir → new repo id).
 """
 
+import errno
 import hashlib
 import json
 import logging
@@ -23,6 +24,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import time
 from glob import glob
 from pathlib import Path
@@ -453,21 +455,55 @@ def _host_gitignore_root(source_root: Path, installed: Path) -> Optional[Path]:
     return root
 
 
+def _opened_name(fd: int) -> Optional[str]:
+    """The full path of the file that is open as *fd*, or None where the system won't say.
+
+    Asked of the open file and not of the path it was opened by, which can name
+    another file by now.
+    """
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            import msvcrt
+
+            ask = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+            ask.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+            ask.restype = ctypes.c_uint32
+            name = ctypes.create_unicode_buffer(32768)
+            if not 0 < ask(msvcrt.get_osfhandle(fd), name, len(name), 0) < len(name):
+                return None
+            text = name.value
+            if text.startswith("\\\\?\\UNC\\"):
+                return "\\\\" + text[8:]
+            return text.removeprefix("\\\\?\\")
+        if sys.platform == "darwin":
+            import fcntl
+
+            return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except (OSError, AttributeError):
+        logger.debug("no name for an open file", exc_info=True)
+        return None
+
+
 def _copy_checked(src_file: Path, dest_file: Path, src_root: Path, max_size: int) -> bool:
     """Copy *src_file* from ONE open handle, and only if that handle is a file of the package.
 
     The checks before this read the path, and a path can name another file by
     the time it is opened: another program swaps in a link, and the copy brought
     a file from outside the package into the index. Here the file is opened
-    first and what was opened is checked, so there is no second look-up to win.
+    first, and the open file is asked for its own name, which must lie inside
+    the package. Where the system gives no such name, the path is looked up
+    once more and must still lead to the file that was opened.
     """
     # Not followed where the system can refuse it, never blocking on a pipe.
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with open(os.open(src_file, flags), "rb") as source:
         opened = os.fstat(source.fileno())
-        real = Path(os.path.realpath(src_file))
+        real = Path(_opened_name(source.fileno()) or os.path.realpath(src_file))
         if (
             not stat.S_ISREG(opened.st_mode)
+            or not real.is_relative_to(src_root)
             or not os.path.samestat(opened, os.stat(real))
             # By the name it really has: inside the package, and no secret file.
             or should_exclude_file(real, src_root, max_file_size=max_size) is not None
@@ -557,8 +593,10 @@ def _copy_snapshot(
                 if not _copy_checked(src_file, dest_file, src_root, max_size):
                     skipped["changed_during_copy"] = skipped.get("changed_during_copy", 0) + 1
                     continue
-            except OSError:
+            except OSError as error:
                 logger.debug("snapshot copy failed for %s", src_file, exc_info=True)
+                if error.errno == errno.ELOOP:  # it is a link now, which `O_NOFOLLOW` refuses
+                    skipped["changed_during_copy"] = skipped.get("changed_during_copy", 0) + 1
                 continue
             files_copied += 1
             if is_code:

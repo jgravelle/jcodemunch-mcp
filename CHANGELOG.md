@@ -14,7 +14,7 @@
 
 A name you gave this computer yourself, in its hosts file for example, counts as another name too.
 
-**A desktop app or local HTML file that sends the origin `null` or `file://` needs a token.** Any web page can send `null`, so it cannot be listed.
+**A desktop app or local HTML file that sends the origin `null` or `file://` needs a token.** Any web page can send `null`, so it cannot be listed. An app whose window has an origin of its own, such as `app://name`, can be listed by that name.
 
 **The way out for the others:** list the name in `JCODEMUNCH_ALLOWED_HOSTS` (comma-separated, for example `JCODEMUNCH_ALLOWED_HOSTS=host.docker.internal`) or in `allowed_hosts` in `config.jsonc`, or set a token. The refusal names the setting, and the server logs one line at the first refusal.
 
@@ -30,7 +30,7 @@ Both now keep to their time limit on every line. A pattern that could take very 
 
 ### Security - index_dependency copies the file it checked
 
-`index_dependency` checks that each file of a package really lies inside it, then copies it. A program running at that moment could swap the file for a link to another file, and the other file was copied into the index. The file is now opened once, checked, and copied from what was opened. One that changed in between is left out, with the reason `changed_during_copy`. Affected since 1.108.94.
+`index_dependency` checks that each file of a package really lies inside it, then copies it. A program running at that moment could swap the file for a link to another file, and the other file was copied into the index. The file is now opened once, the open file is checked by its own name, and it is copied from what was opened. One that changed in between is left out, with the reason `changed_during_copy`. Affected since 1.108.94.
 
 ### Documentation
 

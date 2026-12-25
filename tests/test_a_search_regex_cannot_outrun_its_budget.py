@@ -65,7 +65,7 @@ print(json.dumps([time.perf_counter() - began, got]))
 """
 
 
-@pytest.mark.parametrize("query", ["(a|aa)+$", r"\w+zz", "a.*a.*zz", r"(?:\w|a)*zz"])
+@pytest.mark.parametrize("query", ["(a|aa)+$", r"\w+zz", "a.*a.*zz", r"(?:\w|a)*zz", r"(?:\b){4000000000}zz"])
 def test_search_text_answers_and_says_it_was_cut(project, query):
     seconds, got = _apart(_TEXT, *project, query)
     assert got["timed_out"] is True and got["result_count"] == 0, got
@@ -88,7 +88,9 @@ def test_what_was_found_before_the_cut_is_kept(project):
     # `early` is on the first line; the second line is the one that never ends.
     _seconds, got = _apart(_TEXT, *project, r"early|\w+zz")
     assert got["timed_out"] is True
-    assert [m["line"] for r in got["results"] for m in r["matches"]] in ([], [1])
+    assert [m["line"] for r in got["results"] for m in r["matches"]] == [1]
+    _seconds, got = _apart(_AST, *project, r"comment:/early|\w+zz/")
+    assert got["timed_out"] is True and [m["line"] for m in got["matches"]] == [1]
 
 
 def test_a_search_that_ends_says_nothing_about_a_budget(project):
@@ -141,11 +143,30 @@ def test_the_worst_case_follows_the_length(source, grows):
 
 
 @pytest.mark.parametrize("source", [
+    # `re` has other rules inside a scoped flag, and for ASCII-only classes.
+    r"(?:(?a:\W)|\w)*zz", r"(?a)(?:\W|\w)*zz", "(?:(?i:a)|A)*zz", "(?:(?-i:a)|a)*zz",
+    # `re` reads U+0131 as "i" and U+017F as "s"; `str.casefold` does not agree on both.
+    "(?:ix|\u0131x)*zz", "(?:sx|\u017fx)*zz", "(?:[\u0130-\u0131]x|ix)*zz",
+    # Every turn that is asked for is taken, though it uses no text.
+    r"(?:\b){4000000000}x", "(){900000000}x", "(?=a){900000000}x", r"(?:(?:\b){30000}){30000}x",
+    # Tried at every place `\w*` can give back.
+    r"\w*" + r"\B" * 990 + "!", r"\w*(?:" + "(?:-)?" * 160 + ")!" + "!" * 9 + r"(?:\w*" + r"\B" * 5 + ")*",
     "(a|aa)+", "(a+)+", r"(\w+\s?)*x", "(a|a)*b", "(?:a?){40}b", r"(a*)*\1", "(ab|AB)*c", r"(?i)(?:kx|\u212ax)+b",
     r"(?:\d+|\w)+z", "(?=(a|aa)+$)b", r"(?:ab|a|b)+c", r"(.*)*x", r"(?:a*b?)*c", r"(\s*\w*)*;",
 ])
 def test_a_repeat_of_something_ambiguous_is_never_run_here(source):
     assert BoundedRegex(source, re.IGNORECASE).steps(200) > bounded_regex._INLINE_STEPS
+
+
+def test_what_takes_no_character_is_paid_at_every_place():
+    """`\\B` runs once for each character `\\w*` gives back, not once in all."""
+    few, many = (BoundedRegex(r"\w*" + r"\B" * n + "!").steps(3000) for n in (30, 300))
+    assert many > 8 * few
+
+
+def test_a_very_long_pattern_is_not_costed_here(monkeypatch):
+    monkeypatch.setattr(bounded_regex, "_Cost", lambda *_a: pytest.fail("costed"))
+    assert BoundedRegex(r"\B" * 10_000).steps(10) == float("inf")
 
 
 # ── The helper process ends ────────────────────────────────────────────────
@@ -184,6 +205,31 @@ def test_an_answer_that_is_not_one_is_a_cut_search(monkeypatch):
     with pytest.raises(RegexBudgetExceeded):
         list(pattern.hits(["x"], time.perf_counter() + 20))
     assert pattern._child is None
+
+
+def test_a_program_that_neither_answers_nor_ends_is_stopped(monkeypatch):
+    """`sys.executable` can be an application that embeds Python."""
+    monkeypatch.setattr(bounded_regex, "_INLINE_STEPS", 0)
+    monkeypatch.setattr(bounded_regex, "_GRACE", 0.2)
+    monkeypatch.setattr(bounded_regex, "_CHILD", "import time; time.sleep(600)")
+    pattern = BoundedRegex("x")
+    began = time.perf_counter()
+    with pytest.raises(RegexBudgetExceeded):
+        # More than a pipe holds: the write blocks as well as the read.
+        list(pattern.hits(["x" * 1_000_000], began + 0.3))
+    assert time.perf_counter() - began < 15 and pattern._child is None
+
+
+def test_a_page_that_stops_early_leaves_the_helper_usable(monkeypatch):
+    """The page takes one match and the count that follows asks the same helper."""
+    monkeypatch.setattr(bounded_regex, "_INLINE_STEPS", 0)
+    pattern = BoundedRegex("x")
+    try:
+        deadline = time.perf_counter() + 20
+        assert next(pattern.hits(["x", "x", "x"], deadline)) == 0
+        assert list(pattern.hits(["y", "x"], deadline)) == [1]
+    finally:
+        pattern.close()
 
 
 # TypeError: an embedded Python has no `sys.executable` to start.
