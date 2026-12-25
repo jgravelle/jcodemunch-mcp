@@ -353,8 +353,10 @@ JCODEMUNCH_ALLOWED_HOSTS=host.docker.internal \
   jcodemunch-mcp serve --transport sse --host <address> --port 8848
 ```
 
-`JCODEMUNCH_ALLOWED_HOSTS` names the address Odysseus uses. Without it, a
-server on `127.0.0.1` with no token refuses the request.
+`JCODEMUNCH_ALLOWED_HOSTS` lists the name Odysseus calls the server by. A server
+with no token needs it when it listens on `127.0.0.1` or another loopback
+address. One that listens on another address, such as the Docker bridge
+gateway, answers Odysseus without it.
 
 With no token the server answers any program that can reach it, so never use
 `--host 0.0.0.0` here: `<address>` is the one address the Odysseus container

@@ -266,9 +266,10 @@ JCODEMUNCH_ALLOWED_HOSTS=host.docker.internal \
 
 Leave `JCODEMUNCH_HTTP_TOKEN` **unset** — Odysseus's SSE client sends no
 `Authorization` header, so a token returns 401 on connect.
-`JCODEMUNCH_ALLOWED_HOSTS` names the address Odysseus uses: without it, a server
-on `127.0.0.1` with no token refuses the request. With no token the
-server answers any program that can reach it, so never use `--host 0.0.0.0` here:
+`JCODEMUNCH_ALLOWED_HOSTS` lists the name Odysseus calls the server by. A server
+with no token needs it when it listens on `127.0.0.1` or another loopback
+address. One that listens on another address, such as the Docker bridge
+gateway, answers Odysseus without it. With no token the server answers any program that can reach it, so never use `--host 0.0.0.0` here:
 `<address>` is the one address the Odysseus container reaches your host on.
 On Linux, start with the Docker bridge gateway, which
 `docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'`

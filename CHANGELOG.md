@@ -20,13 +20,13 @@ A name you gave this computer yourself, in its hosts file for example, counts as
 
 What was wrong: a web page you had open could make its own name point at your machine. Your browser then sent the page's requests to the server and let the page read the answers, so the page could index a folder and read files from it. Every HTTP server without a token has been affected since 1.3.1.
 
-Now a server without a token checks where a request comes from. On `127.0.0.1` or `localhost` it answers requests made to `localhost`, to an IP address or to a listed name. On every address, a request sent by a web page must come from this machine, from a listed name, or from the IP address the request was made to. Programs that call the server are not affected on an address other than `127.0.0.1`.
+Now a server without a token checks where a request comes from. On a loopback address (`localhost`, `127.0.0.1` or `::1`, for example) it answers requests made to `localhost`, to an IP address or to a listed name. On every address, a request sent by a web page must come from this machine, from a listed name, or from the IP address the request was made to. Programs that call the server on any other address are not affected.
 
 ### Security - a search pattern can no longer stop the server
 
-`search_text` with a regular expression, and `search_ast` with a `string:/.../` pattern, could keep running on one line of code, and the server answered nothing else until it ended (no answer within 20 seconds in our checks). `search_text` refused a few known patterns; `(a|aa)+$`, and ordinary ones such as `\w+zz` on a long line, passed. `search_ast` had no limit.
+`search_text` with a regular expression, and `search_ast` with a `string:/.../` pattern, could keep running on one line of code, and the server answered nothing else until it ended (no answer within 20 seconds in our checks). `search_text` refused a few known patterns; `(a|aa)+$`, and ordinary ones such as `\w+zz` on a long line, passed. `search_ast` had no limit, and neither had a `name` pattern in `winnow_symbols`: `^(\w+)+-` kept running on one long function name.
 
-Both now keep to their time limit on every line. A pattern that could take very long runs in a second process, which stops itself when the time is up; other searches run as before. When `search_ast` is cut short, its answer says so with `timed_out: true` and a note, and the matches found until then are returned. `search_text` has been affected since 1.3.2, `search_ast` since 1.52.0.
+All three now keep to a time limit. A pattern that could take very long on a line or a name, for example `def .*\(.*repo`, runs in a second process, which stops itself when the time is up. **Such a search is a little slower than before:** starting the process added about 0.1 to 0.3 seconds in our checks on Windows. Other searches run as before. When `search_ast` or `winnow_symbols` is cut short, its answer says so with `timed_out: true` and a note, and the matches found until then are returned. `search_text` has been affected since 1.3.2, `search_ast` since 1.52.0, `winnow_symbols` since 1.53.0.
 
 ### Security - index_dependency copies the file it checked
 
@@ -34,7 +34,7 @@ Both now keep to their time limit on every line. A pattern that could take very 
 
 ### Documentation
 
-SECURITY.md said a failed file-list request was tried once more; it is not.
+SECURITY.md said a failed file-list request was tried once more; it is asked for again only when GitHub answers 403 or 429.
 
 ## [1.108.565] - 2026-12-25 - private keys are masked whole, and a project's text no longer sends Windows to another computer
 

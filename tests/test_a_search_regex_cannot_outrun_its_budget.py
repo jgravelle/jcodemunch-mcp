@@ -244,15 +244,153 @@ def test_a_helper_that_cannot_start_is_a_cut_search(project, monkeypatch, error)
     assert got["timed_out"] is True
 
 
-def test_no_tool_runs_a_callers_regex_by_itself():
-    """The two tools that take a regex from the caller hand it to BoundedRegex."""
+_WINNOW = """
+import json, sys, time
+from jcodemunch_mcp.tools import winnow_symbols as tool
+tool.REGEX_BUDGET_SEC = 0.5
+criteria = [{"axis": "name", "op": "matches", "value": v} for v in json.loads(sys.argv[3])]
+began = time.perf_counter()
+got = tool.winnow_symbols(sys.argv[1], criteria, rank_by="name", order="asc", storage_path=sys.argv[2])
+print(json.dumps([time.perf_counter() - began, got]))
+"""
+
+
+@pytest.fixture(scope="module")
+def functions(tmp_path_factory):
+    base = tmp_path_factory.mktemp("names")
+    root = base / "p"
+    root.mkdir()
+    names = ("a_1", "b_" + "x" * 60, "c_2")
+    (root / "app.py").write_text("".join(f"def {n}():\n    return 1\n\n\n" for n in names), encoding="utf-8")
+    store = str(base / "s")
+    done = index_folder(str(root), use_ai_summaries=False, storage_path=store)
+    assert done["success"], done
+    return done["repo"], store
+
+
+def test_winnow_symbols_answers_and_says_it_was_cut(functions):
+    """A long ordinary name is enough: `^(\\w+)+-` on 60 letters never ends."""
+    seconds, got = _apart(_WINNOW, *functions, json.dumps([r"_1$|^(\w+)+-"]))
+    assert got["timed_out"] is True and "not complete" in got["note"], got
+    assert [r["name"] for r in got["results"]] == ["a_1"], "what was found before the cut is kept"
+    assert seconds < 10
+    # Cut in the first of two patterns: no name is known to match both.
+    _seconds, got = _apart(_WINNOW, *functions, json.dumps([r"_1$|^(\w+)+-", "a"]))
+    assert got["timed_out"] is True and got["results"] == [], got
+
+
+def test_a_name_pattern_that_ends_answers_as_before(functions):
+    from jcodemunch_mcp.tools.winnow_symbols import winnow_symbols
+
+    repo, store = functions
+
+    def names(*patterns, **more):
+        criteria = [{"axis": "name", "op": "matches", "value": v} for v in patterns]
+        got = winnow_symbols(repo, criteria + more.get("also", []), rank_by="name", order="asc", storage_path=store)
+        assert "timed_out" not in got and "note" not in got
+        assert got["matched"] == len(got["results"]) and got["total_scanned"] == 3
+        return [r["name"] for r in got["results"]]
+
+    assert names(r"_\d$") == ["a_1", "c_2"]
+    assert names(r"_\d$", "^c") == ["c_2"]
+    assert names("[") == [] and names("a", "[") == [], "a pattern that is no regex matches nothing"
+    assert names(r"_\d$", also=[{"axis": "name", "op": "eq", "value": "a_1"}]) == ["a_1"]
+
+
+#: Functions that put a name into a pattern with its special characters quoted.
+_QUOTING = {"re.escape", "word_pattern", "word_left", "word_right"}
+
+#: Every place that gives `re` a pattern not written out in the call, by file,
+#: function and name, with where the pattern comes from. None is the text of a
+#: caller or of an indexed project: that goes to BoundedRegex.
+_WHERE_IT_COMES_FROM = {
+    ("bounded_regex.py", "__init__", "source"): "compiled only to report a bad one; searched within the budget",
+    ("diagnose.py", "_matches", "pattern"): "written in the code",
+    ("parser/context/nuxt.py", "_build_auto_import_edges", "n"): "quoted before it goes in",
+    ("parser/context/nuxt.py", "_build_auto_import_edges", "names"): "quoted before it goes in",
+    ("parser/extractor.py", "", "pattern"): "written in the code",
+    ("parser/imports.py", "", "name"): "written in the code",
+    ("parser/racket_reader.py", "_number_re", "cplx"): "written in the code",
+    ("parser/racket_reader.py", "_number_re", "real"): "written in the code",
+    ("parser/racket_reader.py", "_read_text", "at"): "quoted before it goes in",
+    ("parser/racket_reader.py", "_read_text", "closer"): "quoted before it goes in",
+    ("parser/racket_reader.py", "_read_text", "opener"): "quoted before it goes in",
+    ("parser/racket_reader.py", "_read_text", "s"): "quoted before it goes in",
+    ("parser/sql_preprocessor.py", "", "c"): "written in the code",
+    ("parser/sql_preprocessor.py", "", "chr"): "written in the code",
+    ("parser/sql_preprocessor.py", "", "word"): "written in the code",
+    ("parser/sql_preprocessor.py", "_directive_pattern", "alternation"): "quoted before it goes in",
+    ("path_glob.py", "_compiled", "sources"): "`fnmatch.translate`, which never goes back over an earlier star",
+    ("tools/audit_agent_config.py", "_check_scope_leaks", "pattern"): "written in the code",
+    ("tools/check_references.py", "_calls_beyond_declarations", "word"): "`word_pattern` of the name",
+    ("tools/index_folder.py", "", "p"): "quoted before it goes in",
+    ("tools/index_folder.py", "_build_skip_dirs_regex", "dirs"): "our own list of directory names",
+    ("tools/package_registry.py", "_extract_from_csproj", "tag"): "written in the code",
+    ("tools/plan_refactoring.py", "_check_qualified_import_used", "qualified_pattern"): "quoted before it goes in",
+    ("tools/plan_refactoring.py", "_classify_line", "def_pat"): "written in the code",
+    ("tools/plan_refactoring.py", "_classify_line", "fill_name_template"): "the function that quotes the name",
+    ("tools/plan_refactoring.py", "_classify_line", "old_name"): "quoted before it goes in",
+    ("tools/plan_refactoring.py", "_py_spec_written", "pattern"): "quoted before it goes in",
+    ("tools/search_text.py", "validate_query_args", "query"): "compiled only to report a bad one, never searched with",
+}
+
+
+def _patterns_not_written_out(package):
+    """(file, function, name) of each pattern `re` is given that the call does not spell."""
+    import ast
+
+    ours = {"compile", "search", "match", "fullmatch", "finditer", "findall", "sub", "subn", "split"}
+    found = set()
+
+    def visit(node, where, file):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            where = node.name
+        if isinstance(node, ast.ImportFrom) and node.module == "re" and file != "bounded_regex.py":
+            found.add((file, where, "from re import"))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in ours and ast.unparse(node.func.value) in ("re", "_re"):
+                given = node.args[:1] or [k.value for k in node.keywords if k.arg in ("pattern", None)]
+                quoted = {
+                    id(inner)
+                    for call in ast.walk(node)
+                    if isinstance(call, ast.Call) and ast.unparse(call.func) in _QUOTING
+                    for inner in ast.walk(call)
+                }
+                names = {
+                    n.id
+                    for part in given
+                    for n in ast.walk(part)
+                    if isinstance(n, ast.Name) and id(n) not in quoted and not n.id.lstrip("_").isupper()
+                }
+                found.update((file, where, name) for name in names)
+        for child in ast.iter_child_nodes(node):
+            visit(child, where, file)
+
+    for path in sorted(package.rglob("*.py")):
+        visit(ast.parse(path.read_text(encoding="utf-8")), "", path.relative_to(package).as_posix())
+    return found
+
+
+def test_nothing_runs_a_callers_regex_by_itself():
     from pathlib import Path
 
     import jcodemunch_mcp
 
-    src = Path(jcodemunch_mcp.__file__).parent
-    for tool, name in (("search_text.py", "query"), ("search_ast.py", "regex")):
-        body = (src / "tools" / tool).read_text(encoding="utf-8")
-        uses = re.findall(rf"re\.(?:compile|search|match|finditer|findall|sub)\(\s*{name}\b[^\n]*", body)
-        assert [u for u in uses if "re.compile(query, re.IGNORECASE)" not in u] == [], (tool, uses)
-        assert "BoundedRegex(" in body
+    assert _patterns_not_written_out(Path(jcodemunch_mcp.__file__).parent) == set(_WHERE_IT_COMES_FROM)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "re.search(str(value), name)",
+        "re.compile(query, re.IGNORECASE)",
+        "re.search(pattern=value, string=name)",
+        "re.compile(parsed['regex'])",
+        "_re.findall('a' + value, name)",
+    ],
+)
+def test_the_list_would_name_a_callers_regex(tmp_path, line):
+    (tmp_path / "tool.py").write_text(f"def tool(value, name, query, parsed):\n    return {line}\n", encoding="utf-8")
+    assert {(f, w) for f, w, _n in _patterns_not_written_out(tmp_path)} == {("tool.py", "tool")}
+    (tmp_path / "tool.py").write_text("from re import search\n", encoding="utf-8")
+    assert _patterns_not_written_out(tmp_path) == {("tool.py", "", "from re import")}
