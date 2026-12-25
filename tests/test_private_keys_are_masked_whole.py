@@ -1049,6 +1049,176 @@ def test_what_cannot_be_checked_is_masked_and_said(tmp_path, monkeypatch, fault)
     assert not _seen(json.dumps(got), [line for line in key if len(line) >= 40])
 
 
+def test_no_text_of_a_repository_makes_the_server_ask_for_a_path_outside_it(
+    tmp_path, monkeypatch
+):
+    """Joined to a folder, `//host/share/x.js` drops the folder; Windows then
+    contacts the host and offers it the user's login."""
+    import builtins
+    import io
+    import os
+    import pathlib
+
+    names = [
+        "//files.example.invalid/share/lib.js",
+        "\\\\files.example.invalid\\share\\lib.js",
+        "C:/outside.txt",
+        "/outside.txt",
+        "src/../../outside.txt",
+        "src//files.example.invalid/x",
+        "//?/UNC/files.example.invalid/share/lib.js",
+        "//?/C:/outside.txt",
+        "//./COM1",
+        "\\\\.\\COM1",
+        "src/COM1",
+        "src/aux.txt",
+        "src/link/outside.txt",
+        "file://files.example.invalid/share/lib.js",
+    ]
+    text = "\n".join(f"// {name}\n{name}" for name in names)
+    serve = _index_for_server(
+        tmp_path,
+        monkeypatch,
+        {"a.js": f"{text}\nconst utf8Decoder2X = 1; // files outside example\n"},
+    )
+    (tmp_path / "src" / "src").mkdir()
+    (tmp_path / "outside.txt").write_text("x")
+    (tmp_path / "far").mkdir()
+    (tmp_path / "far" / "outside.txt").write_text("x")
+    _link(tmp_path / "src" / "src" / "link", tmp_path / "far")
+    asked = []
+
+    def spy(owner, name):
+        real = getattr(owner, name)
+
+        def call(path, *args, **kwargs):
+            asked.append(str(path).replace("\\", "/"))
+            if "example.invalid" in asked[-1]:
+                raise FileNotFoundError(
+                    path
+                )  # checked below: the server survives a failure here
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(owner, name, call)
+
+    for name in ("stat", "lstat", "listdir", "scandir", "open", "readlink"):
+        spy(os, name)
+    for owner in (builtins, io):
+        spy(owner, "open")
+    for name in ("isfile", "exists", "isdir", "realpath"):
+        spy(os.path, name)
+    spy(pathlib.Path, "resolve")
+    out = serve("search_text", query="outside", context_lines=20)
+    assert "example.invalid" in out and "utf8Decoder2X" in out
+    assert asked
+    assert not [
+        path
+        for path in asked
+        if path.endswith("outside.txt") or "example.invalid" in path
+    ]
+    if sys.platform == "win32":  # elsewhere these are names like any other
+        assert not [path for path in asked if path.endswith(("COM1", "aux.txt"))]
+
+
+def _link(at, to):
+    """A folder link; on Windows a junction, which needs no special right."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(to), str(at))
+    else:
+        at.symlink_to(to)
+
+
+def test_a_file_behind_a_link_is_not_the_projects_own(tmp_path):
+    """A repository can hold a link to anywhere."""
+    from jcodemunch_mcp.key_files import _is_own_file
+
+    root, other = tmp_path / "root", tmp_path / "other"
+    (root / "real").mkdir(parents=True)
+    other.mkdir()
+    for folder in (root / "real", other):
+        (folder / "x.txt").write_text("x")
+    _link(root / "link", other)
+    assert (root / "link" / "x.txt").read_text() == "x"
+    assert _is_own_file(str(root), "real/x.txt")
+    assert not _is_own_file(str(root), "link/x.txt")
+    for name in (
+        "real",
+        "real/../real/x.txt",
+        "real//x.txt",
+        "real/x.txt:s",
+        "/real/x.txt",
+        "real\\x.txt",
+        "",
+    ):
+        assert not _is_own_file(str(root), name), name
+
+
+def test_a_repo_named_in_a_reply_is_a_name_and_never_a_path():
+    from jcodemunch_mcp.key_files import _repos
+
+    reply = {
+        "rows": [
+            {"repo": name}
+            for name in (
+                "o/r",
+                "local/r-1",
+                "//h/s",
+                "C:/x",
+                "../x",
+                "a/b/c",
+                "\\\\h\\s",
+            )
+        ]
+    }
+    assert _repos(reply, {}) == {"o/r", "local/r-1"}
+
+
+@pytest.mark.parametrize("size", ["small", "large"])
+def test_a_large_file_that_a_reply_only_names_is_not_read(tmp_path, monkeypatch, size):
+    import pathlib
+
+    from jcodemunch_mcp import key_files
+
+    files = {
+        "n.py": '"""\ndata.bin\n"""\nutf8Decoder2X = 1\n',
+        "data.bin": "x" * 50,
+    }
+    serve = _index_for_server(tmp_path, monkeypatch, files)
+    monkeypatch.setattr(key_files, "_OUTSIDE_LARGEST", 49 if size == "large" else 50)
+    key_files._cache.clear()
+    serve("search_text", query="data.bin", context_lines=5)
+    read = [pathlib.Path(stamp[0]).name for stamp in key_files._cache]
+    assert "n.py" in read and ("data.bin" in read) is (size == "small")
+    monkeypatch.setattr(key_files, "_LARGEST", 10)
+    key_files._cache.clear()
+    with pytest.raises(OSError):
+        key_files._pieces_of(tmp_path / "src" / "n.py")
+
+
+def test_a_path_stays_readable_and_no_notice_comes_without_a_mask(
+    tmp_path, monkeypatch
+):
+    """An index with no text and no folder: a starter pack, a moved project."""
+    import shutil
+
+    from jcodemunch_mcp.storage import IndexStore
+
+    path = "Base64StreamEncoderForAllOfTheCompanys9Projects.py"
+    files = {
+        path: "def utf8Decode7(value):\n    return value\n",
+        "k.py": f'KEY_1 = "{_key(30)[0]}"\n',
+    }
+    serve = _index_for_server(tmp_path, monkeypatch, files)
+    shutil.rmtree(IndexStore()._sqlite._content_dir(*serve.repo.split("/", 1)))
+    shutil.rmtree(tmp_path / "src")
+    got = json.loads(serve("search_symbols", query="utf8Decode7"))
+    assert got["results"][0]["id"].startswith(path) and "masking_notice" not in got
+    got = json.loads(serve("search_symbols", query="KEY_1", detail_level="full"))
+    assert "masking_notice" in got and not _seen(json.dumps(got), _key(30))
+
+
 def test_a_reply_whose_masking_fails_is_not_served(tmp_path, monkeypatch):
     serve = _index_for_server(tmp_path, monkeypatch, _pieces(_key(24)))
 

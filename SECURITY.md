@@ -134,9 +134,10 @@ and PGP blocks, encrypted ones too, also when the source writes the key as
 escaped text or as strings joined line by line. A reply that shows only a part
 of a key is checked against the key text of the files the reply names, so that
 part is masked too. When a file it names cannot be read for this, every long run
-of characters that looks like key text is masked, and `masking_notice` in the
-reply says so. When masking itself fails, the reply is not sent. The number of
-lines stays the same. Public keys and certificates come back as written, and so
+of characters that looks like key text is masked, except the file paths the reply
+names, and when that masks something `masking_notice` in the reply says so.
+When masking itself fails, the reply is not sent. The number of lines stays the
+same. Public keys and certificates come back as written, and so
 does ordinary code between two markers.
 It masks credentials only: a private IPv4 address or an ordinary email address
 is not a credential and comes back as written. A GCP service-account address

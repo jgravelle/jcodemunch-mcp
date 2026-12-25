@@ -8112,7 +8112,7 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
                     except Exception:
                         logger.warning("Could not look for private keys in the reply", exc_info=True)
                         result, _key_count = mask_unread(result)
-                        _keys_unread = True
+                        _keys_unread = bool(_key_count)
                     result, _redact_count = redact_dict(result)
                     _redact_count += _key_count
             except Exception:

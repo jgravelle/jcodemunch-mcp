@@ -58,7 +58,9 @@ class _Run(NamedTuple):
 def _mixed(text: str) -> bool:
     """Upper and lower case and a digit: key text, and hardly ever a name of 40 letters."""
     return (
-        any("a" <= c <= "z" for c in text) and any("A" <= c <= "Z" for c in text) and any("0" <= c <= "9" for c in text)
+        any("a" <= c <= "z" for c in text)
+        and any("A" <= c <= "Z" for c in text)
+        and any("0" <= c <= "9" for c in text)
     )
 
 
@@ -90,8 +92,16 @@ def _full(text: str, runs: list[_Run]) -> set[int]:
             if a in full and b in full and runs[b].start - runs[a].end <= _GAP
         }
         for a, i, b in zip(same, same[1:], same[2:]) if not shapes else ():
-            above, below = text[runs[a].end : runs[i].start], text[runs[i].end : runs[b].start]
-            if a in full and b in full and len(above) <= _GAP and _shape(above) == _shape(below):
+            above, below = (
+                text[runs[a].end : runs[i].start],
+                text[runs[i].end : runs[b].start],
+            )
+            if (
+                a in full
+                and b in full
+                and len(above) <= _GAP
+                and _shape(above) == _shape(below)
+            ):
                 shapes.add(_shape(above))
         for order in (same, same[::-1]):
             for before, i in zip(order, order[1:]):
@@ -99,7 +109,9 @@ def _full(text: str, runs: list[_Run]) -> set[int]:
                     continue
                 a, b = sorted((i, before))
                 between = text[runs[a].end : runs[b].start]
-                if len(between) <= _GAP and (_shape(between) in shapes or not shapes and runs[i].size >= _LINE):
+                if len(between) <= _GAP and (
+                    _shape(between) in shapes or not shapes and runs[i].size >= _LINE
+                ):
                     full.add(i)
     return full
 
@@ -127,7 +139,11 @@ def _follows(text: str, runs: list[_Run], last: int, shapes: set[str]) -> Option
         if _shape(between) not in shapes:
             continue
         # Prose under a bare key: `some` in "some words" is no line of a key.
-        if not between.strip() and "\n" in between and re.match(r"[ \t]+\w", text[runs[i].end : runs[i].end + 40]):
+        if (
+            not between.strip()
+            and "\n" in between
+            and re.match(r"[ \t]+\w", text[runs[i].end : runs[i].end + 40])
+        ):
             return None
         return i
     return None
@@ -154,7 +170,9 @@ def _closed(text: str, start: int, stop: int) -> list[_Run]:
     return [runs[i] for i in sorted(keep)]
 
 
-def _chain(text: str, runs: list[_Run], full: set[int], first: int, step: int) -> tuple[list[int], set[str]]:
+def _chain(
+    text: str, runs: list[_Run], full: set[int], first: int, step: int
+) -> tuple[list[int], set[str]]:
     """The full lines that stand one behind the other from ``first`` on."""
     order = sorted(full)
     at, chain, shapes = order.index(first), [first], set()
@@ -178,13 +196,21 @@ def _cut_after(text: str, start: int, stop: int) -> list[_Run]:
     first = min(full) if full else None
     if first is None or runs[first].start - start > _HEADERS:
         only = runs[-1]  # cut inside the first line
-        near = only.start - start <= _HEADERS and only.end >= len(text.rstrip(" .\u2026"))
+        near = only.start - start <= _HEADERS and only.end >= len(
+            text.rstrip(" .\u2026")
+        )
         return [only] if near and only.mixed and only.size >= _PIECE else []
     chain, shapes = _chain(text, runs, full, first, 1)
     tail = _follows(text, runs, chain[-1], shapes)
     if tail is None and not shapes:
-        after = next((i for i in range(chain[-1] + 1, len(runs)) if runs[i].size >= _PIECE), None)
-        if after is not None and _last_line(runs[after], text) and runs[after].start - runs[chain[-1]].end <= _GAP:
+        after = next(
+            (i for i in range(chain[-1] + 1, len(runs)) if runs[i].size >= _PIECE), None
+        )
+        if (
+            after is not None
+            and _last_line(runs[after], text)
+            and runs[after].start - runs[chain[-1]].end <= _GAP
+        ):
             tail = after
     return [runs[i] for i in chain + ([tail] if tail is not None else [])]
 
@@ -204,7 +230,9 @@ def _cut_before(text: str, start: int, stop: int) -> list[_Run]:
     else:
         keep |= {i for i in range(last + 1, len(runs)) if _last_line(runs[i], text)}
     before = chain[0] - 1
-    if before >= 0 and not text[: runs[before].start].strip(" \t\"'`"):  # cut inside a line
+    if before >= 0 and not text[: runs[before].start].strip(
+        " \t\"'`"
+    ):  # cut inside a line
         keep.add(before)
     return [runs[i] for i in sorted(keep)]
 
@@ -213,7 +241,9 @@ def _find(text: str) -> tuple[list[tuple[int, int]], list[_Run], int]:
     """``(BEGIN markers, key runs, how many keys)``."""
     if "PRIVATE" not in text or "-----" not in text:
         return [], [], 0
-    markers = [(m, re.sub(rf"{_JOIN}+", " ", m["label"])) for m in _MARKER.finditer(text)]
+    markers = [
+        (m, re.sub(rf"{_JOIN}+", " ", m["label"])) for m in _MARKER.finditer(text)
+    ]
     begins: list[tuple[int, int]] = []
     runs: list[_Run] = []
     count = 0
@@ -227,9 +257,15 @@ def _find(text: str) -> tuple[list[tuple[int, int]], list[_Run], int]:
             if after is not None and after["edge"] == "END":
                 runs += _closed(text, marker.end(), after.start())
             else:
-                runs += _cut_after(text, marker.end(), after.start() if after is not None else len(text))
+                runs += _cut_after(
+                    text,
+                    marker.end(),
+                    after.start() if after is not None else len(text),
+                )
         elif i == 0 or markers[i - 1][0]["edge"] != "BEGIN":
-            found = _cut_before(text, markers[i - 1][0].end() if i else 0, marker.start())
+            found = _cut_before(
+                text, markers[i - 1][0].end() if i else 0, marker.start()
+            )
             runs += found
             count += bool(found)
     return begins, runs, count
@@ -243,7 +279,10 @@ def _mask(text: str, spans: Iterable[tuple[int, int]]) -> str:
     out, at = [], 0
     for start, end in sorted(spans):
         # A marker split over two source lines keeps its line end.
-        out += [text[at:start], re.sub(r"[^\r\n]+", lambda part: _stars(len(part[0])), text[start:end])]
+        out += [
+            text[at:start],
+            re.sub(r"[^\r\n]+", lambda part: _stars(len(part[0])), text[start:end]),
+        ]
         at = end
     out.append(text[at:])
     return "".join(out)
@@ -272,8 +311,12 @@ NO_KEYS = KeyPieces("", frozenset())
 
 def key_pieces(texts: Iterable[Optional[str]]) -> KeyPieces:
     """The lines of every private key in ``texts``, each a whole file."""
-    lines = {text[run.start : run.end] for text in texts if text for run in _find(text)[1]}
-    lines |= {_ESCAPED.sub(_plain, line) for line in lines if "\\" in line or "&" in line}  # as a parser gives it
+    lines = {
+        text[run.start : run.end] for text in texts if text for run in _find(text)[1]
+    }
+    lines |= {
+        _ESCAPED.sub(_plain, line) for line in lines if "\\" in line or "&" in line
+    }  # as a parser gives it
     lines = {line for line in lines if len(line) >= _PIECE}
     return KeyPieces("\0".join(sorted(lines)), frozenset(lines)) if lines else NO_KEYS
 
@@ -291,14 +334,26 @@ _LOOKS_LIKE = re.compile(r"[A-Za-z0-9+/=]{8,}")
 
 def _plain(found: re.Match) -> str:
     written = found[0].lower()
-    return "/" if written.endswith(("/", "47;")) else "=" if written.endswith(("3d", "61;")) else "+"
+    return (
+        "/"
+        if written.endswith(("/", "47;"))
+        else "="
+        if written.endswith(("3d", "61;"))
+        else "+"
+    )
 
 
-def mask_lookalikes(text: str, size: int = _LINE) -> tuple[str, int]:
+def mask_lookalikes(text: str, size: int = _LINE, *, keep: str = "") -> tuple[str, int]:
     """``text`` without anything that could be key text, for when the file that
-    would tell cannot be read. Hashes and long mixed names go too."""
+    would tell cannot be read. Hashes and long mixed names go too; what stands in
+    ``keep`` stays."""
     runs = _runs(text, 0, len(text))
-    spans = [(run.start, run.end) for run in runs if run.size >= (size if run.mixed else _LINE)]
+    spans = [
+        (run.start, run.end)
+        for run in runs
+        if run.size >= (size if run.mixed else _LINE)
+    ]
+    spans = [(start, end) for start, end in spans if text[start:end] not in keep]
     return (_mask(text, spans), len(spans)) if spans else (text, 0)
 
 
@@ -320,13 +375,19 @@ def mask_pieces(text: str, pieces: KeyPieces) -> tuple[str, int]:
         word = text[run.start : run.end]
         if word[:_PIECE] in parts and word in pieces.all:
             spans.append((run.start, run.end))
-        elif run.size >= _LINE and any(word[i : i + _PIECE] in parts for i in range(len(word) - _PIECE + 1)):
+        elif run.size >= _LINE and any(
+            word[i : i + _PIECE] in parts for i in range(len(word) - _PIECE + 1)
+        ):
             # A line with a `+` or another line joined to it.
             spans += [
                 (run.start + at, run.start + at + len(line))
                 for line in pieces.lines
                 if len(line) >= _SHORT_LINE and (at := word.find(line)) >= 0
-            ] or [(run.start, run.end) for part in [word.strip("+/=")] if len(part) >= _PIECE and part in pieces.all]
+            ] or [
+                (run.start, run.end)
+                for part in [word.strip("+/=")]
+                if len(part) >= _PIECE and part in pieces.all
+            ]
     if not spans:
         return text, 0
     merged: list[tuple[int, int]] = []
