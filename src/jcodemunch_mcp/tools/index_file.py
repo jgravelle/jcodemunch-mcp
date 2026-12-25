@@ -19,7 +19,10 @@ from ._indexing_pipeline import (
     summary_report_fields,
 )
 from .index_folder import (
+    WALK_OPTIONS_KEY,
+    _directory_prune_reason,
     _gitignore_specs_on_path,
+    _is_gitignored_fast,
     _scan_package_json_forced_paths,
     _should_index_file,
     _walk_filter_config,
@@ -208,17 +211,174 @@ def _walk_root_for(index, source_root: Path, rel_path: str) -> Path:
     them (or an index that predates ``source_roots``) is judged as a full walk
     from ``source_root`` would judge it.
     """
+    best = _walk_prefix_for(index, rel_path)
+    return (source_root / best).resolve() if best else source_root
+
+
+def _walk_prefix_for(index, rel_path: str) -> str:
+    """That root as the index spells it, relative to ``source_root``; "" is the root.
+
+    Never derive it from the resolved root: a folder renamed in case alone
+    resolves to its new spelling, and nothing is recorded under that.
+    """
     best = ""
     for prefix in getattr(index, "source_roots", None) or ():
         if prefix and (rel_path == prefix or rel_path.startswith(prefix + "/")):
             if len(prefix) > len(best):
                 best = prefix
-    return (source_root / best).resolve() if best else source_root
+    return best
+
+
+def _folder_on_disk(source_root: Path, folder: str) -> Path:
+    """``folder`` (posix, relative) under the letter case it has on disk now."""
+    here = source_root
+    for part in folder.split("/") if folder else ():
+        try:
+            names = os.listdir(here)
+        except OSError:
+            names = [part]
+        if part not in names:
+            part = next((n for n in names if n.lower() == part.lower()), part)
+        here = here / part
+    return here
+
+
+class WalkRule:
+    """The walk's rule for ONE index, for a caller asking about many files.
+
+    The same inputs `_walk_refusal` reads for one file, each read once: the
+    filter config of each walk root and each directory's `.gitignore`. Plus
+    what only the index knows: the options its walks were CALLED with
+    (`WALK_OPTIONS_KEY`), so a file the caller left out is refused here as that
+    walk refused it.
+    """
+
+    def __init__(self, index, source_root: Path):
+        self.index = index
+        self.source_root = Path(source_root).resolve()
+        # `config.get(key, repo=...)` reads an overlay only this call fills
+        # (#508), here and for each walk root in `cfg`: without it a file only
+        # the project's config takes was missed, and the check said current.
+        _config.load_project_config(str(self.source_root))
+        coverage = getattr(index, "coverage", None) or {}
+        self._options = coverage.get(WALK_OPTIONS_KEY)
+        self._skips = coverage.get("skip_counts")
+        self._cfgs: dict = {}
+        self._specs: dict = {}
+        self._dirs: dict = {}  # directory -> (a full walk covers it, its specs, its path)
+        self._tops: dict = {}  # indexed folder -> its path as the disk spells it
+        self._at: Optional[tuple] = None  # the directory `prunes` was last asked about
+        self._profile: Optional[list] = None
+        #: The walk stopped at its file cap, so files it lacks are expected.
+        self.capped = bool((getattr(index, "file_cap_status", None) or {}).get("truncated"))
+
+    def walk_of(self, rel_path: str) -> str:
+        """The indexed folder whose walk covers ``rel_path``; "" is the root."""
+        return _walk_prefix_for(self.index, rel_path)
+
+    def top(self, folder: str) -> Path:
+        """An indexed folder's path, spelled as on disk.
+
+        ⚠⚠ An ignore rule above the folder is matched by letter case. A folder
+        renamed in case alone keeps its old name in the index, and under that
+        name `src/one.py` was still ignored after `src` became `SRC`: the
+        indexer took the file, and the check called its use absent.
+        """
+        if folder not in self._tops:
+            self._tops[folder] = _folder_on_disk(self.source_root, folder)
+        return self._tops[folder]
+
+    def on_disk(self, rel_path: str) -> Path:
+        """``rel_path``, as the index spells it, where the disk has it."""
+        folder = self.walk_of(rel_path)
+        return self.top(folder) / (rel_path[len(folder) + 1:] if folder else rel_path)
+
+    def knows_what_was_left_out(self, rel_path: str) -> bool:
+        """False when a missing ``rel_path`` may be the caller's own choice.
+
+        An index built before the options were recorded says nothing about
+        them, unless its walk counted no file any option could have refused.
+        One built from a file list (`paths=`) never walked the rest.
+        """
+        if self.walk_of(rel_path) in (self._options or {}):
+            return True
+        if not isinstance(self._skips, dict):
+            return False
+        return not any(
+            self._skips.get(k) for k in ("extra_ignore", "extra_ignore_dir", "too_large", "symlink")
+        )
+
+    def cfg(self, rel_path: str):
+        root = _walk_root_for(self.index, self.source_root, rel_path)
+        if root not in self._cfgs:
+            if self._profile is None:
+                self._profile = profile_ignore_patterns_for(self.source_root)
+            if root != self.source_root:
+                _config.load_project_config(str(root))
+            given = (self._options or {}).get(self.walk_of(rel_path)) or {}
+            self._cfgs[root] = _walk_filter_config(
+                root,
+                max_size=given.get("max_size"),
+                extra_ignore_patterns=given.get("extra_ignore_patterns"),
+                follow_symlinks=bool(given.get("follow_symlinks")),
+                profile_patterns=self._profile or None,
+                per_file=True,
+            )
+        return self._cfgs[root]
+
+    def specs(self, path: Path) -> list:
+        return _gitignore_specs_on_path(self.source_root, path, self._specs)
+
+    def left_out(self, rel_path: str) -> bool:
+        """An ignore pattern names the file: answered with no file read."""
+        path = self.on_disk(rel_path)
+        if _is_gitignored_fast(str(path), self.specs(path)):
+            return True
+        cfg = self.cfg(rel_path)
+        if cfg.extra_spec is None:
+            return False
+        try:
+            below = (self.source_root / rel_path).relative_to(cfg.root).as_posix()
+            return cfg.extra_spec.match_file(below)
+        except ValueError:
+            return False
+
+    def ignored_since(self, rel_path: str) -> bool:
+        """A `.gitignore` now names a file a recorded full walk took.
+
+        The next full walk would drop it. An index of listed files or of a
+        dependency snapshot never applied these files, so it records no walk
+        and nothing is dropped from it here.
+        """
+        # Asked of every indexed file, so the lookup is per directory and the
+        # path is a string: path objects were half the check on a large tree.
+        folder, _, name = rel_path.rpartition("/")
+        if folder not in self._dirs:
+            path = self.on_disk(rel_path)
+            self._dirs[folder] = (
+                self.walk_of(rel_path) in (self._options or {}), self.specs(path), str(path.parent),
+            )
+        walked, specs, parent = self._dirs[folder]
+        return bool(walked and specs) and _is_gitignored_fast(os.path.join(parent, name), specs)
+
+    def prunes(self, here: Path, prefix: str, name: str, filenames) -> bool:
+        """The walk would not descend into ``here/name``.
+
+        ``here`` is resolved. ``prefix`` is the same folder ("" or ``dir/``) as
+        the index spells it: a folder renamed in case alone keeps its config.
+        """
+        if self._at is None or self._at[0] is not here:
+            self._at = (here, self.specs(here / "x"))
+        specs = self._at[1]
+        cfg = self.cfg(f"{prefix}{name}/x")
+        return _directory_prune_reason(
+            name, str(here), filenames, cfg, cfg.skip_dirs_regex, specs, str(cfg.root),
+        ) is not None
 
 
 def _walk_refusal(
     file_path: Path, source_root: Path, walk_root: Path, rel_path: str,
-    forced_paths_for=None,
+    forced_paths_for=None, rule: Optional[WalkRule] = None,
 ) -> Optional[dict]:
     """The refusal for a file the full walk would not index, or None.
 
@@ -238,11 +398,11 @@ def _walk_refusal(
     Never copy a rule or an input into this function.
 
     ⚠ ``file_path`` is already resolved, so the symlink rule never fires (the
-    folder's `follow_symlinks` is not stored); and a per-call `index_folder`
-    `extra_ignore_patterns` / `max_size` is not stored either, so the configured
-    values apply.
+    index's own walk options are not read here), and the configured values
+    apply. ``rule`` is a caller's :class:`WalkRule`, which holds the same
+    inputs read once and the options the index was built with.
     """
-    cfg = _walk_filter_config(
+    cfg = rule.cfg(rel_path) if rule is not None else _walk_filter_config(
         walk_root,
         profile_patterns=profile_ignore_patterns_for(source_root) or None,
         per_file=True,
@@ -259,7 +419,8 @@ def _walk_refusal(
     # too since #1563, so a file under a root-ignored folder is refused here as
     # the walk refuses it. Project config still comes from ``walk_root``.
     ok, reason, _rel, _warning = _should_index_file(
-        file_path, cfg, _gitignore_specs_on_path(source_root, file_path)
+        file_path, cfg,
+        rule.specs(file_path) if rule is not None else _gitignore_specs_on_path(source_root, file_path),
     )
     if ok:
         return None

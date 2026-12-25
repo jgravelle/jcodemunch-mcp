@@ -695,6 +695,55 @@ def _build_coverage(
         return None
 
 
+#: Stored coverage key: what each walk was told by its CALL, by walk prefix.
+#: Config is read live and is not here. Without it nothing can tell a file the
+#: caller left out (a per-call ignore pattern, size limit or file cap) from one
+#: the index is missing, and `refresh_on_read` put the first kind back.
+WALK_OPTIONS_KEY = "walk_options"
+
+#: Stored coverage key: when each walk started (ns), by walk prefix. A run that
+#: changes nothing leaves `indexed_at` where it was, so a file it recorded as
+#: withheld still read as newer than the index, and running `index_folder`, as
+#: the refusal says to, never cleared it.
+WALKED_AT_KEY = "walked_at"
+
+
+def _walk_options(extra_ignore_patterns, max_size, follow_symlinks, max_folder_files) -> dict:
+    """The per-call options of one walk that differ from the configured walk."""
+    given = {
+        "extra_ignore_patterns": list(extra_ignore_patterns or ()),
+        "max_size": max_size,
+        "follow_symlinks": bool(follow_symlinks),
+        "max_folder_files": max_folder_files,
+    }
+    return {k: v for k, v in given.items() if v}
+
+
+def _with_walk_options(report: Optional[dict], prior, walk_prefix: str, options: dict, started_ns: int) -> Optional[dict]:
+    """``report`` with this walk's options and start; another subfolder's walk keeps its own."""
+    if report is None:
+        return None
+    held = {} if not walk_prefix else dict((prior or {}).get(WALK_OPTIONS_KEY) or {})
+    times = {} if not walk_prefix else dict((prior or {}).get(WALKED_AT_KEY) or {})
+    return {
+        **report,
+        WALK_OPTIONS_KEY: {**held, walk_prefix: options},
+        WALKED_AT_KEY: {**times, walk_prefix: started_ns},
+    }
+
+
+def _record_is_older(names, root: Path, coverage, walk_prefix: str) -> bool:
+    """Did a file the walk could not take change after the stored record?"""
+    recorded = ((coverage or {}).get(WALKED_AT_KEY) or {}).get(walk_prefix) or 0
+    for rel in names:
+        try:
+            if (root / rel).stat().st_mtime_ns > recorded:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _record_coverage(store, owner: str, repo_name: str, report: Optional[dict]) -> None:
     """Persist the prepared coverage after a save (best-effort, never raises)."""
     if report is None:
@@ -1004,6 +1053,8 @@ class _IndexFilters:
     skip_nuget_packages: bool = True
     skip_virtualenvs: bool = True
     skip_generated_migrations: bool = True
+    #: The indexed subfolder (``dir/``) a change-set run is for; "" is the root.
+    walked_from: str = ""
 
 
 def _config_skip_flags(repo: str) -> dict:
@@ -1040,6 +1091,7 @@ def _build_index_filters(
     skip_nuget_packages: bool = True,
     skip_virtualenvs: bool = True,
     skip_generated_migrations: bool = True,
+    walked_from: str = "",
 ) -> _IndexFilters:
     """Bundle pre-computed filter config for ``_should_index_file``.
 
@@ -1064,6 +1116,7 @@ def _build_index_filters(
         skip_nuget_packages=skip_nuget_packages,
         skip_virtualenvs=skip_virtualenvs,
         skip_generated_migrations=skip_generated_migrations,
+        walked_from=walked_from,
     )
 
 
@@ -1304,21 +1357,30 @@ def profile_ignore_patterns_for(root: Path) -> list[str]:
     return _framework_ignore_patterns(detect_framework(Path(root)))
 
 
-def _gitignore_specs_on_path(root: Path, file_path: Path) -> list[tuple[str, "pathspec.PathSpec"]]:
+def _gitignore_specs_on_path(
+    root: Path, file_path: Path, memo: Optional[dict] = None
+) -> list[tuple[str, "pathspec.PathSpec"]]:
     """The ``.gitignore`` specs the walk from ``root`` holds when it reaches ``file_path``.
 
     The walk reads the ``.gitignore`` of every directory it descends through,
     root first; for one file that is ``root`` and each directory down to the
     file's parent. ``file_path`` must be under ``root``; both resolved.
+    ``memo`` keeps each directory's own spec for a caller asking about many files.
     """
     specs: list[tuple[str, "pathspec.PathSpec"]] = []
     directory = root
     for part in ("",) + file_path.parent.relative_to(root).parts:
         if part:
             directory = directory / part
-        spec = _load_gitignore(directory)
-        if spec is not None:
-            specs.append((_dir_prefix(str(directory.resolve())), spec))
+        if memo is not None and directory in memo:
+            own = memo[directory]
+        else:
+            spec = _load_gitignore(directory)
+            own = None if spec is None else (_dir_prefix(str(directory.resolve())), spec)
+            if memo is not None:
+                memo[directory] = own
+        if own is not None:
+            specs.append(own)
     return specs
 
 
@@ -1403,9 +1465,16 @@ def _should_index_file(
     # path's behaviour identical. The fast-path caller relies on
     # this check because watchfiles can emit events for files under
     # build / cache directories.
+    #
+    # A subfolder's walk starts at that subfolder, so the rules here and in 9
+    # are asked of the path below it: `index_folder(<repo>/build/app)` indexes
+    # its files, and an edit to one must not be refused for `build`.
+    below = rel_path
+    if cfg.walked_from and os.path.normcase(rel_path).startswith(os.path.normcase(cfg.walked_from)):
+        below = rel_path[len(cfg.walked_from):]
     if cfg.skip_dirs_regex is not None:
-        ancestor = cfg.root
-        for part in rel_path.split("/")[:-1]:  # exclude the filename itself
+        ancestor = cfg.root / cfg.walked_from
+        for part in below.split("/")[:-1]:  # exclude the filename itself
             if cfg.skip_dirs_regex.match(part):
                 return False, "skip_dir", rel_path, None
             # Mirror the full walk's nested-worktree pruning (#372) so a
@@ -1447,7 +1516,7 @@ def _should_index_file(
         return False, "gitignore", rel_path, None
 
     # 9. Extra ignore patterns
-    if cfg.extra_spec is not None and cfg.extra_spec.match_file(rel_path):
+    if cfg.extra_spec is not None and cfg.extra_spec.match_file(below):
         return False, "extra_ignore", rel_path, None
 
     # 10. Secret-file detection
@@ -2859,6 +2928,7 @@ def index_folder(
     max_folder_files: Optional[int] = None,
     cap_key: Optional[str] = None,
     discover: bool = False,
+    record_head: bool = True,
 ) -> dict:
     """Index a local folder containing source code.
 
@@ -2883,6 +2953,11 @@ def index_folder(
             mtime did not move, and a named file past ``max_folder_files`` is
             promoted into the walk, so the cap status follows it. Not part
             of the MCP tool schema.
+        record_head: False when ``changed_paths`` is known not to name every
+            change since the stored commit (refresh on read stopped at its
+            limit). The stored commit is then kept, so the next comparison
+            still starts before the files nobody named. A run that walks the
+            whole tree records HEAD regardless. Not part of the MCP tool schema.
         identity_mode: "config" (default), "local", or "git". Local mode keeps
             v1.90 path-hash identity; git mode opts in to git-root identity.
         force_reparse: Re-parse the files listed in `paths` even when their
@@ -3125,9 +3200,13 @@ def index_folder(
     # A command-line caller passes its own, higher cap
     # (`security.get_cli_max_folder_files`); an agent's call never does.
     max_files = get_max_folder_files(max_folder_files, repo=str(walk_root.resolve()))
+    _call_options = _walk_options(
+        extra_ignore_patterns, max_size, follow_symlinks, max_folder_files
+    )
 
     try:
         t0 = time.monotonic()
+        _walk_started_ns = time.time_ns()
 
         # ── Deferred summarization helper (defined before fast path so it is in scope) ──
 
@@ -3323,6 +3402,7 @@ def index_folder(
                 ),
                 check_binary=False,
                 check_filename=True,
+                walked_from=walk_prefix + "/" if walk_prefix else "",
                 **_config_skip_flags(str(Path(walk_root).resolve())),
             )
 
@@ -3470,11 +3550,12 @@ def index_folder(
                         changed_files.append(rel_path)
                         rel_path_map_fast[rel_path] = abs_path
 
+                _stored_head = (existing_index.git_head if existing_index else "") or ""
                 if not changed_files and not new_files and not deleted_files:
-                    _refresh_git_head_if_advanced(
-                        store, owner, repo_name, folder_path,
-                        existing_index.git_head if existing_index else None,
-                    )
+                    if record_head:
+                        _refresh_git_head_if_advanced(
+                            store, owner, repo_name, folder_path, _stored_head or None,
+                        )
                     _fast_no_change = {
                         "success": True,
                         "embeddings_reclaimed": _publication_stats["embeddings_reclaimed"],
@@ -3551,7 +3632,7 @@ def index_folder(
                 # If only mtimes changed (no content changes, no new, no deleted),
                 # update mtimes in DB and return early — no parsing needed.
                 if not changed_files and not new_files and not deleted_files:
-                    _new_head = _get_git_head(folder_path) or ""
+                    _new_head = (_get_git_head(folder_path) or "") if record_head else ""
                     _head_advanced = bool(_new_head) and _new_head != (
                         existing_index.git_head if existing_index else ""
                     )
@@ -3610,7 +3691,7 @@ def index_folder(
                 )
 
                 _fast_phase("parse")
-                git_head = _get_git_head(folder_path) or ""
+                git_head = (_get_git_head(folder_path) or "") if record_head else _stored_head
                 incr_context_metadata = collect_metadata(active_providers) if active_providers else None
                 # A delta keeps the stored cut; a discovery run on a cache miss
                 # may add one of its own (L-190).
@@ -4544,11 +4625,23 @@ def index_folder(
                 _nc_unreadable = _carried_unreadable(
                     _prior_cov, walk_prefix, _unreadable_now, _cap_dropped_rels,
                 )
-                _coverage_moved = paths is None and _nc_unreadable != _stored_record(_prior_cov)
+                _nc_withheld = _withheld_files_for(
+                    _prior_cov, _oversize_found, folder_path, walk_prefix, paths is not None,
+                )
+                _coverage_moved = paths is None and (
+                    _nc_unreadable != _stored_record(_prior_cov)
+                    or _nc_withheld != _withheld_files_for(_prior_cov, (), folder_path, walk_prefix, True)
+                    or _record_is_older(
+                        [*_nc_withheld, *_nc_unreadable[0]], folder_path, _prior_cov, walk_prefix
+                    )
+                )
                 if paths is not None:
                     # A listed route writes no coverage: it amends the record.
                     _store_parse_failures(store, owner, repo_name, (), (), unread=_unreadable_now, scopes=_listed_scopes, kept_inside=_cap_dropped_rels)
-                if _cap_to_save != _stored_cap or _coverage_moved:
+                _options_moved = paths is None and (
+                    ((_prior_cov or {}).get(WALK_OPTIONS_KEY) or {}).get(walk_prefix) != _call_options
+                )
+                if _cap_to_save != _stored_cap or _coverage_moved or _options_moved:
                     store._sqlite.set_file_cap_status(owner, repo_name, _cap_to_save)
                     _nc_kept_files = (
                         (_cap_dropped_rels & set(getattr(existing_index, "source_files", None) or []))
@@ -4559,7 +4652,7 @@ def index_folder(
                     _nc_skips, _nc_accepted = _coverage_counts_with_kept(
                         skip_counts, len(source_files), _nc_kept
                     )
-                    _record_coverage(store, owner, repo_name, _build_coverage(
+                    _nc_report = _build_coverage(
                         _nc_skips, len(updated_mtimes) + _nc_kept,
                         int((getattr(existing_index, "coverage", None) or {}).get("no_symbols_count", 0) or 0),
                         files_accepted=_nc_accepted,
@@ -4568,15 +4661,15 @@ def index_folder(
                             getattr(existing_index, "coverage", None), (), (),
                             present=set(updated_mtimes) | _nc_kept_files | _kept_unread | _outside_walk,
                         ),
-                        withheld_files=_withheld_files_for(
-                            getattr(existing_index, "coverage", None), _oversize_found,
-                            folder_path, walk_prefix, paths is not None,
-                        ),
+                        withheld_files=_nc_withheld,
                         unreadable_files=_nc_unreadable if paths is None else None,
                         prior_coverage=_prior_cov,
                         unparsed_files=set(updated_mtimes) | _nc_kept_files | _kept_unread | _outside_walk,
                         full_root=paths is None and not walk_prefix,
-                    ))
+                    )
+                    if paths is None:
+                        _nc_report = _with_walk_options(_nc_report, _prior_cov, walk_prefix, _call_options, _walk_started_ns)
+                    _record_coverage(store, owner, repo_name, _nc_report)
                 # This ran a full discovery walk, so a still-truncated index
                 # stays loud even when nothing changed (#366).
                 _attach_cap_report(_no_change_result, _cap_status)
@@ -4741,6 +4834,9 @@ def index_folder(
                         set(updated_mtimes) | _cov_kept_files | _kept_unread | _outside_walk
                     ) - files_to_parse,
                     full_root=paths is None and not walk_prefix,
+                )
+                _publication_coverage = _with_walk_options(
+                    _publication_coverage, _prior_cov, walk_prefix, _call_options, _walk_started_ns
                 )
 
             _full_deletion = not source_files and bool(deleted)
@@ -5301,6 +5397,14 @@ def index_folder(
                 ),
                 unparsed_files=set(_pf_saved_files) - set(source_file_list),
                 full_root=paths is None and not walk_prefix,
+            )
+            _publication_coverage = _with_walk_options(
+                _publication_coverage,
+                getattr(
+                    _merge_with_existing if _merge_with_existing is not None else existing_index,
+                    "coverage", None,
+                ),
+                walk_prefix, _call_options, _walk_started_ns,
             )
 
         if not _is_branch_delta:

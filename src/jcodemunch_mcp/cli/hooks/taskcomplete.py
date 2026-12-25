@@ -107,7 +107,9 @@ def run_taskcomplete() -> int:
         # 1. Dead code scoped to edited files
         try:
             from ...tools.find_dead_code import find_dead_code
-            dead_result = find_dead_code(repo_id, granularity="symbol")
+            from ...refresh_on_read import without_live_tree_check
+            with without_live_tree_check():
+                dead_result = find_dead_code(repo_id, granularity="symbol")
             if dead_result and not dead_result.get("error"):
                 dead_in_session = [
                     s for s in dead_result.get("dead_symbols", [])

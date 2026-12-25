@@ -170,6 +170,9 @@ CALLABLE_KINDS: frozenset[str] = frozenset({
     "function", "method", "procedure", "trigger",
 })
 
+#: Kinds reached through their owner (`obj.name`), never by the bare name.
+MEMBER_KINDS: frozenset[str] = frozenset({"method", "field", "property"})
+
 TYPE_LIKE_KINDS: frozenset[str] = frozenset({
     "type", "class", "table", "view",
 })

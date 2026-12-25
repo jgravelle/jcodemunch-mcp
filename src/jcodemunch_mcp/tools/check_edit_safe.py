@@ -30,7 +30,8 @@ from typing import Optional
 
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
-from ._corpus_adequacy import UNPROVEN_CEILING, assess_corpus
+from ._corpus_adequacy import NO_STORED_TEXT, UNPROVEN_CEILING, assess_corpus, partial_index, text_blockers
+from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ._importer_reads import content_search_read_every as _content_search_read_every
 from ._stop_rule import build_stop_rule
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -61,6 +62,7 @@ _SEVERITY_UNTESTED = 2
 _COMPLEXITY_HIGH = 11
 
 
+@live_tree_scoped
 def check_edit_safe(
     repo: str,
     symbol: str,
@@ -93,6 +95,8 @@ def check_edit_safe(
     except ValueError as e:
         return {"error": str(e)}
 
+    # Before the index loads (see check_delete_safe).
+    live_tree = live_tree_check(f"{owner}/{name}", storage_path)
     store = IndexStore(base_path=storage_path)
     index = store.load_index(owner, name)
     if not index:
@@ -333,10 +337,31 @@ def check_edit_safe(
     # (L-349 review) `file_import_only` is an absence claim ("no indexed file
     # names it"); a withheld or stale file can be the one that does. It keeps
     # its name and gains the re-index gap, as in check_delete_safe (L-348).
-    # Only this verdict: the others here rest on what was found.
+    # Of the stale-index causes, only this verdict: the others rest on what
+    # was found.
+    # A tree the index could not be shown to match also gaps every verdict
+    # that rests on "no external caller": `safe_to_edit`, `untested`,
+    # `dynamic_import_boundary`. Each keeps its name; `safe_to_edit` loses its
+    # confidence below, since an unseen caller is the risk it rules out.
     corpus_gap = None
-    if verdict == "file_import_only":
-        corpus_adequacy = assess_corpus(index)
+    # An index cut off by its file cap lacks files the same way, so it reads alike.
+    gaps = [
+        blocker
+        for blocker, found in (
+            ("live_tree_not_current", live_tree.get("current") is not True),
+            ("partial_index", partial_index(index)),
+        )
+        if found
+    ] + text_blockers()
+    live_gap = bool(gaps) and verdict in (
+        "safe_to_edit", "untested", "dynamic_import_boundary", "file_import_only",
+    )
+    if verdict == "file_import_only" or live_gap:
+        corpus_adequacy = assess_corpus(index, live_tree=live_tree)
+        if verdict != "file_import_only":
+            # Only these causes: the other blockers never gated these
+            # verdicts, and an unchanged tree keeps the answers it had.
+            corpus_adequacy.blockers = gaps
         if not corpus_adequacy.adequate:
             corpus_gap = {
                 "action": "re-index this repo",
@@ -384,6 +409,8 @@ def check_edit_safe(
     confidence = _scale[verdict]
     if verdict == "safe_to_edit" and has_test_coverage:
         confidence = 0.95  # low complexity, no callers, and covered by tests
+    if live_gap:
+        confidence = min(confidence, UNPROVEN_CEILING)
 
     # ── Recommended action ─────────────────────────────────────────────────
     # The block's list is capped; a sentence naming ten of thirteen loaders
@@ -423,7 +450,18 @@ def check_edit_safe(
             f"signature; body edits that keep the contract are safe.{tests_note}"
         ),
         "safe_to_edit": (
-            "Low complexity, no external callers — safe to edit."
+            (
+                "Low complexity, and no external caller was found, but in an index "
+                + (
+                    "the tree could not be shown to match: re-index and check again before "
+                    "relying on that."
+                    if "live_tree_not_current" in gaps
+                    else f"that lacks files. {partial_index(index)}" if "partial_index" in gaps
+                    else f"whose text cannot be relied on: {NO_STORED_TEXT}."
+                )
+                if live_gap
+                else "Low complexity, no external callers — safe to edit."
+            )
             + ("" if has_test_coverage else " (No tests reference it; consider adding one.)")
         ),
     }
@@ -537,4 +575,6 @@ def check_edit_safe(
     result["signals"]["diagnostics_data_present"] = diag_block is not None
     if diag_block is not None:
         result["signals"]["diagnostics"] = diag_block
+    if live_gap and corpus_gap:
+        result["signal_warning"] = corpus_gap["why"]
     return result

@@ -216,9 +216,11 @@ def get_repo_health(
     )
 
     # Dead code estimate (min_confidence=0.67 = 2 of 3 signals)
-    dead_result = get_dead_code_v2(
-        repo=f"{owner}/{name}", min_confidence=0.67, storage_path=storage_path
-    )
+    from ..refresh_on_read import without_live_tree_check
+    with without_live_tree_check():
+        dead_result = get_dead_code_v2(
+            repo=f"{owner}/{name}", min_confidence=0.67, storage_path=storage_path
+        )
     # ⚠⚠ The count is v2's UNCAPPED `total_matches`, not `len(dead_symbols)`.
     # v2 caps the list at `max_results` (default 100) for token cost and
     # reports the true total beside it; dividing the capped list by every

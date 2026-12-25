@@ -643,6 +643,11 @@ def _cache_put(
 _CONTENT_GENERATION_KEY = "content_generation"
 
 
+def _content_generation(conn: sqlite3.Connection) -> Optional[str]:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (_CONTENT_GENERATION_KEY,)).fetchone()
+    return row[0] if row is not None else None
+
+
 def _bump_content_generation(conn: sqlite3.Connection) -> None:
     """Write a new content generation inside the caller's open transaction.
 
@@ -1855,19 +1860,13 @@ class SQLiteIndexStore:
                 (branch, git_head, datetime.now().isoformat(), base_head),
             )
 
+            held = self._hold_back(conn, raw_files, branch)
             conn.commit()
         finally:
             conn.close()
 
-        # Write raw content files for branch delta
-        content_dir = self._content_dir(owner, name)
-        content_dir.mkdir(parents=True, exist_ok=True)
-        for file_path, content in raw_files.items():
-            file_dest = self._safe_content_path(content_dir, file_path)
-            if not file_dest:
-                raise ValueError(f"Unsafe file path in raw_files: {file_path}")
-            file_dest.parent.mkdir(parents=True, exist_ok=True)
-            self._write_cached_text(file_dest, content)
+        self._write_content(self._content_dir(owner, name), raw_files)
+        self._settle(db_path, held, branch)
 
         # Evict branch-specific cache entry
         safe_name = self._safe_repo_component(name, "name")
@@ -2354,6 +2353,7 @@ class SQLiteIndexStore:
             # The meta this save wrote, read in its own transaction, so the
             # pre-warmed entry records the content generation it holds (L-343).
             saved_meta = self._read_meta(conn)
+            held = self._hold_back(conn, raw_files)
             conn.commit()
         finally:
             conn.close()
@@ -2361,18 +2361,12 @@ class SQLiteIndexStore:
         if pruned_embeddings:
             embeddings._invalidate_matrix()
 
-        # Write raw content files
         content_dir = self._content_dir(owner, name)
-        content_dir.mkdir(parents=True, exist_ok=True)
-        for file_path, content in raw_files.items():
-            file_dest = self._safe_content_path(content_dir, file_path)
-            if not file_dest:
-                raise ValueError(f"Unsafe file path in raw_files: {file_path}")
-            file_dest.parent.mkdir(parents=True, exist_ok=True)
-            self._write_cached_text(file_dest, content)
+        self._write_content(content_dir, raw_files)
         from . import text_filter as _text_filter
 
         _text_filter.record(content_dir, raw_files.items())
+        self._settle(db_path, held)
 
         # Pre-warm cache so the next load_index() is instant
         # Use safe_name to match the key used by load_index's _cache_get
@@ -3338,6 +3332,7 @@ class SQLiteIndexStore:
             else:
                 all_symbol_rows = all_file_rows = None  # unused in patch path
 
+            held = self._hold_back(conn, raw_files)
             conn.commit()
         finally:
             conn.close()
@@ -3347,21 +3342,16 @@ class SQLiteIndexStore:
 
         # Update content cache
         content_dir = self._content_dir(owner, name)
-        content_dir.mkdir(parents=True, exist_ok=True)
         for fp in deleted_files:
             dead = self._safe_content_path(content_dir, fp)
-            if dead and dead.exists():
+            if dead and dead.is_file():
                 dead.unlink()
-        for fp, content in raw_files.items():
-            dest = self._safe_content_path(content_dir, fp)
-            if not dest:
-                raise ValueError(f"Unsafe file path: {fp}")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            self._write_cached_text(dest, content)
+        self._write_content(content_dir, raw_files)
         from . import text_filter as _text_filter
 
         _text_filter.forget(content_dir, deleted_files)
         _text_filter.record(content_dir, raw_files.items())
+        self._settle(db_path, held)
 
         if old_index is not None:
             # Fast path: patch in-memory — O(delta), no full table read.
@@ -3442,7 +3432,7 @@ class SQLiteIndexStore:
 
         conn = self._connect(db_path)
         try:
-            rows = conn.execute("SELECT path, hash, mtime_ns FROM files").fetchall()
+            rows = conn.execute("SELECT path, hash, mtime_ns, size_bytes FROM files").fetchall()
         finally:
             conn.close()
 
@@ -3476,6 +3466,18 @@ class SQLiteIndexStore:
                 computed_hashes[fp] = h
             # Update mtime regardless.
             updated_mtimes[fp] = cur_mtime
+
+        # A file moved over another of the same size and time leaves its mtime
+        # as it was. The file that is gone or changed is the evidence, and this
+        # run drops it, so what was stored with its size and time is hashed.
+        stamps = {r["path"]: (r["mtime_ns"], r["size_bytes"]) for r in rows if r["mtime_ns"] and r["hash"]}
+        moved = {stamps[fp] for fp in (*deleted_files, *changed_files) if fp in stamps}
+        for fp in sorted(old_set & new_set) if moved else ():
+            if stamps.get(fp) in moved and current_mtimes[fp] == old_mtimes.get(fp):
+                h = hash_fn(fp)
+                if h != old_hashes[fp]:
+                    changed_files.append(fp)
+                    computed_hashes[fp] = h
 
         # Hash all new files.
         for fp in new_files:
@@ -4168,6 +4170,90 @@ class SQLiteIndexStore:
                 return None
             self._resolved_content_dirs[dir_key] = base_str
         return resolve_within(content_dir, relative_path, base_resolved=base_str)
+
+    #: Where a file's hash and mtime are kept: in the index, and in a branch's delta.
+    _STAMPS = {
+        False: ("files", "hash", "mtime_ns", "path = ?"),
+        True: ("branch_deltas", "file_hash", "file_mtime_ns", "file = ? AND branch = ?"),
+    }
+
+    def _hold_back(self, conn: sqlite3.Connection, paths, branch: Optional[str] = None) -> tuple:
+        """Commit these files' rows without the hash and mtime that call them read.
+
+        ⚠⚠ The rows and the stored text cannot change in one step, and either
+        order alone leaves a hash over text that is not its own when the save
+        stops between them: nothing then reads the file again. A row without a
+        hash is read by the next run, whatever the disk holds by then.
+        :meth:`_settle` puts the values back once every text is stored.
+
+        The blank rows get a content generation of their own: a process that
+        loads them meanwhile must not find its copy still good afterwards.
+        """
+        table, digest, mtime, where = self._STAMPS[branch is not None]
+        keys = [(fp,) if branch is None else (fp, branch) for fp in paths]
+        held = []
+        for key in keys:
+            row = conn.execute(f"SELECT {digest}, {mtime} FROM {table} WHERE {where}", key).fetchone()
+            if row is not None:
+                held.append((row[0], row[1], *key))
+        conn.executemany(f"UPDATE {table} SET {digest} = '', {mtime} = NULL WHERE {where}", keys)
+        if not held:
+            return ()
+        saved = _content_generation(conn)
+        _bump_content_generation(conn)
+        return held, saved, _content_generation(conn)
+
+    def _settle(self, db_path: Path, held_back: tuple, branch: Optional[str] = None) -> None:
+        """Every text is stored: the rows :meth:`_hold_back` held are true now."""
+        if not held_back:
+            return
+        held, saved, blank = held_back
+        table, digest, mtime, where = self._STAMPS[branch is not None]
+        conn = self._connect(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany(f"UPDATE {table} SET {digest} = ?, {mtime} = ? WHERE {where}", held)
+            # The save's own generation again, so the copy it caches stays good;
+            # a new one if another writer has bumped it since.
+            if saved is not None and _content_generation(conn) == blank:
+                conn.execute("UPDATE meta SET value = ? WHERE key = ?", (saved, _CONTENT_GENERATION_KEY))
+            else:
+                _bump_content_generation(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _write_content(self, content_dir: Path, raw_files: dict[str, str]) -> None:
+        """Store each file's text. Raises when one cannot be stored."""
+        content_dir.mkdir(parents=True, exist_ok=True)
+        for fp, content in raw_files.items():
+            dest = self._safe_content_path(content_dir, fp)
+            if not dest:
+                raise ValueError(f"Unsafe file path in raw_files: {fp}")
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                self._write_cached_text(dest, content)
+            except OSError:
+                if not self._clear_other_kind(content_dir, dest):
+                    raise
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                self._write_cached_text(dest, content)
+
+    @staticmethod
+    def _clear_other_kind(content_dir: Path, dest: Path) -> bool:
+        """Remove stored text that is in the way because a directory became a
+        file (or the reverse): copies of paths that cannot exist any more."""
+        if dest.is_dir():
+            shutil.rmtree(dest)
+            return True
+        base = content_dir.resolve()
+        for parent in dest.parents:
+            if parent == base or base not in parent.parents:
+                return False
+            if parent.is_file():
+                parent.unlink()
+                return True
+        return False
 
     def _write_cached_text(self, path: Path, content: str) -> None:
         """Write cached text atomically, without newline translation.

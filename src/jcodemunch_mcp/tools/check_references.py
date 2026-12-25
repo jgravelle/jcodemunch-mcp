@@ -8,7 +8,7 @@ import re
 import time
 import unicodedata
 from ._enclosing import attach_enclosing_symbols
-from typing import Optional
+from typing import Optional, Sequence
 
 from ..parser.imports import specifier_stem, wildcard_edge_filter
 from ..storage import IndexStore
@@ -195,11 +195,23 @@ def first_match_line(ref: dict) -> int:
     return int(matches[0].get("line", 0) or 0) if matches else 0
 
 
+class TargetSpan(tuple):
+    """``(file, first_line, last_line)``, with ``byte_range`` when the symbol has one.
+
+    A tuple, so every caller that unpacks three values still does; the byte
+    range rides as an attribute (None when unknown).
+    """
+
+    byte_range: Optional[tuple[int, int]] = None
+
+
 def target_span_of(sym: dict) -> Optional[tuple[str, int, int]]:
     """``(file, first_line, last_line)`` of one symbol, or None when it has none.
 
     None sends ``_check_single`` back to excluding every same-named definition,
-    the honest answer when the target's own lines are unknown.
+    the honest answer when the target's own lines are unknown. The result's
+    ``byte_range`` is ``(start, end)`` in the file's bytes when the index
+    recorded one, so a use sharing a line with the target is still seen.
     """
     file_path = sym.get("file") or ""
     try:
@@ -209,7 +221,91 @@ def target_span_of(sym: dict) -> Optional[tuple[str, int, int]]:
         return None
     if not file_path or lo <= 0:
         return None
-    return (file_path, lo, max(lo, hi))
+    span = TargetSpan((file_path, lo, max(lo, hi)))
+    try:
+        start = int(sym.get("byte_offset"))
+        length = int(sym.get("byte_length"))
+    except (TypeError, ValueError):
+        return span
+    if start >= 0 and length > 0:
+        span.byte_range = (start, start + length)
+    return span
+
+
+def _uses_outside_definitions(
+    full_path, file_lines: list[str], defs: list, ident_lower: str, ident_exact: str,
+    others: Sequence[tuple[int, int]] = (),
+) -> set[int]:
+    """Lines inside a definition span that also hold the name OUTSIDE every definition.
+
+    ⚠⚠ Spans were excluded line by line, so a one-line class
+    (``class App { void main() { helper(); } static void helper() {} }``) lost
+    the call with the declaration and ``check_delete_safe`` graded the used
+    ``helper`` ``safe_to_delete`` at 1.0. ``defs`` is ``(first_line,
+    last_line, byte_range)`` per excluded definition. With every byte range
+    known and matching the stored file, each line is tested with the
+    definitions' bytes masked out, so a body line stays excluded and a call
+    beside a declaration counts. Otherwise the spans cannot tell the uses
+    apart, and a first or last line counts when it names the name beyond the
+    declarations that start on it (``_calls_beyond_declarations``): the answer
+    must not be "unused".
+
+    ``others`` is the byte range of each same-named definition the question is
+    NOT about. Its name is no use of the target, and its body still can be
+    (``static void go() {} static void go(int x) { go(); }``), so one name is
+    blanked per definition and nothing else of it.
+    """
+    out: set[int] = set()
+    if not defs:
+        return out
+    candidates = sorted({
+        n for lo, hi, _b in defs for n in range(lo, min(hi, len(file_lines)) + 1)
+        if ident_lower in _fold(file_lines[n - 1])
+    })
+    if not candidates:
+        return out
+    ranges = [b for _lo, _hi, b in defs]
+    raw = None
+    if all(r is not None for r in ranges):
+        try:
+            raw = full_path.read_bytes()
+        except OSError:
+            raw = None
+    if raw is not None:
+        blines = raw.split(b"\n")
+        if len(blines) == len(file_lines) and all(
+            ident_lower in _fold(raw[b0:b1].decode("utf-8", errors="replace"))
+            for b0, b1 in ranges
+        ):
+            starts = [0]
+            for bl in blines[:-1]:
+                starts.append(starts[-1] + len(bl) + 1)
+            kept = bytearray(raw)
+            for b0, b1 in ranges:
+                # Newlines are not kept: `starts` holds every line's offset.
+                kept[b0:b1] = b" " * (min(b1, len(raw)) - b0)
+            own = ident_exact.encode("utf-8")
+            for b0, b1 in others:
+                at = kept.find(own, b0, b1)
+                if at >= 0:
+                    kept[at:at + len(own)] = b" " * len(own)
+            for line_no in candidates:
+                ls = starts[line_no - 1]
+                le = ls + len(blines[line_no - 1])
+                if ident_lower in _fold(bytes(kept[ls:le]).decode("utf-8", errors="replace")):
+                    out.add(line_no)
+            return out
+    starts_on = {}
+    edges = set()
+    for lo, hi, _b in defs:
+        starts_on[lo] = starts_on.get(lo, 0) + 1
+        edges.update((lo, hi))
+    for line_no in candidates:
+        if line_no in edges and _calls_beyond_declarations(
+            file_lines[line_no - 1], ident_exact, starts_on.get(line_no, 0)
+        ):
+            out.add(line_no)
+    return out
 
 
 def _check_single(
@@ -304,6 +400,12 @@ def _check_single(
     # the evidence is missing we degrade to the pre-v1.108.226 behaviour and
     # skip the file, which is the honest answer rather than a guess.
     defining_spans: dict[str, list[tuple[int, int]]] = {}
+    # Each definition's (first line, last line, byte range), by file: what
+    # `_uses_outside_definitions` masks out of a span's lines. ⚠ A list: a
+    # Java class and its constructor start on one line, and keyed by line the
+    # second range replaced the first, whose name then counted as a use.
+    defining_bytes: dict[str, list] = {}
+    other_names: dict[str, list[tuple[int, int]]] = {}
     # The stored signature of each definition, by (file, first line): the
     # bound on a sibling's declaration (`_name_through`, LEDGER L-331).
     signatures: dict[tuple[str, int], str] = {}
@@ -329,6 +431,9 @@ def _check_single(
         # reference to itself.
         defining_spans.setdefault(file_path, []).append((lo, max(lo, hi)))
         signatures.setdefault((file_path, lo), str(sym.get("signature") or ""))
+        defining_bytes.setdefault(file_path, []).append(
+            (lo, max(lo, hi), getattr(target_span_of(sym), "byte_range", None))
+        )
 
     # ⚠⚠ (LEDGER L-91) A caller that knows WHICH symbol it asks about excludes
     # that symbol's whole span, and of every other same-named definition only
@@ -360,6 +465,11 @@ def _check_single(
                     (lo, hi, signatures.get((file_path, lo), ""))
                 )
         defining_spans = {t_file: [(t_lo, t_hi)]}
+        t_bytes = getattr(target_span, "byte_range", None)
+        other_names[t_file] = [
+            b for _lo, _hi, b in defining_bytes.get(t_file, []) if b is not None and b != t_bytes
+        ]
+        defining_bytes = {t_file: [(t_lo, t_hi, t_bytes)]}
         unspanned_files = set()
 
     content_references = []
@@ -385,6 +495,10 @@ def _check_single(
                 continue
 
             file_lines = content.split("\n")
+            beside = _uses_outside_definitions(
+                full_path, file_lines, defining_bytes.get(file_path, []),
+                ident_lower, ident_exact, other_names.get(file_path, ()),
+            )
             siblings = sibling_spans.get(file_path)
             if siblings:
                 spans = list(spans) + _sibling_declarations(
@@ -396,7 +510,7 @@ def _check_single(
                 if ident_lower not in _fold(line):
                     continue
                 line_no = line_index + 1
-                if any(lo <= line_no <= hi for lo, hi in spans):
+                if line_no not in beside and any(lo <= line_no <= hi for lo, hi in spans):
                     continue
                 file_matches.append({
                     "line": line_no,
