@@ -1,6 +1,12 @@
 {
-  "current": "1.108.564",
+  "current": "1.108.565",
   "entries": [
+    {
+      "version": "1.108.565",
+      "date": "2026-12-25",
+      "title": "private keys are masked whole, and a project's text no longer sends Windows to another computer",
+      "summary": "Security. A private key written in a source file is now masked whole in every tool reply and in everything sent to a summarizer, a remote embedding provider or, through gcm, to Groq. Since 1.51.0 only its BEGIN line was masked, and SECURITY.md wrongly said from 1.108.274 that keys were covered. If a private key stood in a source file you indexed, replace that key when an agent used the index or when one of those services was on; for the services, do the same for API keys and tokens written in the source. On Windows, a path in a project's own files that names another computer is no longer followed: this affected index_repo from 0.2.5, index_folder from 1.2.11 and list_workspaces from 1.108.0, through 1.108.564. You don't need to index again."
+    },
     {
       "version": "1.108.564",
       "date": "2026-12-25",

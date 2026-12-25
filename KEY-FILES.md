@@ -22,6 +22,7 @@ src/jcodemunch_mcp/
   watcher.py           # WatcherManager class (dynamic folder watching); watch_folders() wrapper
   parent_watch.py      # (BACKLOG row 64) Stops a stdio server whose client process is gone even when stdin stays open: ParentWatch (PID + creation time), watched_parent() (steps past Windows launchers), start() (daemon poll thread). The rules it keeps are in its docstring
   redact.py            # Response-level secret redaction; regex patterns for AWS/GCP/Azure/JWT/GitHub/Slack/API keys, credentials only (L-423), private keys through private_keys.py; redact_dict() post-processor
+  path_names.py        # Does a path from a project's text, a GitHub tree or an index lead to another computer (Windows)? `join_local` joins or refuses; `leaves_its_folder` and `any_row_leaves` for the paths an index holds. A leaf, stdlib only
   private_keys.py      # Finds the private keys in one text and masks them, length and line ends kept (`mask_private_keys`); `key_pieces` learns the key text of whole files, `mask_pieces` masks any part of it elsewhere
   key_files.py         # Which key text a reply can hold: `mask_reply_keys` reads the files a reply names (index copy and disk, cached by file state) and masks their key text in it; no tool masks by itself. A named file it cannot read is `unread`, never "no key": the caller masks more and says so
   config.py            # JSONC config: global + per-project layering, env var fallback, language/tool gating
