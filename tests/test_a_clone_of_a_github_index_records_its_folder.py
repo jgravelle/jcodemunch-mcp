@@ -276,8 +276,8 @@ def test_a_clone_far_from_github_is_refused_and_the_hint_clears_it(clone, index_
             assert not safe(_tool_answer(tool, "o/r", store)), tool
     # It keeps the verdict's name, under the ceiling of an answer nothing proved.
     assert check_edit_safe("o/r", "helper", storage_path=store)["confidence"] <= UNPROVEN_CEILING
-    assert live["tool"] == "index_folder"
+    assert live["call"] == "index_folder"
     assert index_folder(use_ai_summaries=False, storage_path=store, **live["args"])["success"]
     _cache_clear()
-    assert ror.live_tree_check("o/r", store) == {"current": True}
+    assert ror.live_tree_check("o/r", store)["current"] is True
     _no_tool_certifies(store)
