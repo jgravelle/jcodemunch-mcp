@@ -23,6 +23,7 @@ import wave
 from dataclasses import dataclass
 from typing import Optional
 
+from ..redact import redact_text
 from .config import GcmConfig
 from .voice import TTS_MODEL, TTS_VOICE
 from ..exe_path import resolve_program, which as exe_which
@@ -243,7 +244,7 @@ def _render_tts(cfg: GcmConfig, text: str, output_path: str, verbose: bool = Fal
     response = client.audio.speech.create(
         model=TTS_MODEL,
         voice=TTS_VOICE,
-        input=text,
+        input=redact_text(text),
         response_format="wav",
     )
 

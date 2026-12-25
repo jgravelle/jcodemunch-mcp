@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from ..redact import mask_file_text
 from ..retrieval.verdict import suggest_symbol_ids, symbol_not_found, symbol_verdict_for_index
 from ..storage import IndexStore, record_savings, cost_avoided as _cost_avoided
 from ._utils import index_status_to_tool_error, resolve_repo, resolve_fqn
@@ -593,7 +594,7 @@ def get_symbol_source(
         context_after = ""
         if context_lines > 0 and source and file_full_path.exists():
             try:
-                all_lines = file_full_path.read_text(encoding="utf-8", errors="replace").split("\n")
+                all_lines = mask_file_text(file_full_path.read_text(encoding="utf-8", errors="replace")).split("\n")
                 s_line = symbol["line"] - 1  # 0-indexed
                 e_line = symbol["end_line"]   # exclusive
                 before_start = max(0, s_line - context_lines)
@@ -717,6 +718,8 @@ def get_symbol_source(
             entry["context_after"] = context_after
 
         if verify and source:
+            # The indexed bytes, not the reply's text, where a key is masked.
+            source = store.get_symbol_content(owner, name, sid, _index=index, raw=True) or source
             actual_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
             stored_hash = symbol.get("content_hash", "")
             entry["content_verified"] = actual_hash == stored_hash if stored_hash else None

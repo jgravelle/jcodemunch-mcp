@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from .. import config as _config
 from ..parser.symbols import Symbol
-from ..redact import redact_text
+from ..redact import mask_private_keys, redact_text
 from .xml_doc import unwrap_xml_doc_summary
 
 logger = logging.getLogger(__name__)
@@ -678,7 +678,7 @@ class BaseSummarizer:
         if context_lines:
             lines.append("Context:")
             for ctx in context_lines:
-                lines.append(ctx)
+                lines.append(redact_text(ctx))
             lines.append("")
 
         # summarizer_body_chars > 0 (opt-in, default 0): also send each symbol's
@@ -689,7 +689,8 @@ class BaseSummarizer:
         source_bytes: dict[str, bytes] = {}
         lines.append("Input:")
         for i, sym in enumerate(symbols, 1):
-            lines.append(f"{i}. {sym.kind}: {sym.signature}")
+            # A constant's signature holds its value.
+            lines.append(f"{i}. {sym.kind}: {redact_text(sym.signature or '')}")
             body = self._symbol_body(sym, body_chars, source_bytes) if body_chars > 0 else ""
             if not body:
                 continue  # signature only
@@ -750,7 +751,7 @@ class BaseSummarizer:
             except Exception:  # an unreadable cache entry must not fail the batch
                 logger.debug("summarizer_body_chars: no indexed text for %s", sym.file, exc_info=True)
                 text = None
-            raw = source_bytes[sym.file] = text.encode("utf-8") if text else b""
+            raw = source_bytes[sym.file] = mask_private_keys(text)[0].encode("utf-8") if text else b""
         span = raw[sym.byte_offset : sym.byte_offset + sym.byte_length]
         return redact_text(span.decode("utf-8", "replace"))[:limit]
 

@@ -3,6 +3,7 @@
 import logging
 import time
 
+from ...redact import mask_file_text
 from ._common import (
     BUDGET_SECONDS,
     _iter_loaded_repos,
@@ -87,7 +88,7 @@ def _build_landmark_section(top_n: int = 20, context: "dict | None" = None) -> s
                 kind = sym.get("kind", "")
                 f = sym.get("file", "")
                 line = sym.get("line", 0)
-                summary = sym.get("summary", "")
+                summary = mask_file_text(sym.get("summary", "") or "")
                 loc = f"{f}:{line}" if line else f
                 desc = f" — {summary}" if summary else ""
                 parts.append(f"- `{name}` ({kind}, {loc}){desc}")

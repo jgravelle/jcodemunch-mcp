@@ -28,6 +28,7 @@ import logging
 import re
 
 from ..redact import _PATTERNS as _SECRET_PATTERNS
+from ..redact import mask_private_keys
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,8 @@ def redact_trace_record(record: dict, source: str) -> tuple[dict, list[str]]:
 def _redact_string(value: str) -> tuple[str, list[str]]:
     """Apply both the secrets registry and the trace-pattern registry."""
     fired: list[str] = []
-    out = value
+    out, keys = mask_private_keys(value)
+    fired += ["private_key"] * keys
     # Secrets registry first (bearer tokens, API keys, JWTs, etc.)
     for label, pattern in _SECRET_PATTERNS:
         def _sub_secret(m: re.Match, _label: str = label) -> str:

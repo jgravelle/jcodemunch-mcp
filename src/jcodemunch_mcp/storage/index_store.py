@@ -1586,14 +1586,14 @@ class IndexStore:
         """``(indexed_at, mtime_ns, symbols)`` for the named files, or None (use another path)."""
         return self._sqlite.read_file_symbols(owner, name, files)
 
-    def get_symbol_content(self, owner: str, name: str, symbol_id: str, _index: Optional["CodeIndex"] = None) -> Optional[str]:
+    def get_symbol_content(self, owner: str, name: str, symbol_id: str, _index: Optional["CodeIndex"] = None, raw: bool = False) -> Optional[str]:
         """Read symbol source using stored byte offsets.
 
         Delegates to the SQLite backend for a single-row lookup.
         Pass _index to avoid a redundant load_index() call when the caller
-        already holds a loaded index.
+        already holds a loaded index. Private keys are masked unless ``raw``.
         """
-        return self._sqlite.get_symbol_content(owner, name, symbol_id, _index)
+        return self._sqlite.get_symbol_content(owner, name, symbol_id, _index, raw)
 
     def get_file_content(
         self,

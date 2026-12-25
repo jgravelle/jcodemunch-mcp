@@ -15,6 +15,7 @@ from ..storage import IndexStore
 from ..embeddings.advice import NO_PROVIDER_MESSAGE
 from ._utils import index_status_to_tool_error, resolve_repo
 from ..embeddings.failures import FailureLedger
+from ..redact import redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -416,6 +417,9 @@ def embed_texts(
         return _embed_local_onnx(texts, model)
     if provider == "sentence_transformers":
         return _embed_sentence_transformers(texts, model)
+    # These two leave the machine. A constant's signature holds its value.
+    if provider in ("gemini", "openai"):
+        texts = [redact_text(text) for text in texts]
     if provider == "gemini":
         return _embed_gemini(texts, model, task_type=task_type)
     if provider == "openai":

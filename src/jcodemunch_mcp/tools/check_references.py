@@ -11,6 +11,7 @@ from ._enclosing import attach_enclosing_symbols
 from typing import Optional, Sequence
 
 from ..parser.imports import specifier_stem, wildcard_edge_filter
+from ..redact import mask_file_text
 from ..storage import IndexStore
 from ..word_rule import word_pattern
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -518,6 +519,11 @@ def _check_single(
                 })
 
             if file_matches:
+                # ⚠⚠ Masked for the reply only, after the search: a use must not be
+                # lost to the mask, or a delete would read as safe.
+                shown = mask_file_text(content).split("\n")
+                for match in file_matches:
+                    match["text"] = shown[match["line"] - 1].rstrip()[:200]
                 # Stop after N files, not N lines, and say so when a file was left out.
                 if len(content_references) >= max_content_results:
                     content_truncated = True

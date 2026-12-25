@@ -128,12 +128,20 @@ It runs in the central `call_tool` dispatcher, so it covers every tool by
 construction rather than by each tool remembering. Patterns cover AWS access and
 secret keys, GCP service-account addresses, Azure storage keys and client secrets,
 JWTs, bearer tokens, GitHub tokens and fine-grained PATs, Anthropic, OpenAI and
-Slack keys, PEM private keys, and generic `api_key`-shaped assignments.
+Slack keys, private keys, and generic `api_key`-shaped assignments.
+A private key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH and
+PGP blocks, encrypted ones too, also when the source writes the key as escaped
+text or as strings joined line by line, and when the reply shows only a part of
+it. The number of lines stays the same. Public keys and certificates come back
+as written.
 It masks credentials only: a private IPv4 address or an ordinary email address
 is not a credential and comes back as written. A GCP service-account address
 (`...@<project>.iam.gserviceaccount.com`) names a credential identity and is
-masked. The same list masks the source excerpts sent to a summarizer and the
-error text kept in embedding failure reports, so with a remote summarizer
+masked. The same list masks everything of your source that is sent to a service:
+the signatures, context lines and excerpts sent to a summarizer, the text sent
+to a remote embedding provider, and what `gcm` sends to Groq. That masking does
+not depend on the setting below. It also masks the error text kept in embedding
+failure reports. With a remote summarizer
 enabled, a private IPv4 address in source reaches it as written; credentials
 stay masked there too.
 
@@ -158,7 +166,12 @@ with no recognizable shape (a bare password in a string, an internal token
 format none of the patterns knows) passes through, from any tool. The
 mitigations are the ones you would use anyway, secret scanning in CI and
 pre-commit hooks, because the credential is in your repository regardless of
-what this server does with it.
+what this server does with it. Two kinds of private key are among them: a PuTTY
+key (`.ppk` text) inside a source file, and a key written on one single line
+when the reply holds only the middle of it.
+
+The index on your own disk keeps the text as it is in your files; masking
+happens when text leaves the server.
 
 ## File Size Limits
 
@@ -529,7 +542,7 @@ Everything jCodeMunch does beyond answering a tool call is listed here. All of i
 - **A Grep answered from the index (with `init --guidance` or `--strict`, and `JCODEMUNCH_HOOK_GREP_ANSWER=1`; off by default).** When the PreToolUse hook sees a Grep inside an indexed repo, it runs `search_text` in the hook's own short-lived process, within a 4-second budget (`JCODEMUNCH_HOOK_ANSWER_BUDGET_SECONDS`), and refuses the Grep with that answer as the reason; the same Grep sent again goes through. It keeps `~/.code-index/_grep_answered.json`: hashes of the session id and the Grep's arguments, the last 200, nothing else. The hook process exits when its budget ends; a `git` command the search started can run on until its own timeout (at most 10 seconds). Nothing touches the network. Secret redaction applies to the answer.
 - **Text-search filter file.** Beside each index, `~/.code-index/<repo>.textfilter` holds one trigram bitmap per cached file with that file's size and mtime: hashes, not text. Indexing writes it; `search_text` repairs the rows of files it reads without a current one, during the call that reads them. It lets a substring search skip files that cannot match. It is deleted with the index; deleting it by hand only makes searches read every file again.
 - **Search statistics inside the index.** The term weights, term-to-symbol lists and file centrality that ranking uses are stored in each index's own `.db` (table `bm25_stats`), so a new server process does not tokenize every symbol again before its first search. No index save writes them: a full or incremental index or a summary write deletes them, and the first search after that stores them after its response is sent, only while no other tool call runs in that server, no other writer holds the index, and the index is unchanged since it was loaded. Another server process holding that index loads it again once after the write. They hold symbol names and the words of signatures, summaries and docstrings, which the index already holds. They are deleted with the index. Per-file token counts (table `token_counts`) are stored the same way: after a response that credited a file with no count, the server counts that file from the index's own copy and writes the count, under the same conditions. A count is a number keyed by the file's content hash.
-- **Symbol source sent to the AI summarizer — off by default.** With `summarizer_body_chars` above `0` in `config.jsonc` (a project `.jcodemunch.jsonc` may lower it, never raise it), indexing and `summarize_repo` send each symbol's decorators and its own source (cut to that many characters, after secret redaction by `redact.redact_text`) to the configured summarizer provider, where the default sends signatures only. The text is read from the index's own copy of the file, not from disk. A remote provider (the default Anthropic endpoint, Gemini, a remote OpenAI-compatible base) receives it only when `allow_remote_summarizer` is also true; a local endpoint needs no second setting. Redaction is pattern-based and can miss a credential it does not recognise.
+- **Symbol source sent to the AI summarizer — off by default.** With `summarizer_body_chars` above `0` in `config.jsonc` (a project `.jcodemunch.jsonc` may lower it, never raise it), indexing and `summarize_repo` send each symbol's decorators and its own source (cut to that many characters, after secret redaction by `redact.redact_text`) to the configured summarizer provider, where the default sends signatures only (after the same redaction). The text is read from the index's own copy of the file, not from disk. A remote provider (the default Anthropic endpoint, Gemini, a remote OpenAI-compatible base) receives it only when `allow_remote_summarizer` is also true; a local endpoint needs no second setting. Redaction is pattern-based and can miss a credential it does not recognise.
 - **Requests to GitHub by `index_repo`.** Only while the tool runs, `index_repo` asks GitHub's API for the repository's file list, its `.gitignore` and each file it needs, one request per file and at most ten at a time, with your `GITHUB_TOKEN` when it is set. A failed connection or a GitHub server error is tried once more. A rate limit ends the downloads, and so do repeated failures. Nothing is asked for later in the background: a file that is still missing is asked for by your next `index_repo` run. Nothing of your code is sent to GitHub.
 - **Local index storage.** Indexes live at `~/.code-index/` (override with `CODE_INDEX_PATH`). Delete the directory and every trace of indexing is gone. `list_repos` shows a session only the indexes of its own workspace by default and says how many others it hid; `"repo_visibility": "all"` lists them all again. It is a listing scope, not an access control.
 - **Live session journal.** While the server runs, it periodically writes a small `_session_live.json` in `~/.code-index/` recording the files and searches the agent touched this session (paths and query strings only, no file contents). It exists so the out-of-process PreCompact hook can restore session orientation after context compaction. Throttled, atomically written, overwritten in place; disable with `JCODEMUNCH_LIVE_JOURNAL=0`.
