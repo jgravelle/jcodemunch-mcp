@@ -19,6 +19,7 @@ section pin the useful safe answers that must survive on an unchanged tree.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 
@@ -54,11 +55,22 @@ def _fresh_cooldowns(monkeypatch):
     ror.reset_cooldowns()
 
 
-def _project(tmp_path, files, *, git):
+def _written_a_while_ago(root):
+    """Set the files a few seconds back, so that an edit made at once has a later
+    mtime than the index records. Waiting for that took a second in every test."""
+    then = time.time() - 5
+    for path in root.iterdir():
+        if path.is_file():
+            os.utime(path, (then, then))
+
+
+def _project(tmp_path, files, *, git, wait=False):
     src = tmp_path / "proj"
     src.mkdir()
     for rel, text in files.items():
         (src / rel).write_text(text, encoding="utf-8")
+    if not wait:
+        _written_a_while_ago(src)
     if git:
         _git(src, "init", "-q")
         _git(src, "add", ".")
@@ -66,7 +78,8 @@ def _project(tmp_path, files, *, git):
     store = tmp_path / "store"
     res = index_folder(str(src), use_ai_summaries=False, storage_path=str(store))
     assert res["success"] is True
-    time.sleep(1.1)  # an edit after this has a later mtime than the index recorded
+    if wait:
+        time.sleep(1.1)  # an edit after this has a later mtime than the index recorded
     return src, res["repo"], str(store)
 
 
@@ -90,7 +103,8 @@ def _live_blocker(result):
 
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no_git"])
 def test_a_call_added_after_indexing_blocks_the_delete(tmp_path, git):
-    src, repo, store = _project(tmp_path, HELPER, git=git)
+    # The real clock, here and for a new file below.
+    src, repo, store = _project(tmp_path, HELPER, git=git, wait=True)
     (src / "util.py").write_text(CALLED, encoding="utf-8")
     r = check_delete_safe(repo, "helper", storage_path=store)
     assert r["verdict"] in BLOCKING, r
@@ -98,7 +112,7 @@ def test_a_call_added_after_indexing_blocks_the_delete(tmp_path, git):
 
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no_git"])
 def test_a_new_unindexed_file_that_calls_it_blocks_the_delete(tmp_path, git):
-    src, repo, store = _project(tmp_path, HELPER, git=git)
+    src, repo, store = _project(tmp_path, HELPER, git=git, wait=True)
     (src / "consumer.py").write_text("from util import helper\nprint(helper())\n", encoding="utf-8")
     r = check_delete_safe(repo, "helper", storage_path=store)
     assert r["verdict"] in BLOCKING, r
