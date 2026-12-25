@@ -1,6 +1,12 @@
 {
-  "current": "1.108.562",
+  "current": "1.108.563",
   "entries": [
+    {
+      "version": "1.108.563",
+      "date": "2026-12-25",
+      "title": "delete, rename and dead-code checks read the files on disk before they answer",
+      "summary": "check_delete_safe, check_rename_safe, check_edit_safe, find_dead_code, get_dead_code_v2 and the rename plan of plan_refactoring now compare the index with the files on disk before every answer, git or not, and do not call a change safe when they cannot show the two match. An index made from a GitHub repository with index_repo has no folder on disk, so these checks do not compare it with GitHub. Before you rely on one of these answers for such a repository, clone it, keep the clone up to date, and run index_folder on it. Before this release they could call code safe when they should not have: with any change since indexing that was not yet committed, or made in a folder without git; after git reset or git rm --cached, when a read dropped a file that was still on disk; in a folder with more files than max_folder_files, where a rename or an edit was certified from a partial index; and where the only use was on the same line as the definition. If you deleted, renamed or edited code on one of these answers in any of those cases, check those changes again with 1.108.563; the changelog lists every case. Also fixed: a rename onto a reserved word, an invalid name or a name found in use in the files it checks is not called safe, and the index no longer keeps a file's old text after a failed save."
+    },
     {
       "version": "1.108.562",
       "date": "2026-12-23",

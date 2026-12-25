@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.563] - 2026-12-25 - delete, rename and dead-code checks read the files on disk before they answer
+
 ### Fixed - delete, rename and dead-code checks read the files on disk before they answer
 
 Before they answer, `check_delete_safe`, `check_rename_safe`, `check_edit_safe`, `find_dead_code`, `get_dead_code_v2` and the rename plan of `plan_refactoring` now compare the index with the files on disk, on every call, git or not. When they cannot show the two match, they do not call the change safe, and they say why.

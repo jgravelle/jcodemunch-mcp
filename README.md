@@ -213,9 +213,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.563](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.563)** (2026-12-25) — delete, rename, edit and dead-code checks compare the index with your files on disk before every answer; if you deleted, renamed or edited code on their answers, the changelog lists the cases to check again
 - **[v1.108.562](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.562)** (2026-12-23) — on Windows, index writes no longer stall behind a lock that was already released
 - **[v1.108.561](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.561)** (2026-12-22) — the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls
-- **[v1.108.560](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.560)** (2026-12-20) — a Groovy script's calls are no longer read as definitions
 <!-- WHATSNEW:END -->
 
 ---
