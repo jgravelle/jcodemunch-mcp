@@ -1430,6 +1430,7 @@ class IndexStore:
         publication_stats: Optional[dict[str, int]] = None,
         keep_folder: bool = False,
         github_writes: Optional[str] = None,
+        coverage: Optional[dict] = None,
     ) -> "CodeIndex":
         """Save index via SQLite backend."""
         # Validate owner/name for path separators (before any slug computation)
@@ -1466,6 +1467,7 @@ class IndexStore:
             publication_stats=publication_stats,
             keep_folder=keep_folder,
             github_writes=github_writes,
+            coverage=coverage,
         )
 
         # Clean up any legacy JSON now that data is safely in SQLite.

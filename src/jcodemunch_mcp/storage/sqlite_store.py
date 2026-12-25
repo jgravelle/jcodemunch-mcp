@@ -2160,6 +2160,7 @@ class SQLiteIndexStore:
         publication_stats: Optional[dict[str, int]] = None,
         keep_folder: bool = False,
         github_writes: Optional[str] = None,
+        coverage: Optional[dict] = None,
     ) -> "CodeIndex":
         """Save a full index to SQLite. Replaces all existing data.
 
@@ -2167,6 +2168,8 @@ class SQLiteIndexStore:
         the lock, if it is still on disk, whatever ``source_root`` says.
         ``github_writes``: for a save of a folder's files, what
         :meth:`github_writes` said before the run read or stored any of them.
+        ``coverage``: the record to store with the rows, for a caller that must
+        not leave the index without one if it stops after the save.
 
         ``parser_generation``: the generation to record, when the save carries
         files from the old index that this run did not re-parse. Left out, the
@@ -2246,6 +2249,7 @@ class SQLiteIndexStore:
             file_sizes=file_sizes,
             package_names=package_names or [],
             file_cap_status=file_cap_status or {},
+            coverage=coverage or {},
         )
 
         db_path = self._db_path(owner, name)
@@ -3740,12 +3744,18 @@ class SQLiteIndexStore:
             logger.debug("Failed to get coverage for %s/%s", owner, name, exc_info=True)
             return {}
 
-    def set_coverage(self, owner: str, name: str, coverage: dict) -> None:
+    def set_coverage(
+        self, owner: str, name: str, coverage: dict, only_if: Optional[Callable[[sqlite3.Connection], bool]] = None
+    ) -> Optional[bool]:
         """Persist the coverage contract into the meta table (post-save).
 
         Written after every save that ran a full discovery walk, so the
         recorded skip counts always describe the corpus the index was built
         from. Best-effort: a failure never breaks the save that preceded it.
+
+        ``only_if`` is asked in the transaction that writes, so no other
+        process can save between its answer and the record. Returns True when
+        written, False when ``only_if`` said no, None when nothing was written.
         """
         safe_owner = self._safe_repo_component(owner, "owner")
         safe_name = self._safe_repo_component(name, "name")
@@ -3756,6 +3766,11 @@ class SQLiteIndexStore:
             value = json.dumps(coverage or {})
             conn = self._connect(db_path)
             try:
+                if only_if is not None:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if not only_if(conn):
+                        conn.rollback()
+                        return False
                 conn.execute(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                     ("coverage", value),
@@ -3769,8 +3784,10 @@ class SQLiteIndexStore:
                     if key[0] == owner and key[1] == safe_name:
                         entry.code_index.coverage = coverage or {}
             self._rekey_after_unlocked_meta_write(owner, name, safe_name, db_path, "coverage", value)
+            return True
         except Exception:
             logger.debug("Failed to set coverage for %s/%s", owner, name, exc_info=True)
+        return None
 
     def _rekey_after_unlocked_meta_write(
         self, owner: str, name: str, safe_name: str, db_path: Path, meta_key: str, meta_value: str
@@ -3822,12 +3839,14 @@ class SQLiteIndexStore:
                 _index_cache[key] = entry._replace(mtime_ns=stamp, meta=meta)
             _stamp_load_provenance(entry.code_index, db_path, stamp)
 
-    def set_file_cap_status(self, owner: str, name: str, status: dict) -> None:
+    def set_file_cap_status(
+        self, owner: str, name: str, status: dict, only_if: Optional[Callable[[sqlite3.Connection], bool]] = None
+    ) -> Optional[bool]:
         """Persist the file-cap status alone, for a run that saved nothing else.
 
         A re-index that found no changed file still walked the tree, and its cap
         can see files the index lacks (new files past the cap). Best-effort,
-        like ``set_coverage``.
+        and with the same ``only_if`` and answer, like ``set_coverage``.
         """
         safe_owner = self._safe_repo_component(owner, "owner")
         safe_name = self._safe_repo_component(name, "name")
@@ -3838,6 +3857,11 @@ class SQLiteIndexStore:
             value = json.dumps(status or {})
             conn = self._connect(db_path)
             try:
+                if only_if is not None:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if not only_if(conn):
+                        conn.rollback()
+                        return False
                 conn.execute(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                     ("file_cap_status", value),
@@ -3851,8 +3875,10 @@ class SQLiteIndexStore:
                     if key[0] == owner and key[1] == safe_name:
                         entry.code_index.file_cap_status = status or {}
             self._rekey_after_unlocked_meta_write(owner, name, safe_name, db_path, "file_cap_status", value)
+            return True
         except Exception:
             logger.debug("Failed to set file_cap_status for %s/%s", owner, name, exc_info=True)
+        return None
 
     def stamp_parser_generation(self, owner: str, name: str, generation: int) -> bool:
         """Record that this index's symbols were produced by `generation`.
