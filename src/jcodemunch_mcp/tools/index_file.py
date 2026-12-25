@@ -27,6 +27,7 @@ from .index_folder import (
     _should_index_file,
     _walk_filter_config,
     profile_ignore_patterns_for,
+    trust_of,
 )
 from .resolve_repo import _independent_repo_between
 from ..exe_path import resolve_program
@@ -58,10 +59,15 @@ def _sibling_checkout_error(file_path: Path, store: IndexStore) -> Optional[str]
         if not indexed_root:
             # `index_repo` made it. ⚠⚠ Record the clone, as `index_folder` does:
             # the file asked about can hold a use GitHub's text does not.
+            # Not one `index_folder` may not read: no check could pass again.
+            why = trust_of(Path(root).resolve())[1]
+            if why:
+                return f"{repo_id} was not indexed from a folder, and this clone may not be indexed: {why}"
             store.record_folder(owner, name, str(root), str(root))
             return (
                 f"{repo_id} was not indexed from a folder (index_repo makes an index from GitHub), so this "
-                f"file was not indexed. Run index_folder(path='{root}') to index this clone."
+                f"file was not indexed. The index is now the index of this clone ({root}). Run "
+                f"index_folder(path='{root}') to bring it up to date."
             )
         if Path(indexed_root).expanduser().resolve() == Path(root).resolve():
             return None  # same checkout — the ordinary not-contained case

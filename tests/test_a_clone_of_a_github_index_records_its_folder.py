@@ -281,3 +281,166 @@ def test_a_clone_far_from_github_is_refused_and_the_hint_clears_it(clone, index_
     _cache_clear()
     assert ror.live_tree_check("o/r", store)["current"] is True
     _no_tool_certifies(store)
+
+
+# A use on disk only, in a file whose GitHub text has the same size.
+OTHER = CALLER.replace("helper", "nohelp")
+
+
+def _exact(src, text):
+    """Without the platform's newlines, so the sizes are the same."""
+    (src / "pkg/a.py").write_bytes(text.encode())
+
+
+@pytest.mark.parametrize("then", ["ask", "index_folder", "index_folder_twice", "index_file"])
+def test_a_same_size_difference_from_github_is_seen(clone, index_repo, then):
+    """The new row kept the time of the clone's file, so with the size equal
+    nothing was hashed, and `index_folder` answered "No changes detected"."""
+    src, store = clone
+    _exact(src, CALLER)
+    assert _index(src, store)["success"]
+    assert len(OTHER) == len(CALLER)
+    index_repo({**FILES, "pkg/a.py": OTHER})
+    if then == "index_file":
+        assert index_file(str(src / "pkg/a.py"), use_ai_summaries=False, storage_path=store)["success"]
+    elif then != "ask":
+        for _ in range(1 + (then == "index_folder_twice")):
+            assert _index(src, store)["success"]
+    _cache_clear()
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("then", ["ask", "index_folder"])
+def test_an_index_an_earlier_version_left_that_way_is_read_again(clone, tmp_path, monkeypatch, then):
+    src, store = clone
+    _exact(src, CALLER)
+    assert _index(src, store)["success"]
+    kept = _held(store).file_mtimes["pkg/a.py"]
+    _github(monkeypatch, store, {})({**FILES, "pkg/a.py": OTHER})
+    for db in (tmp_path / "store").rglob("*.db"):
+        with sqlite3.connect(db) as con:
+            con.execute("DELETE FROM meta WHERE key = 'github_rows_have_own_times'")
+            con.execute("UPDATE files SET mtime_ns = ? WHERE path = 'pkg/a.py'", (kept,))
+        con.close()
+    _cache_clear()
+    if then == "index_folder":
+        assert _index(src, store)["success"]
+    _no_tool_certifies(store)
+
+
+def test_the_times_are_cleared_once(clone, index_repo):
+    """Or every check would hash every file `index_repo` wrote."""
+    src, store = clone
+    assert _index(src, store)["success"]
+    index_repo({**FILES, "pkg/a.py": "a = 2\n"})
+    s = IndexStore(base_path=store)
+    assert s.borrowed_times("o", "r")
+    _index(src, store)
+    assert not s.borrowed_times("o", "r")
+    assert set(_held(store).file_mtimes) == set(FILES)
+
+
+@pytest.mark.parametrize("github_index_first", [True, False])
+def test_a_folder_recorded_during_the_download_is_kept(clone, monkeypatch, github_index_first):
+    import asyncio
+    import importlib
+
+    module = importlib.import_module("jcodemunch_mcp.tools.index_repo")
+    src, store = clone
+    if not github_index_first:
+        invalidate_cache("o/r", storage_path=store)
+    _github(monkeypatch, store, {})  # GitHub's other answers
+    ran = []
+
+    async def content(owner, repo, path, token=None):
+        if not ran:
+            ran.append(True)
+            assert _index(src, store)["success"]
+        return FILES[path]
+
+    async def tree(owner, repo, token=None):
+        return [{"path": f, "type": "blob", "size": len(c), "sha": f} for f, c in FILES.items()], "tree2"
+
+    monkeypatch.setattr(module, "fetch_file_content", content)
+    monkeypatch.setattr(module, "fetch_repo_tree", tree)
+    got = asyncio.run(module.index_repo("o/r", use_ai_summaries=False, storage_path=store, incremental=False))
+    assert got["success"] and ran
+    assert any("stays recorded" in w for w in got["warnings"])
+    assert _held(store).git_root == str(src.resolve())
+    _sees_the_disk(src, store)
+
+
+def _reply(monkeypatch, store, files, **options):
+    import asyncio
+    import importlib
+
+    _github(monkeypatch, store, files)
+    module = importlib.import_module("jcodemunch_mcp.tools.index_repo")
+    return asyncio.run(module.index_repo("o/r", use_ai_summaries=False, storage_path=store, **options))
+
+
+def _strip_blobs(tmp_path, *, blobs):
+    """An index without the tree's SHA, and without the files' where asked."""
+    for db in (tmp_path / "store").rglob("*.db"):
+        with sqlite3.connect(db) as con:
+            con.execute("UPDATE meta SET value = '' WHERE key = 'git_head'")
+            if blobs:
+                con.execute("UPDATE files SET blob_sha = ''")
+        con.close()
+    _cache_clear()
+
+
+@pytest.mark.parametrize("exit_", ["full", "changed", "same_tree", "same_blobs", "same_text"])
+def test_every_reply_says_a_folder_is_recorded_and_only_then(clone, tmp_path, monkeypatch, exit_):
+    src, store = clone
+    says = lambda got: [w for w in got.get("warnings", []) if "stays recorded" in w]  # noqa: E731
+    files = dict(FILES)
+    for recorded in (False, True):
+        if recorded:
+            assert _index(src, store)["success"]
+        _reply(monkeypatch, store, files, incremental=False)
+        _cache_clear()
+        if exit_ == "changed":
+            files["z.py"] += "y = 2\n"
+        elif exit_.startswith("same_") and exit_ != "same_tree":
+            _strip_blobs(tmp_path, blobs=exit_ == "same_text")
+        got = _reply(monkeypatch, store, files, **({"incremental": False} if exit_ == "full" else {}))
+        assert got["success"], got
+        assert ("No changes" in got.get("message", "")) is exit_.startswith("same_"), got
+        assert len(says(got)) == recorded, got
+
+
+@pytest.mark.parametrize("options", [{}, {"incremental": False}], ids=["plain", "full"])
+def test_the_reply_says_a_folder_that_is_gone_was_dropped(clone, monkeypatch, options):
+    src, store = clone
+    assert _index(src, store)["success"]
+    src.rename(src.with_name("moved"))
+    got = _reply(monkeypatch, store, dict(FILES), **options)
+    assert [w for w in got["warnings"] if "is gone" in w and "no longer recorded" in w], got
+    assert "is gone" not in str(_reply(monkeypatch, store, dict(FILES), **options))
+
+
+def test_a_clone_that_may_not_be_indexed_is_not_recorded(clone, monkeypatch, tmp_path):
+    from jcodemunch_mcp.tools import index_folder as module
+
+    src, store = clone
+    real = module._config.get
+    monkeypatch.setattr(
+        module._config,
+        "get",
+        lambda key, *a, **kw: [str(tmp_path / "elsewhere")] if key == "trusted_folders" else real(key, *a, **kw),
+    )
+    assert "not under trusted_folders" in _index(src, store)["error"]
+    got = index_file(str(src / "pkg/a.py"), use_ai_summaries=False, storage_path=store)
+    assert got["success"] is False and "not under trusted_folders" in got["error"], got
+    assert not _held(store).source_root
+
+
+@pytest.mark.parametrize("edited", [True, False])
+def test_a_watcher_event_says_the_index_is_the_clones_now(clone, edited):
+    from watchfiles import Change
+
+    src, store = clone
+    (src / "z.py").write_bytes(b"z = 2\n" if edited else FILES["z.py"].encode())
+    got = _index(src, store, changed_paths=[(Change.modified, str(src / "z.py"))])
+    assert got["success"] and any("this clone" in w for w in got.get("warnings", [])), got

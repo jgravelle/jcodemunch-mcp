@@ -1428,6 +1428,7 @@ class IndexStore:
         parser_generation: Optional[int] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        keep_folder: bool = False,
     ) -> "CodeIndex":
         """Save index via SQLite backend."""
         # Validate owner/name for path separators (before any slug computation)
@@ -1462,6 +1463,7 @@ class IndexStore:
             parser_generation=parser_generation,
             prune_embeddings=prune_embeddings,
             publication_stats=publication_stats,
+            keep_folder=keep_folder,
         )
 
         # Clean up any legacy JSON now that data is safely in SQLite.
@@ -1655,6 +1657,14 @@ class IndexStore:
                       hashes_for_changed_and_new, updated_mtimes).
         """
         return self._sqlite.detect_changes_with_mtimes(owner, name, current_mtimes, hash_fn)
+
+    def borrowed_times(self, owner: str, name: str) -> set[str]:
+        """Files whose recorded time proves nothing; see the SQLite method."""
+        return self._sqlite.borrowed_times(owner, name)
+
+    def forget_borrowed_times(self, owner: str, name: str) -> None:
+        """Clear those times, once; see the SQLite method."""
+        self._sqlite.forget_borrowed_times(owner, name)
 
     def record_folder(self, owner: str, name: str, folder: str, git_root: str) -> bool:
         """Give an index made from GitHub its folder; see the SQLite method."""

@@ -338,9 +338,11 @@ def _under(path: Path, directory: Path) -> bool:
 
 def _disk_changes(
     source_root: str, index, deadline: float, exclude: Optional[Path] = None,
-    withheld_out: Optional[list] = None,
+    withheld_out: Optional[list] = None, untimed: frozenset | set = frozenset(),
 ) -> tuple[list[tuple[str, str]], bool]:
     """What differs between the index and the disk, git or not.
+
+    ``untimed`` names the files whose recorded time proves nothing: each is hashed.
 
     ⚠⚠ The live-tree check asks this and never git. Git leaves out files the
     indexer takes: tracked ones that were off the disk at index time, a
@@ -383,7 +385,7 @@ def _disk_changes(
         # mtime. Any mtime or size difference is a candidate, and the hash
         # decides: the stored size is of the DECODED text, so a file that is
         # not valid UTF-8 never matches it and would re-index on every call.
-        stored = mtimes.get(rel)
+        stored = None if rel in untimed else mtimes.get(rel)
         size = sizes.get(rel) if hasattr(sizes, "get") else None
         if (
             not isinstance(stored, (int, float))
@@ -1004,7 +1006,8 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
         store_dir = Path(str(store.base_path)).resolve()
         withheld: list = []
         changes, complete = _disk_changes(
-            source_root, index, deadline, exclude=store_dir, withheld_out=withheld
+            source_root, index, deadline, exclude=store_dir, withheld_out=withheld,
+            untimed=store.borrowed_times(owner, name) if getattr(index, "file_blob_shas", None) else frozenset(),
         )
         # A changed or new source file the indexer will not read (too large,
         # unreadable) is a change the index cannot take, so the tree is not

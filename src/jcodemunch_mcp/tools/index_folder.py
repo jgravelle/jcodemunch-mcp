@@ -959,6 +959,29 @@ def _resolved_entry(entry) -> Optional[Path]:
 
 
 @lru_cache(maxsize=512)
+def trust_of(folder_path: Path) -> tuple[bool, Optional[str]]:
+    """``(trusted, why it may not be indexed)`` by the `trusted_folders` settings."""
+    trusted_folders = _config.get("trusted_folders", [], repo=str(folder_path))
+    whitelist_mode = _config.get(
+        "trusted_folders_whitelist_mode", True, repo=str(folder_path)
+    )
+
+    # Handle empty blacklist as error
+    if not whitelist_mode and not trusted_folders:
+        error_msg = (
+            "trusted_folders_whitelist_mode is False (blacklist mode) but "
+            "trusted_folders is empty. No folders would be trusted. "
+            "Add entries to trusted_folders to specify which folders should be untrusted."
+        )
+        logger.error(error_msg)
+        return False, error_msg
+
+    is_trusted = _is_trusted(folder_path, tuple(trusted_folders), whitelist_mode)
+    if trusted_folders and not is_trusted:
+        return False, f"Resolved path '{folder_path}' is not under trusted_folders."
+    return is_trusted, None
+
+
 def _is_trusted(
     folder_path: Path, trusted_folders: tuple, whitelist_mode: bool = True
 ) -> bool:
@@ -3041,27 +3064,9 @@ def index_folder(
     rebuild_reason: Optional[str] = None
     # Set by the one rebuild that must stay a rebuild under the cap (see below).
     _rebuild_for_root_marker = False
-    trusted_folders = _config.get("trusted_folders", [], repo=str(folder_path))
-    whitelist_mode = _config.get(
-        "trusted_folders_whitelist_mode", True, repo=str(folder_path)
-    )
-
-    # Handle empty blacklist as error
-    if not whitelist_mode and not trusted_folders:
-        error_msg = (
-            "trusted_folders_whitelist_mode is False (blacklist mode) but "
-            "trusted_folders is empty. No folders would be trusted. "
-            "Add entries to trusted_folders to specify which folders should be untrusted."
-        )
-        logger.error(error_msg)
-        return {"success": False, "error": error_msg}
-
-    is_trusted = _is_trusted(folder_path, tuple(trusted_folders), whitelist_mode)
-    if trusted_folders and not is_trusted:
-        return {
-            "success": False,
-            "error": f"Resolved path '{folder_path}' is not under trusted_folders.",
-        }
+    is_trusted, _refusal = trust_of(folder_path)
+    if _refusal:
+        return {"success": False, "error": _refusal}
 
     # Guard against dangerously broad roots.  A relative path like "." resolves
     # against the MCP server's CWD (not the caller's project directory), which
@@ -3268,12 +3273,15 @@ def index_folder(
         # that way, and an uncommitted use read as no use. The index still holds
         # GitHub's text, which the next check reads against the folder; its
         # empty `source_roots` makes the next whole walk rebuild it.
+        _took_over: list[str] = []
+        store.forget_borrowed_times(owner, repo_name)
         if _git_root and store.record_folder(owner, repo_name, str(folder_path), _git_root):
             rebuild_reason = "no_folder_recorded" if not (walk_prefix or paths or changed_paths) else None
-            warnings.append(
+            _took_over.append(
                 f"The index of {owner}/{repo_name} was not made from a folder (index_repo makes one from "
                 "GitHub); it is now the index of this clone."
             )
+            warnings += _took_over
 
         # ── Fast path: watcher-driven incremental reindex ──
         # When the watcher provides the exact change set, skip full directory
@@ -3602,7 +3610,7 @@ def index_folder(
                 raw_files_subset: dict[str, str] = {}
                 subset_hashes: dict[str, str] = {}
                 fast_mtimes: dict[str, int] = {}
-                fast_warnings: list[str] = []
+                fast_warnings: list[str] = list(_took_over)
                 mtime_only_updates: dict[str, int] = {}
 
                 _fast_phase("classify")
@@ -3681,6 +3689,7 @@ def index_folder(
                     _attach_hash_delta(_fast_mtime_only, changed_paths, {}, [])
                     if _fast_unread:
                         _fast_mtime_only["unread_files"] = sorted(_fast_unread)
+                    if fast_warnings:
                         _fast_mtime_only["warnings"] = fast_warnings
                     # A file read here matches its stored hash: it is verified.
                     _store_parse_failures(
