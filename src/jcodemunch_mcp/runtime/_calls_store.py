@@ -33,6 +33,8 @@ import uuid
 from pathlib import Path
 from typing import Iterable, Optional
 
+from ..path_names import leaves_its_folder
+
 logger = logging.getLogger(__name__)
 
 PROVENANCE_COLUMNS = (("content_hash", "TEXT"), ("git_head", "TEXT"), ("ingest_id", "TEXT"))
@@ -84,6 +86,8 @@ def observed_hashes(conn: sqlite3.Connection, ids: list[str]) -> dict[str, Optio
                 continue
             if file_rel not in on_disk:
                 try:
+                    if leaves_its_folder(file_rel):
+                        raise OSError("not a file of the project")
                     on_disk[file_rel] = (Path(root) / file_rel).stat().st_mtime_ns
                 except OSError:
                     logger.debug("cannot stat %s for runtime provenance", file_rel, exc_info=True)

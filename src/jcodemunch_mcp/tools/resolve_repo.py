@@ -13,6 +13,7 @@ from typing import Optional
 from ..checkout_boundary import dotgit_kind as _dotgit_kind  # noqa: F401  (re-exported)
 from ..checkout_boundary import separate_checkout_between as _independent_repo_between
 from ..storage import IndexStore
+from ..path_names import join_local
 from ..storage.git_root import resolve_index_identity
 from ..exe_path import resolve_program
 
@@ -81,11 +82,10 @@ def _git_common_dir_cheap(path: Path) -> Optional[Path]:
         gitdir_str = content[len("gitdir:"):].strip()
         if not gitdir_str:
             return None
-        gitdir = Path(gitdir_str)
-        if not gitdir.is_absolute():
-            gitdir = (path / gitdir).resolve()
-        else:
-            gitdir = gitdir.resolve()
+        gitdir = join_local(path, gitdir_str)
+        if gitdir is None:
+            return None
+        gitdir = gitdir.resolve()
         if not gitdir.exists():
             return None
         commondir_file = gitdir / "commondir"
@@ -95,12 +95,8 @@ def _git_common_dir_cheap(path: Path) -> Optional[Path]:
             except OSError:
                 rel = ""
             if rel:
-                common = Path(rel)
-                if not common.is_absolute():
-                    common = (gitdir / common).resolve()
-                else:
-                    common = common.resolve()
-                return common
+                common = join_local(gitdir, rel)
+                return common.resolve() if common is not None else None
         # Submodule or unusual layout — the gitdir itself is the common-dir.
         return gitdir
 

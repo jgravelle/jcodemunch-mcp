@@ -11,7 +11,6 @@ most reliable approximation).
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import time
 from typing import Optional
@@ -29,6 +28,7 @@ from ._git_history import (
     history_query_succeeded,
 )
 from ..exe_path import resolve_program
+from ..path_names import join_local
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 15) -> tuple[int, str, str]:
@@ -176,7 +176,7 @@ def get_churn_rate(
         and commit_count == 0
         and first_seen is None
         and file_path not in set(getattr(index, "source_files", None) or ())
-        and not os.path.exists(os.path.join(cwd, file_path))
+        and not ((on_disk := join_local(cwd, file_path)) and on_disk.exists())
     ):
         return {
             "error": (

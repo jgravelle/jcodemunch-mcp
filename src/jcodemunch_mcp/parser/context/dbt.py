@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from ...path_names import join_local
 from .base import ContextProvider, FileContext, register_provider
 
 logger = logging.getLogger(__name__)
@@ -207,10 +208,12 @@ class DbtContextProvider(ContextProvider):
             if isinstance(project_config, dict):
                 model_paths = project_config.get("model-paths") or project_config.get("source-paths") or ["models"]
                 for mp in model_paths:
-                    models_dirs.append(project_root / mp)
+                    if (models_dir := join_local(project_root, mp)) is not None:
+                        models_dirs.append(models_dir)
                 docs_paths = project_config.get("docs-paths") or ["docs"]
                 for dp in docs_paths:
-                    docs_dirs.append(project_root / dp)
+                    if (docs_dir := join_local(project_root, dp)) is not None:
+                        docs_dirs.append(docs_dir)
         except Exception:
             models_dirs = [project_root / "models"]
             docs_dirs = [project_root / "docs"]

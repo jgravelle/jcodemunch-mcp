@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from ...word_rule import word_left
+from ...path_names import join_local
 from .base import ContextProvider, FileContext, register_provider
 
 logger = logging.getLogger(__name__)
@@ -139,7 +140,8 @@ class NuxtContextProvider(ContextProvider):
                 continue
             m = re.search(r"""\bsrcDir\s*:\s*['"]([^'"]+)['"]""", content)
             if m:
-                return m.group(1).strip().strip("/").removeprefix("./")
+                src_dir = m.group(1).strip().strip("/").removeprefix("./")
+                return src_dir if join_local(folder_path, src_dir) is not None else ""
 
         # Fallback probe. Require a Nuxt-shaped child rather than merely an
         # `app/` directory: plenty of projects have an unrelated `app/`, and

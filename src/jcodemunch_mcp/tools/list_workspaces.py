@@ -36,6 +36,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from ..path_names import join_local
+
 logger = logging.getLogger(__name__)
 
 _MAX_MEMBERS_PER_MANAGER = 2_000
@@ -58,6 +60,9 @@ def _expand_glob(root: Path, pattern: str) -> list[Path]:
     Returns directory matches only.
     """
     if not pattern or pattern.startswith("!"):
+        return []
+
+    if join_local(root, pattern) is None:
         return []
 
     # Treat "packages/**" same as "packages/**/" → recursive directory walk.
@@ -376,7 +381,8 @@ def _discover_rush(root: Path) -> list[dict]:
             continue
         folder = proj.get("projectFolder") or proj.get("project_folder")
         name = proj.get("packageName") or proj.get("package_name") or ""
-        if folder and (root / folder).is_dir():
+        found = join_local(root, folder) if isinstance(folder, str) and folder else None
+        if found is not None and found.is_dir():
             members.append({
                 "path": Path(folder).as_posix(),
                 "package_name": name,
@@ -419,7 +425,10 @@ def _discover_go_work(root: Path) -> list[dict]:
     for entry in _read_go_work_use(gw):
         # Entries are paths relative to root (typically `./pkg/foo`)
         rel = entry.lstrip("./").rstrip("/") or "."
-        candidate = (root / rel).resolve()
+        candidate = join_local(root, rel)
+        if candidate is None:
+            continue
+        candidate = candidate.resolve()
         if not candidate.is_dir():
             continue
         try:
