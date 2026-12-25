@@ -586,6 +586,7 @@ def index_file(
     # Eligibility: the walk's own per-file filter, so a manual call or the
     # PostToolUse hook cannot add a file the next full index prunes (#351 for
     # secrets, L-142 for everything else). See _walk_refusal.
+    github_writes = store.github_writes(owner, name)  # before the index and the file are read
     base_index = store.load_index(owner, name)  # always load base
     if base_index is None:
         return {"success": False, "error": f"Failed to load index for {owner}/{name}"}
@@ -746,6 +747,7 @@ def index_file(
             context_metadata=ctx_metadata,
             file_hashes={rel_path: file_hash},
             file_mtimes={rel_path: file_mtime},
+            github_writes=github_writes,
         )
         from .index_folder import _store_parse_failures
 

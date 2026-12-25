@@ -782,6 +782,11 @@ _HINTS = {
         "Run index_folder on the folder, then ask again."
     ),
     "file_limit": "The folder has more files than max_folder_files, and that run reads no more: raise it first.",
+    "clone_not_recorded": (
+        "This index was made from GitHub and then updated by index_folder on a clone, by a version that did not "
+        "record where the clone is, so nothing can be compared. Run index_folder on the clone, then ask again. "
+        "If the clone is gone, clone the repository again first."
+    ),
     "source_root_missing": "Put the folder back, or run index_folder where the code is now.",
     "then": "After that call, run each call under `then`, in order: they bring back indexed folders it drops.",
     "folder_gone": "An indexed folder is gone. Put it back, or run index_folder on its project's root folder.",
@@ -789,8 +794,8 @@ _HINTS = {
     "too_large": "Raise max_file_size and run index_folder, or add the file to .gitignore.",
     "unreadable": "Make the file readable, or add it to .gitignore.",
     "text_missing": (
-        "The index lost its copy of the file's text. Run index_folder with incremental: false, or "
-        "index_repo with incremental: false for a repository indexed from GitHub. Two files whose names differ only by letter "
+        "The index has no copy of the file's text. Run index_folder with incremental: false. With no folder (an index "
+        "made from GitHub, a starter pack), clone the repository and run index_folder on the clone. Two files whose names differ only by letter "
         "case share one copy on a disk that ignores case, so only one of them can be answered for there."
     ),
     "parse_failed": "Fix the file's syntax, or add it to .gitignore.",
@@ -1001,6 +1006,13 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
                 return _not_current(
                     "withheld", hint=_HINTS["text_missing"], **_listed([(rel, "text_missing") for rel in lost])
                 )
+            # ⚠⚠ Judged by content: `index_repo` stores no file time and an empty
+            # coverage record, in any version; `index_folder` stores both. Before
+            # 1.108.563 it left the folder out, so this is a clone's index that
+            # reads as GitHub's own. After the text: a starter pack looks the same,
+            # has no text, and its user has no clone.
+            if getattr(index, "file_mtimes", None) or getattr(index, "coverage", None):
+                return _not_current("github_text", unchecked="clone_not_recorded")
             return {"current": True, "basis": "no_source_root"}
         if not os.path.isdir(source_root):
             # Moved, deleted or not mounted: the code is somewhere, and nobody
@@ -1012,7 +1024,9 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
         # until `index_folder` has read every such file from the folder.
         github = getattr(index, "file_blob_shas", None)
         if github:
-            out = _not_current("github_text", source_root, stale_files=len(github))
+            # The project's root, whose one run reads them all, and `then` the
+            # folders that run drops.
+            out = _not_current("github_text", **_to_index(index, source_root, ()), stale_files=len(github))
             if (getattr(index, "file_cap_status", None) or {}).get("truncated"):
                 out["hint"] += " " + _HINTS["file_limit"]
             return out

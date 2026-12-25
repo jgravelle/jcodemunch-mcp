@@ -10,7 +10,7 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from .. import config as _config
 from ..parser.symbols import Symbol
@@ -1703,6 +1703,7 @@ class IndexStore:
         file_cap_status: Optional[dict] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        github_writes: Any = ...,
     ) -> Optional[CodeIndex]:
         """Incrementally update via SQLite backend."""
         # Compute file_languages for changed/new files using existing logic.
@@ -1727,6 +1728,7 @@ class IndexStore:
             file_cap_status=file_cap_status,
             prune_embeddings=prune_embeddings,
             publication_stats=publication_stats,
+            github_writes=github_writes,
         )
 
     def save_branch_delta(self, owner: str, name: str, branch: str, **kwargs) -> None:

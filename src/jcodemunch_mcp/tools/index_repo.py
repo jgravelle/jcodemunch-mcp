@@ -442,8 +442,12 @@ async def index_repo(
         def _say_folder(result: dict, held: str, from_github) -> dict:
             """Say which folder the index is of now, or that it lost one."""
             if held:
+                # The root's run drops an indexed folder its walk skips.
+                below = [os.path.normpath(os.path.join(held, r)) for r in roots if r]
+                nested = [path for path in below if os.path.isdir(path)]
+                then = f", and then index_folder on {', '.join(nested)}," if nested else ""
                 said = f"{owner}/{repo} is also the index of a folder on disk ({held}): it stays recorded, and " + (
-                    f"index_repo wrote files of the index from GitHub, so run index_folder(path='{held}') before "
+                    f"index_repo wrote files of the index from GitHub, so run index_folder(path='{held}'){then} before "
                     "you use the delete, rename, edit and dead-code checks."
                     if from_github
                     else "the delete, rename, edit and dead-code checks compare the index with it."
@@ -615,9 +619,11 @@ async def index_repo(
                 )
             )
 
-            # Only record blob SHAs for files we successfully fetched
-            # (failed fetches keep their old SHA so they're retried next run)
-            incr_blob_shas = {p: blob_shas[p] for p in current_files if p in blob_shas}
+            # A file not read gets a value no blob has, so the next run that finds
+            # another tree on GitHub asks for it again.
+            # ⚠⚠ Every row this save writes is marked, read or not: an unmarked
+            # one says `index_folder` read it from the folder.
+            incr_blob_shas = {p: blob_shas[p] if p in current_files else "unknown" for p in files_to_parse}
             updated = store.incremental_save(
                 owner=owner, name=repo,
                 changed_files=changed, new_files=new, deleted_files=deleted,

@@ -16,7 +16,7 @@ import uuid
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Callable, NamedTuple, Optional, cast
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 
 from ..parser.imports import written_imports
 from ..parser.symbols import Symbol
@@ -2322,6 +2322,9 @@ class SQLiteIndexStore:
                 folder = recorded.get("source_root") or ""
                 index.source_root = folder if folder and os.path.isdir(folder) else ""
                 index.git_root = (recorded.get("git_root") or "") if index.source_root else ""
+                # The folders indexed below it: the check names their runs too.
+                nested = [r for r in _safe_json_load_list(recorded.get("source_roots") or "[]") if r]
+                index.source_roots = ["", *nested] if nested and index.source_root else []
                 index.racket_config_digest = _racket_config_digest_for(index.source_root, index.languages)
                 index.racket_reader_generation = _racket_reader_generation_for(index.source_root, index.languages)
             conn.execute("DELETE FROM symbols")
@@ -2927,6 +2930,7 @@ class SQLiteIndexStore:
         file_cap_status: Optional[dict] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        github_writes: Any = ...,
     ) -> Optional["CodeIndex"]:
         """Incrementally update an existing index (delta write).
 
@@ -2937,6 +2941,7 @@ class SQLiteIndexStore:
 
         ``prune_embeddings`` grants snapshot cleanup only when the caller has
         established complete full-root coverage before this publication.
+        ``github_writes``: as for :meth:`save_index`; left out, it is not compared.
         """
         if publication_stats is not None:
             publication_stats["embeddings_reclaimed"] = 0
@@ -2963,7 +2968,7 @@ class SQLiteIndexStore:
                 new_symbols, raw_files, languages, git_head, file_summaries,
                 file_languages, imports, context_metadata, file_blob_shas,
                 file_hashes, file_mtimes, package_names, file_cap_status,
-                prune_embeddings, publication_stats,
+                prune_embeddings, publication_stats, github_writes,
             )
         _evict_result_cache(owner, name)
         return saved
@@ -3237,6 +3242,7 @@ class SQLiteIndexStore:
         file_cap_status: Optional[dict] = None,
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
+        github_writes: Any = ...,
     ) -> Optional["CodeIndex"]:
         """Inner body of incremental_save; runs under the indexwrite lock."""
         db_path = self._db_path(owner, name)
@@ -3297,6 +3303,14 @@ class SQLiteIndexStore:
                     context_metadata = {**context_metadata, **carried}
 
             _bump_content_generation(conn)
+
+            from_github = file_blob_shas is not None
+            if not from_github and github_writes is not ...:
+                written = conn.execute("SELECT value FROM meta WHERE key = ?", (_GITHUB_WRITES,)).fetchone()
+                if (written[0] if written is not None else None) != github_writes:
+                    # ⚠⚠ `index_repo` saved during this run, and may have put
+                    # symbols of its own beside those this save writes.
+                    file_blob_shas = dict.fromkeys([*changed_files, *new_files], "unknown")
 
             # The stored BM25 statistics describe the symbols as they were;
             # cleared in this transaction, refilled by the next search (#1343).
@@ -3365,7 +3379,7 @@ class SQLiteIndexStore:
                 )
 
             # Update meta
-            if file_blob_shas is not None:
+            if from_github:
                 conn.execute(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (_GITHUB_WRITES, uuid.uuid4().hex)
                 )
@@ -3559,7 +3573,8 @@ class SQLiteIndexStore:
         finally:
             conn.close()
 
-        old_hashes = {r["path"]: r["hash"] for r in rows if r["hash"]}
+        # A file `index_repo` marked is a row to compare or drop, hash or not.
+        old_hashes = {r["path"]: r["hash"] for r in rows if r["hash"] or r["blob_sha"]}
         old_mtimes = {r["path"]: r["mtime_ns"] for r in rows if r["mtime_ns"] is not None}
         # ⚠⚠ `index_repo` wrote these: neither their time nor their symbols are
         # shown to be the folder's, and the safety checks refuse while one is

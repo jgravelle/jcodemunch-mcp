@@ -3776,6 +3776,7 @@ def index_folder(
                         # the incremental path isn't stale until a full reindex (W7).
                         package_names=_extract_package_names(str(folder_path)),
                         publication_stats=_publication_stats,
+                        github_writes=_github_writes,
                     )
                     _store_parse_failures(
                         store, owner, repo_name, files_to_parse, _fast_parse_failed, deleted_files,
@@ -4907,6 +4908,7 @@ def index_folder(
                     # when a raised cap now clears it) (#366); a path list
                     # keeps the stored one.
                     file_cap_status=_cap_status_to_save(_cap_status, paths, existing_index),
+                    github_writes=_github_writes,
                     prune_embeddings=(
                         paths is None and not walk_prefix and not _empty_discovery
                         and _publication_coverage is not None

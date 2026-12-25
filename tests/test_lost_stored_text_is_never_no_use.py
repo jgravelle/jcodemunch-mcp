@@ -343,8 +343,8 @@ def test_a_github_file_whose_twin_is_deleted_upstream_is_not_read_as_no_use(tmp_
         assert live["current"] is not lost
         if lost:
             assert live["files"] == [{"file": use, "reason": "text_missing"}]
-            assert "index_repo with incremental: false" in live["hint"]
-    # What the hint says to run gives the whole answer back.
+            assert "clone the repository and run index_folder on the clone" in live["hint"]
+    # A full run writes every file's text again.
     run(files, incremental=False)
     assert answer() == ({"current": True, "basis": "no_source_root"}, "internal_uses_blocking")
 
@@ -420,13 +420,17 @@ def test_only_the_row_whose_text_is_there_keeps_its_hash(tmp_path, monkeypatch):
     assert s._shares_copies(content) is (tmp_path / "CONTENT").exists()
 
 
-def test_a_whole_github_index_still_answers_safe(tmp_path):
-    src, repo, store = _project(tmp_path, {"util.py": UTIL, "a/x.py": "x = 1\n", "b/x.py": "", "a/A.py": "q = 1\n"})
-    for db in (tmp_path / "store").rglob("*.db"):
-        with sqlite3.connect(db) as con:
-            con.execute("UPDATE meta SET value = '' WHERE key = 'source_root'")
-        con.close()
-    _cache_clear()
+def test_an_empty_file_is_not_missing_text(tmp_path):
+    _src, repo, store = _project(tmp_path, {"util.py": UTIL, "b/x.py": ""})
+    assert "b/x.py" in IndexStore(base_path=store).load_index(*repo.split("/", 1)).source_files
+    assert ror.live_tree_check(repo, store) == {"current": True}
+    assert _tool_answer("check_delete_safe", repo, store) == "safe_to_delete"
+
+
+def test_a_whole_github_index_still_answers_safe(tmp_path, monkeypatch):
+    """Made by `index_repo`: a folder's index with its folder blanked is a clone's, and refused."""
+    repo, store = "o/r", str(tmp_path / "store")
+    _github(monkeypatch, store, {})({"util.py": UTIL, "a/x.py": "x = 1\n", "b/x.py": "", "a/A.py": "q = 1\n"})
     assert ror.live_tree_check(repo, store) == {"current": True, "basis": "no_source_root"}
     assert _tool_answer("check_delete_safe", repo, store) == "safe_to_delete"
 

@@ -10,6 +10,7 @@ and running `index_folder` is what the documentation tells a user to do.
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 
 import pytest
@@ -263,6 +264,121 @@ def test_a_folder_is_never_moved(clone):
     assert s.record_folder("no", "such", str(src), str(src)) is False
 
 
+def _without_its_folder(tmp_path):
+    """As 1.108.562 left it: `index_folder` on the clone recorded no folder."""
+    for db in (tmp_path / "store").rglob("*.db"):
+        with sqlite3.connect(db) as con:
+            con.execute("UPDATE meta SET value = '' WHERE key IN ('source_root', 'git_root', 'source_roots')")
+        con.close()
+    _cache_clear()
+
+
+@pytest.mark.parametrize("left", ["times", "coverage", "both"])
+def test_a_clones_index_without_a_folder_is_refused(clone, tmp_path, left):
+    """An earlier version ran `index_folder` on the clone and left the folder
+    out, so the index passed for GitHub's own and nothing was compared. A clone
+    that matched GitHub left a coverage record and no time."""
+    src, store = clone
+    assert _index(src, store)["success"]
+    _without_its_folder(tmp_path)
+    for db in (tmp_path / "store").rglob("*.db"):
+        with sqlite3.connect(db) as con:
+            if left == "coverage":
+                con.execute("UPDATE files SET mtime_ns = NULL")
+            if left == "times":
+                con.execute("UPDATE meta SET value = '{}' WHERE key = 'coverage'")
+        con.close()
+    _write(src, {"pkg/a.py": CALLER})
+    _cache_clear()
+    live = ror.live_tree_check("o/r", store)
+    assert live["current"] is False and live["reason"] == "github_text", live
+    assert "Run index_folder on the clone" in live["hint"] and "call" not in live
+    for tool, safe in SAFE.items():
+        if tool != "check_edit_safe":
+            assert not safe(_tool_answer(tool, "o/r", store)), tool
+    assert check_edit_safe("o/r", "helper", storage_path=store)["confidence"] <= UNPROVEN_CEILING
+    assert _index(src, store)["success"]
+    assert _held(store).source_root == str(src.resolve())
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["clean", "edited"])
+def test_a_starter_pack_gets_a_hint_its_user_can_follow(clone, tmp_path, edited):
+    """A pack is a clone's index, shipped with its folder blank and no stored
+    text. The hint sends its user to a clone, and one default run there takes
+    the pack over and sees a use that only the clone has."""
+    src, store = clone
+    assert _index(src, store)["success"]
+    _without_its_folder(tmp_path)
+    text = IndexStore(base_path=store)._sqlite._content_dir("o", "r")
+    assert text.is_dir()
+    shutil.rmtree(text)
+    _cache_clear()
+    assert _held(store).file_mtimes and _held(store).coverage
+    live = ror.live_tree_check("o/r", store)
+    assert live["current"] is False and live["reason"] == "withheld" and "call" not in live, live
+    assert "a starter pack), clone the repository and run index_folder on the clone" in live["hint"]
+    assert "index_repo" not in live["hint"]
+    for tool, safe in SAFE.items():
+        if tool != "check_edit_safe":
+            assert not safe(_tool_answer(tool, "o/r", store)), tool
+    assert check_edit_safe("o/r", "helper", storage_path=store)["confidence"] <= UNPROVEN_CEILING
+    mine = tmp_path / "mine"
+    _git(tmp_path, "clone", "-q", str(src), str(mine))
+    _git(mine, "remote", "set-url", "origin", "https://github.com/o/r.git")
+    if edited:
+        _write(mine, {"pkg/a.py": CALLER})
+    assert _index(mine, store)["success"]
+    assert _held(store).source_root == str(mine.resolve())
+    live = ror.live_tree_check("o/r", store)
+    assert live["current"] is True, live
+    if not edited:
+        assert _tool_answer("check_delete_safe", "o/r", store) == "safe_to_delete"
+        _write(mine, {"pkg/a.py": CALLER})
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("unchecked", ["text_missing", "clone_not_recorded"])
+def test_no_hint_sends_a_user_without_a_folder_to_index_repo(unchecked):
+    hint = ror._HINTS[unchecked]
+    assert "on the clone" in hint and "index_repo" not in hint
+
+
+def test_githubs_own_index_answers_as_before(clone, tmp_path, monkeypatch):
+    """However `index_repo` ran, it stores no time and no coverage record."""
+    _src, store = clone
+    more = {**FILES, "z.py": "z = 2\n", "new.py": "n = 1\n"}
+    for files, options in ((FILES, {}), (more, {}), (FILES, {"incremental": False}), (more, {})):
+        _github(monkeypatch, store, {})(files, **options)
+        held = _held(store)
+        assert not held.file_mtimes and not held.coverage and not held.source_root
+        assert ror.live_tree_check("o/r", store) == {"current": True, "basis": "no_source_root"}
+        assert _tool_answer("check_delete_safe", "o/r", store) == "safe_to_delete"
+
+
+def test_the_index_is_githubs_again_after_a_full_index_repo(clone, tmp_path, monkeypatch):
+    """A full run writes every row from GitHub, so nothing of the clone is left."""
+    src, store = clone
+    assert _index(src, store)["success"]
+    _without_its_folder(tmp_path)
+    assert ror.live_tree_check("o/r", store)["current"] is False
+    _github(monkeypatch, store, {})(FILES, incremental=False)
+    assert ror.live_tree_check("o/r", store) == {"current": True, "basis": "no_source_root"}
+
+
+def test_a_clone_with_other_line_endings_needs_one_run_after_each_index_repo(clone, monkeypatch):
+    """Every file differs from GitHub's text then (a Windows checkout)."""
+    src, store = clone
+    for name, text in FILES.items():
+        (src / name).write_bytes(text.replace("\n", "\r\n").encode())
+    for _ in range(2):
+        assert _index(src, store)["success"]
+        assert ror.live_tree_check("o/r", store) == {"current": True}
+        _github(monkeypatch, store, {})(FILES)
+        assert set(_held(store).file_blob_shas) == set(FILES)
+        _cleared(src, store)
+
+
 def _older_parser(tmp_path):
     for db in (tmp_path / "store").rglob("*.db"):
         with sqlite3.connect(db) as con:
@@ -426,6 +542,133 @@ def test_index_repo_saving_during_an_index_folder_run(clone, monkeypatch, when, 
         _cleared(src, store)
     _no_tool_certifies(store)
     _index(src, store)
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("route", ["index_folder", "paths", "event", "index_file"])
+def test_a_new_file_index_repo_adds_during_the_run_is_not_mixed(clone, monkeypatch, route):
+    """Both add `n.py`: the save wrote the folder's function beside GitHub's."""
+    src, store = clone
+    assert _index(src, store)["success"]
+    _write(src, {"n.py": "def mine():\n    return 1\n"})
+    real, ran = IndexStore.incremental_save, []
+
+    def save(self, **kwargs):
+        if not ran:
+            ran.append(True)
+            _github(monkeypatch, store, {})({**FILES, "n.py": "def theirs():\n    return 1\n"})
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(IndexStore, "incremental_save", save)
+    new = str(src / "n.py")
+    if route == "index_file":
+        assert index_file(new, use_ai_summaries=False, storage_path=store)["success"]
+    else:
+        more = {"index_folder": {}, "paths": {"paths": [new]}, "event": {"changed_paths": [("added", new, "")]}}[route]
+        assert _index(src, store, **more)["success"]
+    assert ran and "n.py" in _held(store).file_blob_shas
+    _cleared(src, store)
+    assert [s["name"] for s in _held(store).symbols if s["file"] == "n.py"] == ["mine"]
+
+
+USE = CALLER.replace("from util", "from pkg.util")
+
+
+@pytest.mark.parametrize("unread", [{"z.py"}, {"z.py", "pkg/a.py"}], ids=["one", "every_changed"])
+def test_a_file_index_repo_could_not_read_keeps_its_mark(clone, monkeypatch, unread):
+    """Its row lost the symbols and imports and kept a hash that matched the disk."""
+    import asyncio
+    import importlib
+
+    src, store = clone
+    assert _index(src, store)["success"]
+    second = {**FILES, "z.py": USE}
+    _github(monkeypatch, store, {})(second)
+    _write(src, {"z.py": USE})
+    upstream = {}
+    run = _github(monkeypatch, store, upstream)
+    module = importlib.import_module("jcodemunch_mcp.tools.index_repo")
+    real = module.fetch_file_content
+
+    async def fetch(owner, repo, path, token=None):
+        if path in unread:
+            raise RuntimeError("not read")
+        return await real(owner, repo, path, token)
+
+    monkeypatch.setattr(module, "fetch_file_content", fetch)
+    third = {**second, "z.py": USE + "# 3\n", "pkg/a.py": "a = 3\n"}
+    upstream.update(third)
+    asyncio.run(module.index_repo("o/r", use_ai_summaries=False, storage_path=store))
+    assert unread <= set(_held(store).file_blob_shas)
+    # The next run over another tree asks for them again.
+    asked = []
+
+    async def ask(owner, repo, path, token=None):
+        asked.append(path)
+        return await fetch(owner, repo, path, token)
+
+    monkeypatch.setattr(module, "fetch_file_content", ask)
+    upstream["new.py"] = "n = 1\n"
+    asyncio.run(module.index_repo("o/r", use_ai_summaries=False, storage_path=store))
+    assert unread <= set(asked)
+    _cleared(src, store)
+    assert "helper" in str(_held(store).imports["z.py"])
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("on_disk", ["edited", "deleted"])
+def test_a_folders_own_file_index_repo_could_not_read_is_cleared(clone, monkeypatch, on_disk):
+    """New to `index_repo`, so its row got a mark and no hash. The named run
+    never dropped a deleted one, and kept the old function beside the new."""
+    import importlib
+
+    src, store = clone
+    upstream = {**FILES, "pkg/a.py": "def old():\n    return 1\n"}
+    for name, text in upstream.items():
+        (src / name).write_bytes(text.encode())  # as GitHub has it, on Windows too
+    assert _index(src, store)["success"]
+    _github(monkeypatch, store, {})({**upstream, "z.py": "z = 5\n"})
+    if on_disk == "edited":
+        _write(src, {"pkg/a.py": "def new():\n    return 1\n"})
+    else:
+        (src / "pkg/a.py").unlink()
+    module = importlib.import_module("jcodemunch_mcp.tools.index_repo")
+    run = _github(monkeypatch, store, upstream)
+    real = module.fetch_file_content
+
+    async def fetch(owner, repo, path, token=None):
+        if path == "pkg/a.py":
+            raise RuntimeError("not read")
+        return await real(owner, repo, path, token)
+
+    monkeypatch.setattr(module, "fetch_file_content", fetch)
+    run({**upstream, "z.py": "z = 6\n"})
+    with IndexStore(base_path=store)._sqlite._connect(next((src.parent / "store").glob("o-r*.db"))) as con:
+        row = con.execute("SELECT hash, blob_sha FROM files WHERE path = 'pkg/a.py'").fetchone()
+    con.close()
+    assert tuple(row) == ("", "unknown")
+    _cleared(src, store)
+    held = [s["name"] for s in _held(store).symbols if s["file"] == "pkg/a.py"]
+    assert held == (["new"] if on_disk == "edited" else [])
+
+
+@pytest.mark.parametrize("options", [{}, {"incremental": False}], ids=["plain", "full"])
+def test_a_folder_the_named_run_drops_is_named_too(clone, monkeypatch, options):
+    """The root's walk skips `build`, so its run drops `build/app`, use and all."""
+    src, store = clone
+    _write(src, {"build/app/x.py": USE})
+    for folder in (src, src / "build" / "app"):
+        assert _index(folder, store)["success"]
+    said = _reply(monkeypatch, store, {**FILES, "z.py": "z = 9\n"}, **options)
+    assert f"and then index_folder on {src / 'build' / 'app'}," in " ".join(said["warnings"])
+    live = _refuses(src, store)
+    assert [step["args"]["path"] for step in live["then"]] == [str((src / "build" / "app").resolve())]
+    for step in (live, *live["then"]):
+        assert step["call"] == "index_folder"
+        assert index_folder(use_ai_summaries=False, storage_path=store, **step["args"])["success"]
+    _cache_clear()
+    assert ror.live_tree_check("o/r", store)["current"] is True
+    assert "build/app/x.py" in _held(store).source_files
     _no_tool_certifies(store)
 
 
