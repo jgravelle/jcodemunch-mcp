@@ -28,6 +28,8 @@ from tests.test_live_tree_check_asks_about_every_file import _commit, _git, _wri
 from tests.test_lost_stored_text_is_never_no_use import SAFE, _github
 from tests.test_safety_checks_see_live_code import _tool_answer
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 UTIL = "def helper():\n    return 42\n"
 CALLER = "from util import helper\n\ncompute = 7\n\n\ndef go():\n    return helper()\n"
 FILES = {"pkg/util.py": UTIL, "pkg/a.py": "a = 1\n", "z.py": "z = 1\n"}
@@ -224,6 +226,7 @@ def test_a_rebuild_that_stops_leaves_nothing_certified(clone, monkeypatch):
     _no_tool_certifies(store)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_folder_that_can_not_be_recorded_stops_the_run(clone, monkeypatch):
     """Nothing else is written over an index that would stay without a folder."""
     src, store = clone
@@ -501,6 +504,7 @@ def test_an_index_only_index_folder_made_never_sees_this(clone, monkeypatch):
 @pytest.mark.parametrize("when", ["compared", "before_save", "saved"])
 @pytest.mark.parametrize("first", ["folder_index", "github_index"])
 @pytest.mark.parametrize("edited", [True, False], ids=["with_an_edit", "nothing_new"])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_index_repo_saving_during_an_index_folder_run(clone, monkeypatch, when, first, edited):
     """`index_folder` found `a.py` unchanged, `index_repo` put GitHub's text of
     the same size there, and `index_folder` gave that row the folder's time."""
@@ -546,6 +550,7 @@ def test_index_repo_saving_during_an_index_folder_run(clone, monkeypatch, when, 
 
 
 @pytest.mark.parametrize("route", ["index_folder", "paths", "event", "index_file"])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_new_file_index_repo_adds_during_the_run_is_not_mixed(clone, monkeypatch, route):
     """Both add `n.py`: the save wrote the folder's function beside GitHub's."""
     src, store = clone
@@ -678,6 +683,7 @@ def test_a_folder_the_named_run_drops_is_named_too(clone, monkeypatch, options):
     _no_tool_certifies(store)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_the_count_of_index_repo_saves_outlives_an_index_folder_run(clone, index_repo):
     """Two `index_folder` runs can overlap with one `index_repo`: the first to
     save must not take away what tells the second."""
@@ -735,6 +741,7 @@ def test_a_same_size_difference_from_github_is_seen(clone, index_repo, tmp_path,
 
 
 @pytest.mark.parametrize("github_index_first", [True, False])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_folder_recorded_during_the_download_is_kept(clone, monkeypatch, github_index_first):
     import asyncio
     import importlib

@@ -13,6 +13,7 @@ Section 1d holds the other direction: trees that must stay current.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -36,6 +37,8 @@ from jcodemunch_mcp.tools.find_dead_code import find_dead_code
 from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 UTIL = "def helper():\n    return 42\n"
 CALLER = "from util import helper\n\ncompute = 7\nprint(helper())\n"
@@ -94,10 +97,10 @@ def _set_head(tmp_path, value: str) -> None:
 
 
 def _index_was_built_earlier(tmp_path) -> None:
-    """Move the index's time back 5 s, so a file written now is newer than it.
+    """Move the index's times back 5 s, so a file written now is newer than them.
 
-    `indexed_at` counts whole seconds. Waiting for the next one gives the same
-    order and costs a second each time.
+    Also on a disk that keeps whole seconds, where the two could be equal.
+    Waiting a second gives the same order and costs one each time.
     """
     n = 0
     for db in (tmp_path / "store").rglob("*.db"):
@@ -105,6 +108,10 @@ def _index_was_built_earlier(tmp_path) -> None:
         (was,) = con.execute("SELECT value FROM meta WHERE key = 'indexed_at'").fetchone()
         earlier = (datetime.fromisoformat(was) - timedelta(seconds=5)).isoformat()
         n += con.execute("UPDATE meta SET value = ? WHERE key = 'indexed_at'", (earlier,)).rowcount
+        (coverage,) = con.execute("SELECT value FROM meta WHERE key = 'coverage'").fetchone()
+        coverage = json.loads(coverage)
+        coverage["walked_at"] = {k: ns - 5 * 10**9 for k, ns in coverage["walked_at"].items()}
+        con.execute("UPDATE meta SET value = ? WHERE key = 'coverage'", (json.dumps(coverage),))
         con.commit()
         con.close()
     assert n, "no indexed_at row to move back"
@@ -1227,6 +1234,7 @@ def test_an_index_whose_text_was_not_stored_is_not_current(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("then", ["live", "index_folder"])
 @pytest.mark.parametrize("change", ["edit", "delete", "branch"])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_save_that_stops_half_way_and_is_reverted_is_read_again(tmp_path, monkeypatch, change, then):
     """Neither order of rows and text survives this alone. Rows first: the new
     hash over the old text. Text first: back on the old content, its hash
@@ -1262,6 +1270,7 @@ def test_a_save_that_stops_half_way_and_is_reverted_is_read_again(tmp_path, monk
     assert check_delete_safe(repo, "onlyjs", storage_path=store)["verdict"] == "internal_uses_blocking"
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_save_that_finished_is_not_read_again(tmp_path):
     """Asked of the database: the copy in memory never lost the hashes."""
     from jcodemunch_mcp.storage import IndexStore
@@ -1287,6 +1296,7 @@ def test_a_save_that_finished_is_not_read_again(tmp_path):
 
 
 @pytest.mark.parametrize("route", ["incremental", "full"])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_an_index_loaded_during_a_save_is_loaded_again_after_it(tmp_path, monkeypatch, route):
     """Another process that loads between the blank rows and the real ones held
     the blank ones for good: past 50 files its check answered `too_many_files`
@@ -1325,6 +1335,7 @@ def test_an_index_loaded_during_a_save_is_loaded_again_after_it(tmp_path, monkey
 
 
 @pytest.mark.parametrize("route", ["incremental", "full"])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_save_leaves_its_own_copy_good(tmp_path, route):
     """The blank rows' mark must not outlive the save: the process that saved
     would read the whole index again after the next touch of the file."""

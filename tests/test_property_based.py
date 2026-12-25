@@ -16,11 +16,14 @@ import string
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.storage import IndexStore
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 # ---------------------------------------------------------------------------

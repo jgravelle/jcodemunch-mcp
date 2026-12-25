@@ -606,9 +606,13 @@ async def test_registration_race_updates_persisted_symbols(tmp_path, monkeypatch
             rename_against_scan_collision((child / "new"), root / "moved")
             moved = await wait_for_symbol("live_after", "moved/deep/late.py")
             assert ("live_after", "child/new/deep/late.py") not in moved
+            replaced = root / "moved" / "deep" / "late.py"
+            stamp = replaced.stat().st_mtime + 2.0
             rename_against_scan_collision((root / "moved"), tmp_path / "moved_out")
-            (root / "moved" / "deep").mkdir(parents=True)
-            (root / "moved" / "deep" / "late.py").write_text("def replaced_live(): pass\n")
+            replaced.parent.mkdir(parents=True)
+            replaced.write_text("def replaced_live(): pass\n")
+            # A later whole second than the file it replaces: see the helper above.
+            os.utime(replaced, (max(time.time(), stamp),) * 2)
             await wait_for_symbol("replaced_live", "moved/deep/late.py")
             shutil.rmtree(root / "moved")
             await wait_for_symbol("replaced_live", "moved/deep/late.py", present=False)
