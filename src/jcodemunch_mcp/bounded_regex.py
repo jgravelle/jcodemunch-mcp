@@ -37,11 +37,12 @@ except ImportError:  # Python 3.10
 logger = logging.getLogger(__name__)
 
 #: Steps one text may take at worst and still be searched in this process.
-#: Measured at 10 to 40 ns a step, so well under a second.
-_INLINE_STEPS = 2e7
+#: Measured at 10 to 130 ns a step, so 1.3 seconds at worst and mostly far less.
+_INLINE_STEPS = 1e7
 #: Steps between two looks at the clock.
 _CLOCK_STEPS = 1e6
 _CHUNK = 256
+_HOPELESS = 1e12
 #: A longer pattern goes to the child without being costed: that takes time too.
 _MAX_COSTED = 1000
 #: How long after its time a child that did not end itself is stopped from here.
@@ -278,8 +279,8 @@ class _Cost:
             own_ways, own_steps = self.token(*tokens[i], follow_here)
             steps = own_steps + own_ways * steps
             ways *= own_ways
-            if math.isinf(ways) or math.isinf(steps):
-                return math.inf, math.inf
+            if ways > _HOPELESS or steps > _HOPELESS:
+                return math.inf, math.inf  # it goes to the child; the rest need not be costed
         return ways, steps
 
     def token(self, op, arg, follow) -> tuple[float, float]:

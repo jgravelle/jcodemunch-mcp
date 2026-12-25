@@ -124,13 +124,39 @@ def test_without_that_name_the_path_must_still_lead_to_the_file(package, tmp_pat
     assert got["skipped"] == {"changed_during_copy": 1} and "module.py" not in _copied(tmp_path / "out")
 
 
-def test_a_file_that_is_a_link_by_now_is_named_as_changed(package, tmp_path, monkeypatch):
-    """What POSIX answers when `O_NOFOLLOW` meets a link."""
+@pytest.mark.parametrize("answer", ["disk", "link"])
+def test_a_name_in_other_letters_or_of_a_linked_copy_is_still_the_package(package, tmp_path, monkeypatch, answer):
+    """macOS: `realpath` keeps the letters it was given and the open file has the
+    disk's; a file with two names can answer with the one outside the package."""
+    (tmp_path / "cache").mkdir()
+    os.link(package / "module.py", tmp_path / "cache" / "module.py")
+    inside = str(package).upper() if answer == "disk" else str(tmp_path / "cache")
+    if answer == "disk":
+        # `is_relative_to` ignores letters on Windows and `below_on_disk` needs a
+        # disk that does: the comparison is made strict and the disk's answer given.
+        strict = type(package)
+        real_check = strict.is_relative_to
+        monkeypatch.setattr(strict, "is_relative_to", lambda self, other: str(self).startswith(str(other)) and real_check(self, other))
+        monkeypatch.setattr(
+            index_dependency, "below_on_disk",
+            lambda path, root: os.path.relpath(path, inside) if path.startswith(inside) and root == os.path.realpath(package) else None,
+        )
+    names = iter(["module.py", "other.py"])
+    monkeypatch.setattr(index_dependency, "_opened_name", lambda _fd: os.path.join(inside, next(names)))
+    if answer == "link":
+        os.link(package / "other.py", tmp_path / "cache" / "other.py")
+    got = index_dependency._copy_snapshot(package, tmp_path / "out", 10)
+    assert (got["files_copied"], got["skipped"]) == (2, {})
+
+
+@pytest.mark.parametrize("code", [errno.ELOOP, errno.ENOENT])
+def test_a_file_that_is_a_link_or_gone_by_now_is_named_as_changed(package, tmp_path, monkeypatch, code):
+    """ELOOP is what POSIX answers when `O_NOFOLLOW` meets a link."""
     victim, real = package / "module.py", os.open
 
     def opening(path, *args, **kwargs):
         if Path(path) == victim:
-            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+            raise OSError(code, os.strerror(code))
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(index_dependency.os, "open", opening)

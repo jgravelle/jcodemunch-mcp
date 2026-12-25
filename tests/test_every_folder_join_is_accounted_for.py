@@ -77,6 +77,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
         "tools/index_repo.py::_say_folder",
     ),
     "A name the file system gave: a listing, a walk, or a path already under the folder.": (
+        "tools/index_dependency.py::_copy_checked",
         "cli/storage_report.py::_walk_bytes",
         "parser/context/_route_utils.py::iter_source_files",
         "parser/context/decorator_routes.py::_find_nestjs_controller",

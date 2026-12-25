@@ -37,6 +37,7 @@ from ..security import (
 from ..storage import IndexStore
 from .index_folder import index_folder
 from ._utils import resolve_repo
+from ..path_prefix import below_on_disk
 
 logger = logging.getLogger(__name__)
 
@@ -500,7 +501,18 @@ def _copy_checked(src_file: Path, dest_file: Path, src_root: Path, max_size: int
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with open(os.open(src_file, flags), "rb") as source:
         opened = os.fstat(source.fileno())
-        real = Path(_opened_name(source.fileno()) or os.path.realpath(src_file))
+        named = _opened_name(source.fileno())
+        real = Path(named or os.path.realpath(src_file))
+        if not real.is_relative_to(src_root):
+            # macOS: `src_root` has the letters it was asked with, the open file
+            # those on the disk.
+            below = below_on_disk(str(real), str(src_root))
+            if below is not None:
+                real = src_root / below
+            elif named and opened.st_nlink > 1:
+                # A file with several names, and the system may give any of them:
+                # package managers link one stored copy into every project.
+                real = Path(os.path.realpath(src_file))
         if (
             not stat.S_ISREG(opened.st_mode)
             or not real.is_relative_to(src_root)
@@ -595,7 +607,8 @@ def _copy_snapshot(
                     continue
             except OSError as error:
                 logger.debug("snapshot copy failed for %s", src_file, exc_info=True)
-                if error.errno == errno.ELOOP:  # it is a link now, which `O_NOFOLLOW` refuses
+                # It is a link now, which `O_NOFOLLOW` refuses, or it is gone.
+                if error.errno in (errno.ELOOP, errno.ENOENT) and dest_file.parent.is_dir():
                     skipped["changed_during_copy"] = skipped.get("changed_during_copy", 0) + 1
                 continue
             files_copied += 1
