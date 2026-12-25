@@ -31,6 +31,18 @@ def _persisted_symbols(database):
             time.sleep(0.05)
 
 
+def _use_backend(monkeypatch, polling):
+    """Pick the watcher backend, and poll five times a second where that is safe.
+
+    The shipped interval is 1000 ms, which these tests only wait out; nothing
+    here asserts it. Windows keeps it: every poll opens the tree's directories,
+    and a rename or delete that meets an open one fails there.
+    """
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "true" if polling else "false")
+    if polling and os.name != "nt":
+        monkeypatch.setenv("JCODEMUNCH_WATCH_POLL_DELAY_MS", "200")
+
+
 def rewrite_past_poller_granularity(path, text):
     """Rewrite *path* so a whole-second-mtime poller is obliged to see it.
 
@@ -465,7 +477,7 @@ def test_watch_trace_names_what_the_watcher_saw_and_did(tmp_path):
 @pytest.mark.parametrize("operation", ["initial", "delete", "rename", "new_tree", "replace", "hidden", "live_tree", "root_replace", "move_out", "move_out_all"])
 async def test_registration_race_updates_persisted_symbols(tmp_path, monkeypatch, operation, polling):
     watchfiles = pytest.importorskip("watchfiles")
-    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "true" if polling else "false")
+    _use_backend(monkeypatch, polling)
     root = tmp_path / "project"
     child = root / "child"
     child.mkdir(parents=True)
@@ -562,10 +574,10 @@ async def test_registration_race_updates_persisted_symbols(tmp_path, monkeypatch
         subsequent = await wait_for_symbol("after_recovery")
         assert ("during_arm", target_rel) not in subsequent
         if operation == "new_tree":
-            (child / "new" / "nested" / "late.py").write_text("def late_after(): pass\n")
+            rewrite_past_poller_granularity(child / "new" / "nested" / "late.py", "def late_after(): pass\n")
             await wait_for_symbol("late_after", "child/new/nested/late.py")
         elif operation == "hidden":
-            hidden.write_text("def hidden_after(): pass\n")
+            rewrite_past_poller_granularity(hidden, "def hidden_after(): pass\n")
             await wait_for_symbol("hidden_after", ".github/hook.py")
         elif operation in ("move_out", "move_out_all"):
             rename_against_scan_collision(child, tmp_path / "moved_out")
@@ -715,7 +727,7 @@ async def test_subdirectory_watch_reconciles_against_index_root_keys(tmp_path, m
     pytest.importorskip("watchfiles")
     import watchfiles
 
-    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "true" if polling else "false")
+    _use_backend(monkeypatch, polling)
     root = tmp_path / "repo"
     foo = root / "packages" / "foo"
     (foo / "child" / "deep").mkdir(parents=True)

@@ -99,5 +99,7 @@ def test_without_the_drain_the_same_server_times_out(tmp_path):
         assert init is not None and "result" in init  # the handshake writes nothing to stderr and still answers
         msg, ms = c.request("tools/call", {"name": "echo", "arguments": {"i": 0}}, timeout=6)
         assert msg is None and ms >= 6_000  # the server is blocked writing stderr; the call never answers
+        assert c.proc.poll() is None  # still running, so it was blocked and had not crashed
     finally:
+        c.proc.kill()  # it cannot exit by itself, and `close()` would wait 10 s for that
         c.close()

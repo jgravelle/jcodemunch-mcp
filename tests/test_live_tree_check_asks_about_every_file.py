@@ -19,6 +19,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,24 @@ def _set_head(tmp_path, value: str) -> None:
         con.commit()
         con.close()
     assert n, "no git_head row to overwrite"
+    _cache_clear()
+
+
+def _index_was_built_earlier(tmp_path) -> None:
+    """Move the index's time back 5 s, so a file written now is newer than it.
+
+    `indexed_at` counts whole seconds. Waiting for the next one gives the same
+    order and costs a second each time.
+    """
+    n = 0
+    for db in (tmp_path / "store").rglob("*.db"):
+        con = sqlite3.connect(db)
+        (was,) = con.execute("SELECT value FROM meta WHERE key = 'indexed_at'").fetchone()
+        earlier = (datetime.fromisoformat(was) - timedelta(seconds=5)).isoformat()
+        n += con.execute("UPDATE meta SET value = ? WHERE key = 'indexed_at'", (earlier,)).rowcount
+        con.commit()
+        con.close()
+    assert n, "no indexed_at row to move back"
     _cache_clear()
 
 
@@ -1571,7 +1590,7 @@ def test_indexing_clears_a_new_file_that_is_too_large(tmp_path, again):
     src, repo, store = _project(tmp_path, {"util.py": UTIL, "main.py": "x = 1\n"}, git=False)
     big = src / "data.json"
     for n in range(2 if again == "same_size_edit" else 1):
-        time.sleep(1.1)  # `indexed_at` counts whole seconds
+        _index_was_built_earlier(tmp_path)
         big.write_text('{"a": "' + str(n) * 600_000 + '"}', encoding="utf-8")
         if again == "older_time":  # copied in with the time it had
             os.utime(big, (1_600_000_000, 1_600_000_000))
