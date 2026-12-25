@@ -439,12 +439,14 @@ async def index_repo(
             incremental = False
             rebuild_reason = "folder_not_whole" if folder else "folder_gone"
 
-        def _say_folder(result: dict, held: str) -> dict:
+        def _say_folder(result: dict, held: str, from_github) -> dict:
             """Say which folder the index is of now, or that it lost one."""
             if held:
-                said = (
-                    f"{owner}/{repo} is also the index of a folder on disk: it stays recorded, and the delete, "
-                    "rename, edit and dead-code checks compare the index with it."
+                said = f"{owner}/{repo} is also the index of a folder on disk ({held}): it stays recorded, and " + (
+                    f"index_repo wrote files of the index from GitHub, so run index_folder(path='{held}') before "
+                    "you use the delete, rename, edit and dead-code checks."
+                    if from_github
+                    else "the delete, rename, edit and dead-code checks compare the index with it."
                 )
             elif recorded:
                 said = (
@@ -475,7 +477,7 @@ async def index_repo(
                 _stamp_incremental_outcome(
                     _sha_match_result, _requested_incremental, True
                 )
-                return _say_folder(_sha_match_result, folder)
+                return _say_folder(_sha_match_result, folder, existing_index.file_blob_shas)
 
         # Fetch .gitignore
         gitignore_content = await fetch_gitignore(owner, repo, github_token)
@@ -526,7 +528,7 @@ async def index_repo(
                 _stamp_incremental_outcome(
                     _blob_no_change, _requested_incremental, True
                 )
-                return _say_folder(_blob_no_change, folder)
+                return _say_folder(_blob_no_change, folder, existing_index.file_blob_shas)
             files_to_fetch = set(_changed) | set(_new)
             _blob_diff = (_changed, _new, _deleted)
             logger.info(
@@ -598,7 +600,7 @@ async def index_repo(
                 _stamp_incremental_outcome(
                     _incr_no_change, _requested_incremental, True
                 )
-                return _say_folder(_incr_no_change, folder)
+                return _say_folder(_incr_no_change, folder, existing_index.file_blob_shas)
 
             files_to_parse = set(changed) | set(new)
             raw_files_subset = {p: current_files[p] for p in files_to_parse if p in current_files}
@@ -646,7 +648,7 @@ async def index_repo(
             if warnings:
                 result["warnings"] = warnings
             _stamp_incremental_outcome(result, _requested_incremental, True)
-            return _say_folder(result, updated.source_root if updated else folder)
+            return _say_folder(result, updated.source_root if updated else folder, updated and updated.file_blob_shas)
 
         # Full index path
         logger.info("index_repo full — parsing %d files", len(current_files))
@@ -740,7 +742,7 @@ async def index_repo(
         _stamp_incremental_outcome(
             result, _requested_incremental, False, rebuild_reason
         )
-        return _say_folder(result, index.source_root)
+        return _say_folder(result, index.source_root, index.file_blob_shas)
 
     except Exception as e:
         logger.error("index_repo failed — %s/%s: %s", owner, repo, e, exc_info=True)

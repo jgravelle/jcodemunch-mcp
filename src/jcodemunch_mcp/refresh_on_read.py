@@ -338,11 +338,9 @@ def _under(path: Path, directory: Path) -> bool:
 
 def _disk_changes(
     source_root: str, index, deadline: float, exclude: Optional[Path] = None,
-    withheld_out: Optional[list] = None, untimed: frozenset | set = frozenset(),
+    withheld_out: Optional[list] = None,
 ) -> tuple[list[tuple[str, str]], bool]:
     """What differs between the index and the disk, git or not.
-
-    ``untimed`` names the files whose recorded time proves nothing: each is hashed.
 
     ⚠⚠ The live-tree check asks this and never git. Git leaves out files the
     indexer takes: tracked ones that were off the disk at index time, a
@@ -385,7 +383,7 @@ def _disk_changes(
         # mtime. Any mtime or size difference is a candidate, and the hash
         # decides: the stored size is of the DECODED text, so a file that is
         # not valid UTF-8 never matches it and would re-index on every call.
-        stored = None if rel in untimed else mtimes.get(rel)
+        stored = mtimes.get(rel)
         size = sizes.get(rel) if hasattr(sizes, "get") else None
         if (
             not isinstance(stored, (int, float))
@@ -779,6 +777,11 @@ _HINTS = {
         "directories you never index to .gitignore, then ask again."
     ),
     "in_progress": "The index is being updated now. Ask again when that has finished.",
+    "github_text": (
+        "index_repo wrote files of this index from GitHub, so it is not shown to match the folder. "
+        "Run index_folder on the folder, then ask again."
+    ),
+    "file_limit": "The folder has more files than max_folder_files, and that run reads no more: raise it first.",
     "source_root_missing": "Put the folder back, or run index_folder where the code is now.",
     "then": "After that call, run each call under `then`, in order: they bring back indexed folders it drops.",
     "folder_gone": "An indexed folder is gone. Put it back, or run index_folder on its project's root folder.",
@@ -950,7 +953,8 @@ def live_tree_check(repo: str, storage_path: Optional[str] = None) -> dict:
     ``failed``, ``in_progress``, ``undetermined`` (the budget ran out, or not
     every path could be asked; ``unchecked`` says which),
     ``refresh_off`` (something changed and ``refresh_on_read`` is off, so
-    nothing re-indexes it), or ``withheld`` (a changed or new source file the
+    nothing re-indexes it), ``github_text`` (``index_repo`` wrote
+    ``stale_files`` of the files, so none is compared), or ``withheld`` (a changed or new source file the
     index does not hold as it is on disk: ``files`` names each with its
     reason, ``too_large``, ``unreadable``, ``parse_failed``, ``not_indexed``
     or ``text_missing``, the index's own copy of its text being gone). ``hint`` says what clears a reason that re-indexing alone
@@ -1002,12 +1006,21 @@ def _live_tree_check(repo: str, storage_path: Optional[str]) -> dict:
             # Moved, deleted or not mounted: the code is somewhere, and nobody
             # looked at it. No call either: there is no folder to index.
             return _not_current("source_root_missing")
+        # ⚠⚠ Before any comparison: a file `index_repo` wrote may have the size
+        # and time of the folder's, or symbols the text no longer has, and the
+        # two tools can run at once. One rule, not a repair for each: refuse
+        # until `index_folder` has read every such file from the folder.
+        github = getattr(index, "file_blob_shas", None)
+        if github:
+            out = _not_current("github_text", source_root, stale_files=len(github))
+            if (getattr(index, "file_cap_status", None) or {}).get("truncated"):
+                out["hint"] += " " + _HINTS["file_limit"]
+            return out
         # The store's own files (a content mirror of the tree) are never "added".
         store_dir = Path(str(store.base_path)).resolve()
         withheld: list = []
         changes, complete = _disk_changes(
-            source_root, index, deadline, exclude=store_dir, withheld_out=withheld,
-            untimed=store.borrowed_times(owner, name) if getattr(index, "file_blob_shas", None) else frozenset(),
+            source_root, index, deadline, exclude=store_dir, withheld_out=withheld
         )
         # A changed or new source file the indexer will not read (too large,
         # unreadable) is a change the index cannot take, so the tree is not

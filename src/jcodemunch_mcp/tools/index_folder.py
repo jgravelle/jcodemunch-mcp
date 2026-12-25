@@ -958,7 +958,6 @@ def _resolved_entry(entry) -> Optional[Path]:
         return path
 
 
-@lru_cache(maxsize=512)
 def trust_of(folder_path: Path) -> tuple[bool, Optional[str]]:
     """``(trusted, why it may not be indexed)`` by the `trusted_folders` settings."""
     trusted_folders = _config.get("trusted_folders", [], repo=str(folder_path))
@@ -982,6 +981,7 @@ def trust_of(folder_path: Path) -> tuple[bool, Optional[str]]:
     return is_trusted, None
 
 
+@lru_cache(maxsize=512)
 def _is_trusted(
     folder_path: Path, trusted_folders: tuple, whitelist_mode: bool = True
 ) -> bool:
@@ -1710,6 +1710,11 @@ def _merge_subdir_into_existing(
         "file_summaries": merged_file_summaries,
         "file_languages": merged_file_languages,
         "file_mtimes": merged_file_mtimes,
+        # ⚠⚠ The checks refuse while a file is marked as GitHub's; a run that
+        # did not read that file must not take the mark away.
+        "file_blob_shas": {
+            f: sha for f, sha in (existing.file_blob_shas or {}).items() if f in carry_set and f not in new_file_hashes
+        },
         "imports": merged_imports,
         "languages": merged_languages,
         "context_metadata": merged_context_metadata,
@@ -3271,10 +3276,10 @@ def index_folder(
         # folder. ⚠⚠ Record this one before anything else can stop: without it
         # nothing compares the index with the disk, an incremental save keeps it
         # that way, and an uncommitted use read as no use. The index still holds
-        # GitHub's text, which the next check reads against the folder; its
-        # empty `source_roots` makes the next whole walk rebuild it.
+        # GitHub's text, and the checks refuse until a run has read those files
+        # from the folder; its empty `source_roots` makes the next whole walk rebuild it.
         _took_over: list[str] = []
-        store.forget_borrowed_times(owner, repo_name)
+        _github_writes = store.github_writes(owner, repo_name)
         if _git_root and store.record_folder(owner, repo_name, str(folder_path), _git_root):
             rebuild_reason = "no_folder_recorded" if not (walk_prefix or paths or changed_paths) else None
             _took_over.append(
@@ -5249,6 +5254,7 @@ def index_folder(
                     package_names=_pkg_names, git_root=_git_root,
                     file_cap_status=_cap_status_to_save(_cap_status, paths, base_index),
                     publication_stats=_publication_stats,
+                    github_writes=_github_writes,
                 )
         else:
             # v1.96: when an existing v1.96-format index covers the same
@@ -5261,6 +5267,7 @@ def index_folder(
             _save_file_summaries = file_summaries
             _save_file_languages = file_languages
             _save_file_mtimes = file_mtimes
+            _save_file_blob_shas: dict = {}
             _save_imports = file_imports
             _save_languages = languages
             _save_context_metadata = full_context_metadata
@@ -5328,6 +5335,7 @@ def index_folder(
                 _save_file_summaries = merged["file_summaries"]
                 _save_file_languages = merged["file_languages"]
                 _save_file_mtimes = merged["file_mtimes"]
+                _save_file_blob_shas = merged["file_blob_shas"]
                 _save_imports = merged["imports"]
                 _save_languages = merged["languages"]
                 if _merge_with_existing is not None:
@@ -5459,6 +5467,8 @@ def index_folder(
                     and _publication_coverage.get("complete") is True
                 ),
                 publication_stats=_publication_stats,
+                file_blob_shas=_save_file_blob_shas,
+                github_writes=_github_writes,
             )
 
         if paths is None:

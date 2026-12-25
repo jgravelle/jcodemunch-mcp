@@ -1393,8 +1393,8 @@ def _unlink_retry(path: Path, retries: int = 3, delay: float = 0.1) -> bool:
     return False  # unreachable, but satisfies type checkers
 
 
-# Meta row: no file's recorded time is that of other text (see `borrowed_times`).
-_TIMES_OWN = "github_rows_have_own_times"
+# Meta row: a new value at every `index_repo` save (see `github_writes`).
+_GITHUB_WRITES = "github_writes"
 
 
 class IndexIdentityConflict(ValueError):
@@ -2159,11 +2159,14 @@ class SQLiteIndexStore:
         prune_embeddings: bool = False,
         publication_stats: Optional[dict[str, int]] = None,
         keep_folder: bool = False,
+        github_writes: Optional[str] = None,
     ) -> "CodeIndex":
         """Save a full index to SQLite. Replaces all existing data.
 
         ``keep_folder``: record the folder the index names when this save gets
         the lock, if it is still on disk, whatever ``source_root`` says.
+        ``github_writes``: for a save of a folder's files, what
+        :meth:`github_writes` said before the run read or stored any of them.
 
         ``parser_generation``: the generation to record, when the save carries
         files from the old index that this run did not re-parse. Left out, the
@@ -2264,7 +2267,7 @@ class SQLiteIndexStore:
                 normalized_source_files, raw_files,
                 file_hashes, file_languages, file_mtimes,
                 file_blob_shas, file_summaries, file_sizes, imports,
-                prune_embeddings, publication_stats, keep_folder,
+                prune_embeddings, publication_stats, keep_folder, github_writes,
             )
         _evict_result_cache(owner, name)
         return saved
@@ -2288,6 +2291,7 @@ class SQLiteIndexStore:
         prune_embeddings=False,
         publication_stats=None,
         keep_folder=False,
+        github_writes=None,
     ):
         """Inner body of save_index; runs under the indexwrite lock."""
         conn = self._connect(db_path)
@@ -2302,6 +2306,14 @@ class SQLiteIndexStore:
             row = conn.execute("SELECT value FROM meta WHERE key = 'repo'").fetchone()
             if row is not None and _meta_names_other_repo({"repo": row[0]}, owner, name):
                 raise IndexIdentityConflict(f"{owner}/{name}", row[0])
+            written = conn.execute("SELECT value FROM meta WHERE key = ?", (_GITHUB_WRITES,)).fetchone()
+            github = written[0] if written is not None else None
+            if file_blob_shas and keep_folder:
+                github = uuid.uuid4().hex
+            elif index.source_root and github != github_writes:
+                # ⚠⚠ `index_repo` saved during this run, and its text may be in
+                # the stored copies this run wrote. Which ones is not known.
+                file_blob_shas = index.file_blob_shas = dict.fromkeys(normalized_source_files, "unknown")
             if keep_folder:
                 # ⚠⚠ Read here, not by the caller: `index_repo` downloads for
                 # minutes, and an `index_folder` that recorded a clone meanwhile
@@ -2323,6 +2335,8 @@ class SQLiteIndexStore:
             )
 
             self._write_meta(conn, index)
+            if github is not None:
+                conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (_GITHUB_WRITES, github))
             _bump_content_generation(conn)
 
             # Insert symbols
@@ -2954,48 +2968,39 @@ class SQLiteIndexStore:
         _evict_result_cache(owner, name)
         return saved
 
-    def borrowed_times(self, owner: str, name: str) -> set[str]:
-        """Files whose recorded time may be that of other text than the index holds.
+    def github_writes(self, owner: str, name: str) -> Optional[str]:
+        """Changes at every `index_repo` save; None for an index without one.
 
-        Before 1.108.563 an `index_repo` run over a clone's index stored
-        GitHub's text beside the time the clone's file had. A row with a blob
-        SHA was written that way, until :meth:`forget_borrowed_times` has run.
+        A full `index_folder` run stores the files' text first and the rows at
+        the end. ⚠⚠ Read under the write lock: `index_repo` too stores text
+        after it commits this value, and a run that began in between would hold
+        the new value over text that is still being replaced.
         """
         db_path = self._db_path(owner, name)
-        if not db_path.exists():
-            return set()
+        if not db_path.is_file():
+            return None
+        from . import process_locks
         from .generation import connect_readonly
 
-        conn = connect_readonly(db_path)
-        try:
-            conn.row_factory = sqlite3.Row
-            if self._read_meta(conn).get(_TIMES_OWN):
-                return set()
-            return {r["path"] for r in conn.execute("SELECT path FROM files WHERE blob_sha != ''")}
-        finally:
-            conn.close()
+        def read() -> Optional[str]:
+            conn = connect_readonly(db_path)
+            try:
+                row = conn.execute("SELECT value FROM meta WHERE key = ?", (_GITHUB_WRITES,)).fetchone()
+            except sqlite3.OperationalError:  # no table yet: another process is making it
+                logger.debug("github_writes: %s not readable yet", db_path, exc_info=True)
+                return None
+            finally:
+                conn.close()
+            return row[0] if row is not None else None
 
-    def forget_borrowed_times(self, owner: str, name: str) -> None:
-        """Clear them, once for an index, so the next comparison reads those files."""
-        if not self.borrowed_times(owner, name):
-            return
-        from . import process_locks
-
+        if read() is None:
+            return None
         lock_target, storage_root = f"{owner}/{name}", str(self.base_path)
         with process_locks.held("indexwrite", lock_target, storage_root, wait_seconds=60.0) as got_lock:
             if not got_lock:
                 detail = process_locks.current_holder_diagnostic("indexwrite", lock_target, storage_root)
                 raise RuntimeError(f"Could not acquire index-write lock for {lock_target} after 60s{detail}")
-            conn = self._connect(self._db_path(owner, name))
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute("UPDATE files SET mtime_ns = NULL WHERE blob_sha != ''")
-                conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')", (_TIMES_OWN,))
-                conn.commit()
-            finally:
-                conn.close()
-            _cache_evict(owner, name)
-        _evict_result_cache(owner, name)
+            return read()
 
     def record_folder(self, owner: str, name: str, folder: str, git_root: str) -> bool:
         """Say which folder an index without one is of. True when written.
@@ -3360,6 +3365,10 @@ class SQLiteIndexStore:
                 )
 
             # Update meta
+            if file_blob_shas is not None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (_GITHUB_WRITES, uuid.uuid4().hex)
+                )
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 ("indexed_at", datetime.now().isoformat()),
@@ -3546,12 +3555,16 @@ class SQLiteIndexStore:
 
         conn = self._connect(db_path)
         try:
-            rows = conn.execute("SELECT path, hash, mtime_ns, size_bytes FROM files").fetchall()
+            rows = conn.execute("SELECT path, hash, mtime_ns, size_bytes, blob_sha FROM files").fetchall()
         finally:
             conn.close()
 
         old_hashes = {r["path"]: r["hash"] for r in rows if r["hash"]}
         old_mtimes = {r["path"]: r["mtime_ns"] for r in rows if r["mtime_ns"] is not None}
+        # ⚠⚠ `index_repo` wrote these: neither their time nor their symbols are
+        # shown to be the folder's, and the safety checks refuse while one is
+        # left. Read from the folder again, whatever the time or the hash says.
+        github = {r["path"] for r in rows if r["blob_sha"]}
 
         old_set = set(old_hashes.keys())
         new_set = set(current_mtimes.keys())
@@ -3568,14 +3581,14 @@ class SQLiteIndexStore:
             cur_mtime = current_mtimes[fp]
             old_mtime = old_mtimes.get(fp)
 
-            if old_mtime is not None and cur_mtime == old_mtime:
+            if fp not in github and old_mtime is not None and cur_mtime == old_mtime:
                 # mtime unchanged — skip hash, file is unchanged.
                 updated_mtimes[fp] = cur_mtime
                 continue
 
             # mtime differs (or no stored mtime) — compute hash to verify.
             h = hash_fn(fp)
-            if h != old_hashes[fp]:
+            if h != old_hashes[fp] or fp in github:
                 changed_files.append(fp)
                 computed_hashes[fp] = h
             # Update mtime regardless.
@@ -3587,7 +3600,7 @@ class SQLiteIndexStore:
         stamps = {r["path"]: (r["mtime_ns"], r["size_bytes"]) for r in rows if r["mtime_ns"] and r["hash"]}
         moved = {stamps[fp] for fp in (*deleted_files, *changed_files) if fp in stamps}
         for fp in sorted(old_set & new_set) if moved else ():
-            if stamps.get(fp) in moved and current_mtimes[fp] == old_mtimes.get(fp):
+            if stamps.get(fp) in moved and fp not in github and current_mtimes[fp] == old_mtimes.get(fp):
                 h = hash_fn(fp)
                 if h != old_hashes[fp]:
                     changed_files.append(fp)

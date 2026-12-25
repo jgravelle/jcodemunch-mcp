@@ -9,6 +9,7 @@ and running `index_folder` is what the documentation tells a user to do.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -68,8 +69,59 @@ def _no_tool_certifies(store):
     assert _tool_answer("check_delete_safe", "o/r", store) == "external_uses_blocking"
 
 
+def _replies(store):
+    """What each of the six tools answers about `helper`, whole."""
+    from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
+    from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
+    from jcodemunch_mcp.tools.find_dead_code import find_dead_code
+    from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
+    from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
+
+    return {
+        "check_delete_safe": check_delete_safe("o/r", "helper", storage_path=store),
+        "check_rename_safe": check_rename_safe("o/r", "helper", "fresh_name", storage_path=store),
+        "check_edit_safe": check_edit_safe("o/r", "helper", storage_path=store),
+        "find_dead_code": find_dead_code("o/r", storage_path=store),
+        "get_dead_code_v2": get_dead_code_v2("o/r", min_confidence=0.0, storage_path=store),
+        "plan_refactoring": plan_refactoring("o/r", "helper", "rename", new_name="fresh_name", storage_path=store),
+    }
+
+
+def _refuses(src, store):
+    """No tool certifies, each says why, and the call is the one that clears it."""
+    _cache_clear()
+    live = ror.live_tree_check("o/r", store)
+    assert live["current"] is False and live["reason"] == "github_text", live
+    assert live["call"] == "index_folder"
+    assert live["args"] == {"path": str(src.resolve()), "incremental": True}
+    assert "index_folder" in live["hint"] and live["stale_files"] == len(_held(store).file_blob_shas)
+    got = _replies(store)
+    for tool, reply in got.items():
+        if tool != "check_edit_safe" or reply["verdict"] == "safe_to_edit":  # else it names a use it did find
+            assert "github_text" in json.dumps(reply), (tool, reply)
+    assert got["check_delete_safe"]["verdict"] != "safe_to_delete"
+    assert got["check_delete_safe"]["corpus_adequacy"]["live_tree"]["reason"] == "github_text"
+    assert got["check_rename_safe"]["safe"] is None
+    assert got["check_edit_safe"]["confidence"] <= UNPROVEN_CEILING
+    assert got["find_dead_code"]["dead_symbols"] == []
+    assert all(row["confidence"] <= UNPROVEN_CEILING for row in got["get_dead_code_v2"]["dead_symbols"])
+    return live
+
+
+def _cleared(src, store):
+    """One default run on the recorded folder, as the hint names it."""
+    live = _refuses(src, store)
+    got = index_folder(use_ai_summaries=False, storage_path=store, **live["args"])
+    assert got["success"], got
+    _cache_clear()
+    assert ror.live_tree_check("o/r", store)["current"] is True
+    assert not _held(store).file_blob_shas
+
+
 def _sees_the_disk(src, store):
     assert _held(store).source_root == str(src.resolve())
+    if _held(store).file_blob_shas:
+        _cleared(src, store)
     _write(src, {"pkg/a.py": CALLER})
     _no_tool_certifies(store)
 
@@ -112,9 +164,9 @@ def test_a_subfolder_of_the_clone_does_not_cost_the_index_its_other_files(clone,
         assert held.source_roots == ["pkg"] and set(held.source_files) == {"pkg/util.py", "pkg/a.py"}
         return
     assert held.source_roots == ["", "pkg"] and set(held.source_files) == set(FILES)
-    _no_tool_certifies(store)
-    # The whole walk still rebuilds it, once.
-    _index(src, store)
+    # `z.py` is GitHub's still. The whole walk rebuilds the index, once.
+    assert set(held.file_blob_shas) == {"z.py"}
+    _cleared(src, store)
     assert _held(store).source_roots == [""]
     _no_tool_certifies(store)
 
@@ -148,8 +200,10 @@ def test_one_file_of_the_clone_is_refused_and_nothing_certifies_over_it(clone, t
     else:
         register_edit("o/r", [one], reindex=True, storage_path=store)
     assert _held(store).source_root == str(src.resolve())
-    _no_tool_certifies(store)
-    assert _index(src, store)["success"]
+    _refuses(src, store)
+    # The file is in the recorded folder now, and one file does not clear the rest.
+    assert index_file(one, use_ai_summaries=False, storage_path=store)["success"]
+    _cleared(src, store)
     assert index_file(one, use_ai_summaries=False, storage_path=store)["success"]
     _no_tool_certifies(store)
 
@@ -165,6 +219,7 @@ def test_a_rebuild_that_stops_leaves_nothing_certified(clone, monkeypatch):
         patch.setattr(IndexStore, "save_index", stop)
         assert _index(src, store)["success"] is False
     assert _held(store).source_root == str(src.resolve())
+    _cleared(src, store)
     _no_tool_certifies(store)
 
 
@@ -191,8 +246,12 @@ def test_a_file_limit_does_not_certify(clone, monkeypatch):
     assert _index(src, store)["success"]
     assert _held(store).source_root == str(src.resolve())
     _write(src, {"pkg/a.py": CALLER})
-    for tool, safe in SAFE.items():
-        assert not safe(_tool_answer(tool, "o/r", store)), tool
+    live = _refuses(src, store)
+    assert "max_folder_files" in live["hint"]
+    # The run the hint names clears it once the limit is raised.
+    monkeypatch.setattr(module, "get_max_folder_files", lambda *_a, **_kw: 100)
+    _cleared(src, store)
+    _no_tool_certifies(store)
 
 
 def test_a_folder_is_never_moved(clone):
@@ -248,6 +307,7 @@ def test_index_repo_over_a_subfolders_index_looks_at_the_whole_clone(clone, inde
     _write(src, {"z.py": CALLER.replace("util", "pkg.util")})
     index_repo()
     assert set(_held(store).source_files) == set(FILES)
+    _cleared(src, store)
     _no_tool_certifies(store)
 
 
@@ -262,29 +322,142 @@ def test_index_repo_drops_a_folder_that_is_gone(clone, index_repo):
     assert _tool_answer("check_delete_safe", "o/r", store) == "safe_to_delete"
 
 
-def test_a_clone_far_from_github_is_refused_and_the_hint_clears_it(clone, index_repo):
+@pytest.mark.parametrize("many", [0, ror.REFRESH_MAX_FILES + 10], ids=["few", "many"])
+def test_after_index_repo_the_tools_refuse_and_one_default_run_clears_it(clone, index_repo, many):
     src, store = clone
     assert _index(src, store)["success"]
-    many = {f"pkg/n{i}.py": f"a{i} = 1\n" for i in range(ror.REFRESH_MAX_FILES + 10)}
-    index_repo({**FILES, **many})
-    _write(src, {name: text + "b = 2\n" for name, text in many.items()})
+    more = {f"pkg/n{i}.py": f"a{i} = 1\n" for i in range(many)}
+    index_repo({**FILES, "z.py": "z = 2\n", **more})
+    _write(src, {name: text + "b = 2\n" for name, text in more.items()})
     _write(src, {"pkg/a.py": CALLER})
-    live = ror.live_tree_check("o/r", store)
-    assert live["current"] is False and live["reason"] == "too_many_files", live
-    for tool, safe in SAFE.items():
-        if tool != "check_edit_safe":
-            assert not safe(_tool_answer(tool, "o/r", store)), tool
-    # It keeps the verdict's name, under the ceiling of an answer nothing proved.
-    assert check_edit_safe("o/r", "helper", storage_path=store)["confidence"] <= UNPROVEN_CEILING
-    assert live["call"] == "index_folder"
-    assert index_folder(use_ai_summaries=False, storage_path=store, **live["args"])["success"]
-    _cache_clear()
-    assert ror.live_tree_check("o/r", store)["current"] is True
+    _cleared(src, store)
+    _no_tool_certifies(store)
+    # And it stays clear.
+    assert _index(src, store)["message"] == "No changes detected"
+
+
+@pytest.mark.parametrize("partly", ["subfolder", "listed", "watched", "index_file"])
+def test_a_partial_run_leaves_the_refusal_for_the_other_files(clone, index_repo, partly):
+    from watchfiles import Change
+
+    src, store = clone
+    assert _index(src, store)["success"]
+    index_repo({name: text + "more = 1\n" for name, text in FILES.items()})
+    _write(src, {"pkg/a.py": CALLER})
+    one = str(src / "pkg/a.py")
+    if partly == "subfolder":
+        assert _index(src / "pkg", store)["success"]
+    elif partly == "listed":
+        assert _index(src, store, paths=[one])["success"]
+    elif partly == "watched":
+        assert _index(src, store, changed_paths=[(Change.modified, one)])["success"]
+    else:
+        assert index_file(one, use_ai_summaries=False, storage_path=store)["success"]
+    assert set(_held(store).source_files) == set(FILES)
+    assert "z.py" in _held(store).file_blob_shas
+    _cleared(src, store)
     _no_tool_certifies(store)
 
 
+def test_an_index_repo_run_that_changed_nothing_leaves_the_index_clear(clone, monkeypatch):
+    src, store = clone
+    for name, text in FILES.items():
+        (src / name).write_bytes(text.encode())
+    assert _index(src, store)["success"]
+    _github(monkeypatch, store, {})(FILES)
+    assert not _held(store).file_blob_shas
+    assert ror.live_tree_check("o/r", store) == {"current": True}
+
+
+def test_an_index_only_index_folder_made_never_sees_this(clone, monkeypatch):
+    src, store = clone
+    invalidate_cache("o/r", storage_path=store)
+    assert _index(src, store)["success"]
+    read, real = [], ror._disk_hash
+    monkeypatch.setattr(ror, "_disk_hash", lambda path: read.append(path) or real(path))
+    for _ in range(2):
+        _cache_clear()
+        assert ror.live_tree_check("o/r", store) == {"current": True}
+    assert not read and not _held(store).file_blob_shas
+    _sees_the_disk(src, store)
+
+
+@pytest.mark.parametrize("when", ["compared", "before_save", "saved"])
+@pytest.mark.parametrize("first", ["folder_index", "github_index"])
+@pytest.mark.parametrize("edited", [True, False], ids=["with_an_edit", "nothing_new"])
+def test_index_repo_saving_during_an_index_folder_run(clone, monkeypatch, when, first, edited):
+    """`index_folder` found `a.py` unchanged, `index_repo` put GitHub's text of
+    the same size there, and `index_folder` gave that row the folder's time."""
+    src, store = clone
+    _exact(src, CALLER)
+    if first == "folder_index":
+        assert _index(src, store)["success"]
+    if edited:
+        _write(src, {"z.py": "z = 3\n"})
+    ran = []
+
+    def github():
+        if not ran:
+            ran.append(True)
+            _github(monkeypatch, store, {})({**FILES, "pkg/a.py": OTHER})
+
+    def around(name, before):
+        real = getattr(IndexStore, name)
+
+        def call(self, *args, **kwargs):
+            if before:
+                github()
+            got = real(self, *args, **kwargs)
+            if not before:
+                github()
+            return got
+
+        monkeypatch.setattr(IndexStore, name, call)
+
+    if when == "compared":
+        around("detect_changes_with_mtimes", False)
+    else:
+        around("save_index", when == "before_save")
+        around("incremental_save", when == "before_save")
+    _index(src, store)
+    if not ran:
+        github()  # that run saved nothing
+    if _held(store).file_blob_shas:
+        _cleared(src, store)
+    _no_tool_certifies(store)
+    _index(src, store)
+    _no_tool_certifies(store)
+
+
+def test_the_count_of_index_repo_saves_outlives_an_index_folder_run(clone, index_repo):
+    """Two `index_folder` runs can overlap with one `index_repo`: the first to
+    save must not take away what tells the second."""
+    src, store = clone
+    s = IndexStore(base_path=store)
+    first = s.github_writes("o", "r")
+    assert _index(src, store, incremental=False)["success"]
+    assert first and s.github_writes("o", "r") == first
+    index_repo({**FILES, "z.py": "z = 5\n"})
+    assert s.github_writes("o", "r") not in (None, first)
+
+
+def test_a_function_github_renamed_is_gone_after_the_run(clone, index_repo):
+    """The new name was added beside the old one, and nothing removed it."""
+    from jcodemunch_mcp.tools.find_dead_code import find_dead_code
+
+    src, store = clone
+    _exact(src, "def old_name():\n    return 1\n")
+    assert _index(src, store)["success"]
+    now = "def new_name():\n    return 1\n"
+    index_repo({**FILES, "pkg/a.py": now})
+    _exact(src, now)
+    _cleared(src, store)
+    assert [s["name"] for s in _held(store).symbols if s["file"] == "pkg/a.py"] == ["new_name"]
+    assert "old_name" not in json.dumps(find_dead_code("o/r", storage_path=store))
+
+
 # A use on disk only, in a file whose GitHub text has the same size.
-OTHER = CALLER.replace("helper", "nohelp")
+OTHER = CALLER.replace("helper", "nohelp").replace("util", "none")
 
 
 def _exact(src, text):
@@ -292,52 +465,24 @@ def _exact(src, text):
     (src / "pkg/a.py").write_bytes(text.encode())
 
 
-@pytest.mark.parametrize("then", ["ask", "index_folder", "index_folder_twice", "index_file"])
-def test_a_same_size_difference_from_github_is_seen(clone, index_repo, then):
-    """The new row kept the time of the clone's file, so with the size equal
-    nothing was hashed, and `index_folder` answered "No changes detected"."""
+@pytest.mark.parametrize("times", ["none", "the_folders"], ids=["this_version", "an_earlier_version"])
+def test_a_same_size_difference_from_github_is_seen(clone, index_repo, tmp_path, times):
+    """An earlier version kept the time of the clone's file beside GitHub's
+    text, so nothing was hashed and `index_folder` said "No changes detected"."""
     src, store = clone
     _exact(src, CALLER)
     assert _index(src, store)["success"]
+    kept = _held(store).file_mtimes
     assert len(OTHER) == len(CALLER)
     index_repo({**FILES, "pkg/a.py": OTHER})
-    if then == "index_file":
-        assert index_file(str(src / "pkg/a.py"), use_ai_summaries=False, storage_path=store)["success"]
-    elif then != "ask":
-        for _ in range(1 + (then == "index_folder_twice")):
-            assert _index(src, store)["success"]
-    _cache_clear()
+    assert "pkg/a.py" not in _held(store).file_mtimes
+    if times == "the_folders":
+        for db in (tmp_path / "store").rglob("*.db"):
+            with sqlite3.connect(db) as con:
+                con.executemany("UPDATE files SET mtime_ns = ? WHERE path = ?", [(t, f) for f, t in kept.items()])
+            con.close()
+    _cleared(src, store)
     _no_tool_certifies(store)
-
-
-@pytest.mark.parametrize("then", ["ask", "index_folder"])
-def test_an_index_an_earlier_version_left_that_way_is_read_again(clone, tmp_path, monkeypatch, then):
-    src, store = clone
-    _exact(src, CALLER)
-    assert _index(src, store)["success"]
-    kept = _held(store).file_mtimes["pkg/a.py"]
-    _github(monkeypatch, store, {})({**FILES, "pkg/a.py": OTHER})
-    for db in (tmp_path / "store").rglob("*.db"):
-        with sqlite3.connect(db) as con:
-            con.execute("DELETE FROM meta WHERE key = 'github_rows_have_own_times'")
-            con.execute("UPDATE files SET mtime_ns = ? WHERE path = 'pkg/a.py'", (kept,))
-        con.close()
-    _cache_clear()
-    if then == "index_folder":
-        assert _index(src, store)["success"]
-    _no_tool_certifies(store)
-
-
-def test_the_times_are_cleared_once(clone, index_repo):
-    """Or every check would hash every file `index_repo` wrote."""
-    src, store = clone
-    assert _index(src, store)["success"]
-    index_repo({**FILES, "pkg/a.py": "a = 2\n"})
-    s = IndexStore(base_path=store)
-    assert s.borrowed_times("o", "r")
-    _index(src, store)
-    assert not s.borrowed_times("o", "r")
-    assert set(_held(store).file_mtimes) == set(FILES)
 
 
 @pytest.mark.parametrize("github_index_first", [True, False])
@@ -394,6 +539,7 @@ def _strip_blobs(tmp_path, *, blobs):
 def test_every_reply_says_a_folder_is_recorded_and_only_then(clone, tmp_path, monkeypatch, exit_):
     src, store = clone
     says = lambda got: [w for w in got.get("warnings", []) if "stays recorded" in w]  # noqa: E731
+    call = f"run index_folder(path='{src.resolve()}')"
     files = dict(FILES)
     for recorded in (False, True):
         if recorded:
@@ -408,6 +554,8 @@ def test_every_reply_says_a_folder_is_recorded_and_only_then(clone, tmp_path, mo
         assert got["success"], got
         assert ("No changes" in got.get("message", "")) is exit_.startswith("same_"), got
         assert len(says(got)) == recorded, got
+        # The full run above wrote GitHub's files, so the call is named.
+        assert all((call in w) is bool(_held(store).file_blob_shas) for w in says(got)), got
 
 
 @pytest.mark.parametrize("options", [{}, {"incremental": False}], ids=["plain", "full"])
