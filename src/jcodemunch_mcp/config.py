@@ -83,6 +83,7 @@ ENV_VAR_MAPPING = {
     "JCODEMUNCH_TRANSPORT": "transport",
     "JCODEMUNCH_HOST": "host",
     "JCODEMUNCH_PORT": "port",
+    "JCODEMUNCH_ALLOWED_HOSTS": "allowed_hosts",
     "JCODEMUNCH_WATCH": "watch",
     "JCODEMUNCH_WATCH_DEBOUNCE_MS": "watch_debounce_ms",
     "JCODEMUNCH_WATCH_EXTRA_IGNORE": "watch_extra_ignore",
@@ -494,6 +495,9 @@ DEFAULTS = {
     "transport": "stdio",
     "host": "127.0.0.1",
     "port": 8901,
+    # Names a server WITHOUT a token answers to, besides localhost and IP
+    # addresses (`http_guard`). Never read from a project file.
+    "allowed_hosts": [],
     "rate_limit": 0,
     "watch": False,
     "watch_debounce_ms": 2000,
@@ -611,6 +615,7 @@ CONFIG_TYPES = {
     "transport": str,
     "host": str,
     "port": int,
+    "allowed_hosts": list,
     "rate_limit": int,
     "watch": bool,
     "watch_debounce_ms": int,
@@ -1203,6 +1208,7 @@ _TRUST_REASON = "which folders are trusted is set only in your own config"
 _PROJECT_NEVER_SETS: dict[str, str] = {
     "trusted_folders": _TRUST_REASON,
     "trusted_folders_whitelist_mode": _TRUST_REASON,
+    "allowed_hosts": "which names the HTTP server answers to is set only in your own config",
     "license_key": (
         "a license key is read only from your own config.jsonc or JCODEMUNCH_LICENSE_KEY, "
         "because a project file can be committed to a repository"
@@ -2898,6 +2904,10 @@ def generate_template() -> str:
   //   without JCODEMUNCH_HTTP_TOKEN it serves anyone who can reach it.
   // "port": 8901,
   //   Port for HTTP transports (sse, streamable-http).
+  // "allowed_hosts": [],
+  //   Without JCODEMUNCH_HTTP_TOKEN the server answers requests made to
+  //   localhost or an IP address. List any other name you reach it by
+  //   (a proxy, a tunnel, "host.docker.internal"). Not used with a token.
   // "rate_limit": 0,
   //   Max requests per minute per client IP. 0 = disabled (default).
 

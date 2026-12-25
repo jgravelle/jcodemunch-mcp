@@ -22,6 +22,8 @@ src/jcodemunch_mcp/
   watcher.py           # WatcherManager class (dynamic folder watching); watch_folders() wrapper
   parent_watch.py      # (BACKLOG row 64) Stops a stdio server whose client process is gone even when stdin stays open: ParentWatch (PID + creation time), watched_parent() (steps past Windows launchers), start() (daemon poll thread). The rules it keeps are in its docstring
   redact.py            # Response-level secret redaction; regex patterns for AWS/GCP/Azure/JWT/GitHub/Slack/PEM/API keys, credentials only (L-423); redact_dict() post-processor
+  http_guard.py        # Host/Origin check for an HTTP server without a token: `refusal()` is the decision, `HostGuardMiddleware` reads the headers; setting `allowed_hosts`
+  bounded_regex.py     # A caller's regex inside a time budget: cheap patterns run in-process, one that could run long in a child that ends itself
   config.py            # JSONC config: global + per-project layering, env var fallback, language/tool gating
   agent_selector.py    # Complexity scoring + model routing (off/manual/auto); default provider batting orders
   cli/

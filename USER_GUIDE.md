@@ -349,10 +349,14 @@ secure the endpoint by network binding.
 
 ```bash
 jcodemunch-mcp index .
-jcodemunch-mcp serve --transport sse --host <address> --port 8848
+JCODEMUNCH_ALLOWED_HOSTS=host.docker.internal \
+  jcodemunch-mcp serve --transport sse --host <address> --port 8848
 ```
 
-With no token the server answers anyone who can reach it, so never use
+`JCODEMUNCH_ALLOWED_HOSTS` names the address Odysseus uses. Without it, a
+server on `127.0.0.1` with no token refuses the request.
+
+With no token the server answers any program that can reach it, so never use
 `--host 0.0.0.0` here: `<address>` is the one address the Odysseus container
 reaches your host on. On Linux, start with the Docker bridge gateway, which
 `docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'`

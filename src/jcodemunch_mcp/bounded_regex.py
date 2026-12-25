@@ -103,7 +103,11 @@ class BoundedRegex:
             return math.inf
         # `(?i)` in the pattern counts as much as the flag beside it.
         cost = _Cost(length + 1, self._pattern.flags)
-        return (length + 1) * max(1.0, cost.of(self._tree)[1])
+        try:
+            return (length + 1) * max(1.0, cost.of(self._tree)[1])
+        except RecursionError:
+            logger.debug("a regex is nested too deep to cost; it runs in the child", exc_info=True)
+            return math.inf
 
     def matching(self, texts: Sequence[str]) -> list[int]:
         """The indexes that match, charged to the ``seconds`` this pattern was given."""
@@ -162,13 +166,14 @@ class BoundedRegex:
                 self._send([self.source, int(self.flags)])
             self._send([left, list(texts)])
             answer = self._child.stdout.readline()  # type: ignore[union-attr]
-        except OSError:
+            if answer.endswith(b"\n"):
+                return json.loads(answer)
+        except (OSError, TypeError, ValueError):
+            # No interpreter to start, a pattern it cannot be given, an answer
+            # that is not one: the search is cut, never run here instead.
             logger.warning("the regex helper process could not be used", exc_info=True)
-            answer = b""
-        if not answer.endswith(b"\n"):
-            self.close()
-            raise RegexBudgetExceeded
-        return json.loads(answer)
+        self.close()
+        raise RegexBudgetExceeded
 
     def _send(self, message) -> None:
         pipe = self._child.stdin  # type: ignore[union-attr]

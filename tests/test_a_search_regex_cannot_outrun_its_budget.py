@@ -167,9 +167,30 @@ def test_the_helper_ends_itself_in_the_middle_of_a_match():
         pattern.close()
 
 
-def test_a_helper_that_cannot_start_is_a_cut_search(project, monkeypatch):
+def test_a_pattern_no_other_process_can_print_still_reaches_the_helper(monkeypatch):
+    """A lone surrogate has no UTF-8 form."""
+    monkeypatch.setattr(bounded_regex, "_INLINE_STEPS", 0)
+    pattern = BoundedRegex("\ud800+x\x00\n?")
+    try:
+        assert list(pattern.hits(["a", "\ud800x\x00"], time.perf_counter() + 20)) == [1]
+    finally:
+        pattern.close()
+
+
+def test_an_answer_that_is_not_one_is_a_cut_search(monkeypatch):
+    monkeypatch.setattr(bounded_regex, "_INLINE_STEPS", 0)
+    monkeypatch.setattr(bounded_regex, "_CHILD", "print('hello', flush=True); input()")
+    pattern = BoundedRegex("x")
+    with pytest.raises(RegexBudgetExceeded):
+        list(pattern.hits(["x"], time.perf_counter() + 20))
+    assert pattern._child is None
+
+
+# TypeError: an embedded Python has no `sys.executable` to start.
+@pytest.mark.parametrize("error", [OSError, TypeError])
+def test_a_helper_that_cannot_start_is_a_cut_search(project, monkeypatch, error):
     def refuse(*_a, **_k):
-        raise OSError("no")
+        raise error("no")
 
     monkeypatch.setattr(bounded_regex.subprocess, "Popen", refuse)
     repo, store = project

@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+### Security - a web page can no longer use an HTTP server that has no token
+
+**This concerns you only if you run `jcodemunch-mcp serve` over HTTP (`streamable-http` or `sse`) without `JCODEMUNCH_HTTP_TOKEN`.** The default stdio setup opens no port, and a server with a token already refused these requests.
+
+**Three setups without a token stop working until you name them:**
+
+- a reverse proxy or tunnel that passes its public name on to a server on `127.0.0.1`,
+- a container client that reaches a server on `127.0.0.1` as `host.docker.internal`,
+- a web app that calls the server from another name.
+
+A name you gave this computer yourself, in its hosts file for example, counts as another name too.
+
+**A desktop app or local HTML file that sends the origin `null` or `file://` needs a token.** Any web page can send `null`, so it cannot be listed.
+
+**The way out for the others:** list the name in `JCODEMUNCH_ALLOWED_HOSTS` (comma-separated, for example `JCODEMUNCH_ALLOWED_HOSTS=host.docker.internal`) or in `allowed_hosts` in `config.jsonc`, or set a token. The refusal names the setting, and the server logs one line at the first refusal.
+
+What was wrong: a web page you had open could make its own name point at your machine. Your browser then sent the page's requests to the server and let the page read the answers, so the page could index a folder and read files from it. Every HTTP server without a token has been affected since 1.3.1.
+
+Now a server without a token checks where a request comes from. On `127.0.0.1` or `localhost` it answers requests made to `localhost`, to an IP address or to a listed name. On every address, a request sent by a web page must come from this machine, from a listed name, or from the IP address the request was made to. Programs that call the server are not affected on an address other than `127.0.0.1`.
+
+### Security - a search pattern can no longer stop the server
+
+`search_text` with a regular expression, and `search_ast` with a `string:/.../` pattern, could keep running on one line of code, and the server answered nothing else until it ended (no answer within 20 seconds in our checks). `search_text` refused a few known patterns; `(a|aa)+$`, and ordinary ones such as `\w+zz` on a long line, passed. `search_ast` had no limit.
+
+Both now keep to their time limit on every line. A pattern that could take very long runs in a second process, which stops itself when the time is up; other searches run as before. When `search_ast` is cut short, its answer says so with `timed_out: true` and a note, and the matches found until then are returned. `search_text` has been affected since 1.3.2, `search_ast` since 1.52.0.
+
+### Security - index_dependency copies the file it checked
+
+`index_dependency` checks that each file of a package really lies inside it, then copies it. A program running at that moment could swap the file for a link to another file, and the other file was copied into the index. The file is now opened once, checked, and copied from what was opened. One that changed in between is left out, with the reason `changed_during_copy`. Affected since 1.108.94.
+
 ## [1.108.564] - 2026-12-25 - index_repo says which files it could not download, and nothing is called safe without them
 
 ### Fixed - index_repo says which files it could not download, and nothing is called safe without them
