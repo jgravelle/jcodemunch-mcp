@@ -61,7 +61,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
         "tools/index_folder.py::_kept_as_unread",
         "tools/search_ast.py::search_ast",
     ),
-    "A path in the project's own `.git`. Git follows it itself on every call, and a clone cannot bring one: SECURITY.md says to trust a `.git` before indexing.": (
+    "A path in the project's own Git data. Git follows it itself on every call: SECURITY.md says to index only a project whose Git data you trust.": (
         "retrieval/freshness.py::_head_signature",
         "retrieval/freshness.py::_resolve_git_dir",
         "tools/resolve_repo.py::_git_common_dir_cheap",
