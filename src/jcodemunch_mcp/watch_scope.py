@@ -39,6 +39,7 @@ from typing import Optional
 from . import config as _config
 from .storage.generation import connect_readonly
 from .exe_path import resolve_program
+from .path_names import leaves_its_folder
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,8 @@ def tree_changed_since(folder: str, db_path: Path, newest_ns: int) -> Optional[b
     limit = newest_ns + _MTIME_SLACK_NS
     folders: set[Path] = {root}
     for rel in paths:
+        if leaves_its_folder(rel):
+            return None  # no file of this folder: nothing is known
         target = root / rel
         folders.add(target.parent)
         try:

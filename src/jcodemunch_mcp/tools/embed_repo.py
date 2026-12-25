@@ -15,6 +15,8 @@ from ..storage import IndexStore
 from ..embeddings.advice import NO_PROVIDER_MESSAGE
 from ._utils import index_status_to_tool_error, resolve_repo
 from ..embeddings.failures import FailureLedger
+from ..key_files import mask_text_of, pieces_of_files
+from ..redact import redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -416,6 +418,8 @@ def embed_texts(
         return _embed_local_onnx(texts, model)
     if provider == "sentence_transformers":
         return _embed_sentence_transformers(texts, model)
+    if provider in REMOTE_PROVIDERS:
+        texts = [redact_text(text) for text in texts]  # a query too
     if provider == "gemini":
         return _embed_gemini(texts, model, task_type=task_type)
     if provider == "openai":
@@ -430,6 +434,32 @@ def _sym_text(sym: dict) -> str:
     """Build the text string used to represent a symbol for embedding."""
     parts = [sym.get("name", ""), sym.get("signature", ""), sym.get("summary", "")]
     return " ".join(p for p in parts if p).strip() or sym.get("name", "")
+
+
+#: Providers that get the text over the network.
+REMOTE_PROVIDERS = ("gemini", "openai")
+
+
+def symbol_texts(
+    batch: list[dict], provider: str, store, owner: str, name: str, root: Optional[str] = None
+) -> list[str]:
+    """What represents each symbol, with credentials masked when it leaves the
+    machine: a constant's signature holds its value. Each part on its own, so
+    that the next one cannot hide where a cut value ends."""
+    if provider not in REMOTE_PROVIDERS:
+        return [_sym_text(sym) for sym in batch]
+    files = {sym.get("file") or "" for sym in batch}
+    pieces, unread = pieces_of_files(store, owner, name, files, root)
+    parts = ("name", "signature", "summary")
+    return [
+        _sym_text(
+            {
+                part: redact_text(mask_text_of(sym.get(part) or "", pieces, (sym.get("file") or "") in unread))
+                for part in parts
+            }
+        )
+        for sym in batch
+    ]
 
 
 # ── Tool ───────────────────────────────────────────────────────────────────
@@ -582,7 +612,7 @@ def embed_repo(
     _embed_total = len(symbols_to_embed)
     for i in range(0, _embed_total, batch_size):
         batch = symbols_to_embed[i : i + batch_size]
-        texts = [_sym_text(s) for s in batch]
+        texts = symbol_texts(batch, provider, store, owner, name, index.source_root)
         try:
             vecs = embed_texts(texts, provider, model, task_type=doc_task_type)
         except Exception as exc:

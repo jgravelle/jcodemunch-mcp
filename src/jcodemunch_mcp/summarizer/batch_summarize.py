@@ -7,12 +7,16 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
 from .. import config as _config
 from ..parser.symbols import Symbol
+from ..key_files import mask_text_of
+from ..private_keys import NO_KEYS, KeyPieces, key_pieces, may_hold_a_piece
 from ..redact import redact_text
+from ..security import resolve_within
 from .xml_doc import unwrap_xml_doc_summary
 
 logger = logging.getLogger(__name__)
@@ -675,10 +679,11 @@ class BaseSummarizer:
         context_lines = list(
             dict.fromkeys(s.ecosystem_context for s in symbols if s.ecosystem_context)
         )
+        keys: dict[str, Optional[KeyPieces]] = {}
         if context_lines:
             lines.append("Context:")
             for ctx in context_lines:
-                lines.append(ctx)
+                lines.append(self._sendable(ctx, [s.file for s in symbols if s.ecosystem_context == ctx], keys))
             lines.append("")
 
         # summarizer_body_chars > 0 (opt-in, default 0): also send each symbol's
@@ -689,12 +694,13 @@ class BaseSummarizer:
         source_bytes: dict[str, bytes] = {}
         lines.append("Input:")
         for i, sym in enumerate(symbols, 1):
-            lines.append(f"{i}. {sym.kind}: {sym.signature}")
-            body = self._symbol_body(sym, body_chars, source_bytes) if body_chars > 0 else ""
+            # A constant's signature holds its value.
+            lines.append(f"{i}. {sym.kind}: {self._sendable(sym.signature or '', [sym.file], keys)}")
+            body = self._symbol_body(sym, body_chars, source_bytes, keys) if body_chars > 0 else ""
             if not body:
                 continue  # signature only
             if sym.decorators:
-                lines.append("   decorators: " + redact_text(" ".join(sym.decorators)))
+                lines.append("   decorators: " + self._sendable(" ".join(sym.decorators), [sym.file], keys))
             lines.append("   body:")
             lines.extend("   | " + line for line in body.splitlines())
 
@@ -733,7 +739,9 @@ class BaseSummarizer:
             return 0
         return chars
 
-    def _symbol_body(self, sym: Symbol, limit: int, source_bytes: dict[str, bytes]) -> str:
+    def _symbol_body(
+        self, sym: Symbol, limit: int, source_bytes: dict[str, bytes], keys: Optional[dict[str, Optional[KeyPieces]]] = None
+    ) -> str:
         """The symbol's own source from the index's text, first `limit` characters.
 
         byte_offset/byte_length are positions in the UTF-8 encoding of the text the
@@ -752,7 +760,34 @@ class BaseSummarizer:
                 text = None
             raw = source_bytes[sym.file] = text.encode("utf-8") if text else b""
         span = raw[sym.byte_offset : sym.byte_offset + sym.byte_length]
-        return redact_text(span.decode("utf-8", "replace"))[:limit]
+        return self._sendable(span.decode("utf-8", "replace"), [sym.file], {} if keys is None else keys)[:limit]
+
+    def _sendable(self, text: str, files: list[str], keys: dict[str, Optional[KeyPieces]]) -> str:
+        """``text`` of ``files`` with credentials masked. A part of a private key
+        is known only by the whole file, so that is read, once for each file in
+        ``keys``, when the text holds anything that looks like key text. With no
+        copy to read, everything that could be a part of a key is masked."""
+        if may_hold_a_piece(text):
+            for file in files:
+                if file not in keys:
+                    source = self._text_of(file)
+                    keys[file] = None if source is None else key_pieces([source])
+                pieces = keys[file]
+                text = mask_text_of(text, pieces or NO_KEYS, pieces is None)
+        return redact_text(text)
+
+    def _text_of(self, file: str) -> Optional[str]:
+        """The index's text of ``file``, or without one (`cache_mode:
+        metadata_only`) the file on disk. Only to learn from, never to send."""
+        try:
+            source = self.source_for(file) if self.source_for is not None else None
+            if source is None and self.repo and file:
+                path = resolve_within(Path(self.repo), file)
+                source = path.read_text("utf-8", "replace") if path else None
+            return source
+        except Exception:  # no text is no failure of the batch
+            logger.debug("no text for %s", file, exc_info=True)
+            return None
 
     def _parse_response(self, text: str, expected_count: int) -> list[str]:
         """Parse numbered summaries from response."""

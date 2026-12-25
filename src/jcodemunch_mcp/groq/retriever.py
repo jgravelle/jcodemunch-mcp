@@ -6,6 +6,7 @@ import sys
 from typing import Optional
 
 from ..tools.list_repos import list_repos
+from ..key_files import mask_reply_keys
 from ..tools.get_ranked_context import get_ranked_context
 from ..tools.index_folder import index_folder
 
@@ -126,6 +127,8 @@ def retrieve_context(
     if "error" in result:
         return "", result
 
+    # Sent to Groq, so masked whatever the setting for replies says.
+    result = mask_reply_keys(result, {"repo": repo_id}, storage_path, sent=True)[0]
     items = result.get("context_items", [])
     if not items:
         return "", result

@@ -3,7 +3,6 @@
 import functools
 import json
 import logging
-import os
 import posixpath
 import re
 import sys
@@ -12,6 +11,7 @@ from collections import deque
 from pathlib import Path
 from typing import Iterable, Optional
 
+from ..path_names import join_local
 from .astro_shared import mask_html_comments_keep_offsets, split_astro_frontmatter
 from .languages import template_underlying_language
 from .template_shared import TEMPLATE_ENGINE_LANGUAGES, mask_template_keep_offsets
@@ -2916,8 +2916,10 @@ def build_racket_collection_map(source_root: str, source_files) -> dict[str, lis
         return cached
     mapping: dict[str, list[str]] = {}
     for info in infos:
+        if (on_disk := join_local(source_root, info)) is None:
+            continue
         try:
-            with open(os.path.join(source_root, *info.split("/")), encoding="utf-8", errors="replace") as fh:
+            with open(on_disk, encoding="utf-8", errors="replace") as fh:
                 text = fh.read(65536)
         except OSError:
             logger.debug("info.rkt unreadable: %s", info, exc_info=True)
@@ -4988,7 +4990,10 @@ def _load_tsconfig_aliases(
             if not isinstance(ref, str):
                 continue
             ref_path = ref if ref.endswith(".json") else ref + ".json"
-            extended = (cfg_path.parent / ref_path).resolve()
+            extended = join_local(cfg_path.parent, ref_path)
+            if extended is None:
+                continue
+            extended = extended.resolve()
             try:
                 extended.relative_to(root)  # must stay inside the repo
             except ValueError:

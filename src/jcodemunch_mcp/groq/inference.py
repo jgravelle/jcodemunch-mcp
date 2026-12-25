@@ -3,6 +3,7 @@
 import sys
 from typing import Iterator, Optional
 
+from ..redact import redact_text
 from .config import GcmConfig
 
 
@@ -21,6 +22,17 @@ def _get_client(cfg: GcmConfig):
     return OpenAI(api_key=cfg.groq_api_key, base_url=cfg.base_url)
 
 
+def _messages(cfg: GcmConfig, context: str, question: str, history: Optional[list[dict]]) -> list[dict]:
+    """What is sent, with credentials masked: every request goes through here."""
+    user_content = f"## Code Context\n\n{context}\n\n## Question\n\n{question}" if context else question
+    messages = [
+        {"role": "system", "content": cfg.system_prompt},
+        *(history or []),
+        {"role": "user", "content": user_content},
+    ]
+    return [{**message, "content": redact_text(str(message.get("content") or ""))} for message in messages]
+
+
 def ask(
     cfg: GcmConfig,
     context: str,
@@ -30,13 +42,7 @@ def ask(
     """Send question + context to Groq and return the full response (non-streaming)."""
     client = _get_client(cfg)
 
-    messages = [{"role": "system", "content": cfg.system_prompt}]
-
-    if history:
-        messages.extend(history)
-
-    user_content = f"## Code Context\n\n{context}\n\n## Question\n\n{question}" if context else question
-    messages.append({"role": "user", "content": user_content})
+    messages = _messages(cfg, context, question, history)
 
     response = client.chat.completions.create(
         model=cfg.model,
@@ -57,13 +63,7 @@ def ask_stream(
     """Send question + context to Groq and yield response tokens as they arrive."""
     client = _get_client(cfg)
 
-    messages = [{"role": "system", "content": cfg.system_prompt}]
-
-    if history:
-        messages.extend(history)
-
-    user_content = f"## Code Context\n\n{context}\n\n## Question\n\n{question}" if context else question
-    messages.append({"role": "user", "content": user_content})
+    messages = _messages(cfg, context, question, history)
 
     stream = client.chat.completions.create(
         model=cfg.model,

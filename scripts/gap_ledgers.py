@@ -95,6 +95,14 @@ LEDGERS: frozenset[tuple[str, str]] = frozenset(
 #: `check()` green: a ledger moved here stops asking for an issue.
 NOT_LEDGERS: dict[tuple[str, str], str] = {
     (
+        "test_every_folder_join_is_accounted_for.py",
+        "ALLOWED",
+    ): "each function's join is safe for the reason it is listed under",
+    (
+        "test_no_project_text_asks_another_host.py",
+        "NOT_RUN",
+    ): "tools that need a network or a model, or change settings",
+    (
         "test_csharp_type_edges.py",
         "NOT_USES",
     ): "fixture, not a ledger: names that are no use of the type, each asserted to make no edge",
