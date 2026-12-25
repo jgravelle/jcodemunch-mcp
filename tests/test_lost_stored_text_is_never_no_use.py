@@ -353,6 +353,7 @@ def test_a_github_file_whose_twin_is_deleted_upstream_is_not_read_as_no_use(tmp_
     assert answer() == ({"current": True, "basis": "no_source_root"}, "internal_uses_blocking")
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_github_file_renamed_by_letters_keeps_its_answer(tmp_path, monkeypatch):
     """Dropped and written in one save: its copy holds its own text, and stays."""
     store = str(tmp_path / "store")

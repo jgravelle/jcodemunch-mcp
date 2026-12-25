@@ -1209,6 +1209,7 @@ def test_a_name_in_a_file_that_failed_to_parse_is_not_called_free(tmp_path, monk
     assert ask("quite_new") is True
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("ask", ["live", "read", "index_folder"])
 def test_an_index_whose_text_was_not_stored_is_not_current(tmp_path, monkeypatch, ask):
     """The rows were saved first, so after a text write that failed (on Windows,

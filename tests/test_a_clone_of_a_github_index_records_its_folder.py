@@ -211,6 +211,7 @@ def test_one_file_of_the_clone_is_refused_and_nothing_certifies_over_it(clone, t
     _no_tool_certifies(store)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_rebuild_that_stops_leaves_nothing_certified(clone, monkeypatch):
     src, store = clone
     _write(src, {"pkg/a.py": CALLER})
