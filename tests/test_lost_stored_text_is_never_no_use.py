@@ -25,7 +25,8 @@ from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
 from jcodemunch_mcp.tools.index_file import index_file
 from jcodemunch_mcp.tools.index_folder import index_folder
 from tests import macos_paths
-from tests.test_live_tree_check_asks_about_every_file import _commit, _recase, _write
+from tests.letter_case import recase, second_name
+from tests.test_live_tree_check_asks_about_every_file import _commit, _write
 from tests.test_safety_checks_see_live_code import SIX, _tool_answer
 
 UTIL = "def helper():\n    return 42\n"
@@ -55,6 +56,14 @@ def _project(base: Path, files: dict, *folders: str):
 def _copy(repo: str, store: str, rel: str) -> Path:
     owner, name = repo.split("/", 1)
     return IndexStore(base_path=store)._sqlite._content_dir(owner, name) / rel
+
+
+def _one_copy_for_two_names(monkeypatch, repo: str, store: str, folder: str) -> None:
+    """The stored text on a disk that ignores letter case, on every system."""
+    content = _copy(repo, store, "")
+    for real in (content, content / folder):
+        second_name(monkeypatch, real, real.with_name(real.name.swapcase()))
+    assert SQLiteIndexStore._shares_copies(content)
 
 
 def _missing(repo: str, store: str) -> list:
@@ -161,10 +170,9 @@ def test_dropping_an_old_spelling_keeps_the_copy_the_new_one_uses(tmp_path, monk
     if rules == "paths_as_on_macos":
         macos_paths.use(monkeypatch)
     src, repo, store = _project(tmp_path, {"pkg/util.py": UTIL, "build/app/two.py": CALLER}, "pkg", "build/app")
-    if not (src / "build" / "APP").exists():
-        pytest.skip("this file system tells the two names apart")
+    _one_copy_for_two_names(monkeypatch, repo, store, "build/app")
     owner, name = repo.split("/", 1)
-    _recase(src / "build" / "app", src / "build" / "APP")
+    recase(monkeypatch, src / "build" / "app", src / "build" / "APP")
     s = IndexStore(base_path=store)
     index = s.load_index(owner, name)
     # Two rows for one file, as a re-index under the new letters leaves them.
@@ -214,16 +222,15 @@ def test_a_copy_that_holds_the_other_spellings_text_is_read_again(tmp_path, monk
     if rules == "paths_as_on_macos":
         macos_paths.use(monkeypatch)
     src, repo, store = _project(tmp_path, {"pkg/util.py": UTIL, "lib/app/k.py": USES, "lib/z.py": "z = 1\n"})
-    if not (src / "lib" / "APP").exists():
-        pytest.skip("this file system tells the two names apart")
+    _one_copy_for_two_names(monkeypatch, repo, store, "lib/app")
     whole = {tool: _tool_answer(tool, repo, store) for tool in SIX}
-    _recase(src / "lib" / "app", src / "lib" / "APP")
+    recase(monkeypatch, src / "lib" / "app", src / "lib" / "APP")
     _write(src, {"lib/APP/k.py": NO_USE})
     ROUTES[route](src, "lib/APP/k.py", store)
     held = IndexStore(base_path=store).load_index(*repo.split("/", 1))
     # The save itself voids the row whose text it replaced (or drops it).
     assert not held.file_hashes.get("lib/app/k.py")
-    _recase(src / "lib" / "APP", src / "lib" / "app")
+    recase(monkeypatch, src / "lib" / "APP", src / "lib" / "app")
     _write(src, {"lib/app/k.py": USES})
     if then == "index_first":
         ROUTES["whole"](src, "", store)

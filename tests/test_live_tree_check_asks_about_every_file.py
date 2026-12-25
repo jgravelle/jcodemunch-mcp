@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from tests import macos_paths
+from tests.letter_case import recase, second_name
 from jcodemunch_mcp import refresh_on_read as ror
 from jcodemunch_mcp.storage.sqlite_store import _cache_clear
 from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
@@ -1015,20 +1016,17 @@ def test_an_indexed_subfolder_is_walked_as_it_was_indexed(tmp_path, folder, new,
 
 @pytest.mark.parametrize("ask", ["live", "read", "read_committed"])
 @pytest.mark.parametrize("folders", [["b"], ["a", "b"]], ids=["alone", "beside_another"])
-def test_a_case_rename_of_an_indexed_subfolder_keeps_its_files(tmp_path, folders, ask):
+def test_a_case_rename_of_an_indexed_subfolder_keeps_its_files(tmp_path, monkeypatch, folders, ask):
     """Its files were dropped as renamed and the new spelling was outside the index."""
     src = tmp_path / "proj"
     src.mkdir()
     _write(src, {f"{folders[0]}/util.py": UTIL, "b/c.py": CALLER})
     _commit(src)
-    if not (src / "B").exists():
-        pytest.skip("this file system tells the two names apart")
     store = str(tmp_path / "store")
     for folder in folders:
         repo = index_folder(str(src / folder), use_ai_summaries=False, storage_path=store, identity_mode="git")["repo"]
     before = _files(repo, store)
-    (src / "b").rename(src / "t")
-    (src / "t").rename(src / "B")
+    recase(monkeypatch, src / "b", src / "B")
     if ask == "read_committed":  # git names every file under the new spelling
         _git(src, "rm", "-rq", "--cached", ".")
         _commit(src)
@@ -1038,7 +1036,8 @@ def test_a_case_rename_of_an_indexed_subfolder_keeps_its_files(tmp_path, folders
         ror.refresh_before_read(repo, store)
     else:
         assert _live(repo, store)["current"] is True
-    if ask == "read_committed":
+    # Linux's git tells the two names apart, so a read is told of the new one there too.
+    if ask == "read_committed" or (ask == "read" and (src / "b").is_symlink()):
         assert _files(repo, store) >= before  # the new spelling is added too (L-483)
         return
     assert _files(repo, store) == before
@@ -1054,11 +1053,6 @@ def _index_all(src, store, *folders):
     return repo
 
 
-def _recase(folder, to):
-    folder.rename(folder.with_name("between"))
-    folder.with_name("between").rename(to)
-
-
 @pytest.fixture(params=["paths_as_here", "paths_as_on_macos"])
 def paths(request, monkeypatch):
     if request.param == "paths_as_on_macos":
@@ -1072,20 +1066,18 @@ def paths(request, monkeypatch):
     ("src/in/", "src/in/one.py", set(), {"src/in/one.py"}),
     ("SRC/one.py", "src/one.py", {"src/one.py"}, set()),
 ], ids=["file_rule_ends", "folder_rule_ends", "rule_begins"])
-def test_an_ignore_rule_is_matched_against_the_name_on_disk(tmp_path, folders, rule, uses, before, after):
+def test_an_ignore_rule_is_matched_against_the_name_on_disk(tmp_path, monkeypatch, folders, rule, uses, before, after):
     """`src/one.py` stayed ignored after `src` became `SRC`, though the rule no
     longer names it: "safe to delete" over a use the indexer would have read."""
     src = tmp_path / "proj"
     src.mkdir()
     _write(src, {".gitignore": rule + "\n", "src/util.py": UTIL, uses: CALLER, "lib/z.py": "z = 1\n"})
     _commit(src)
-    if not (src / "SRC").exists():
-        pytest.skip("this file system tells the two names apart")
     store = str(tmp_path / "store")
     repo = _index_all(src, store, *folders)
     rest = {"src/util.py"} | ({"lib/z.py"} if len(folders) > 1 else set())
     assert _files(repo, store) == rest | before
-    _recase(src / "src", src / "SRC")
+    recase(monkeypatch, src / "src", src / "SRC")
     live = _live(repo, store)
     if not live["current"]:
         # macOS resolves no letter case, so the re-index refuses the old
@@ -1419,11 +1411,9 @@ def test_a_new_file_in_a_recased_folder_is_never_dropped_for_its_letters(tmp_pat
     src.mkdir()
     _write(src, {"src/util.py": UTIL, "lib/z.py": "z = 1\n"})
     _commit(src)
-    if not (src / "SRC").exists():
-        pytest.skip("this file system tells the two names apart")
     store = str(tmp_path / "store")
     repo = _index_all(src, store, "src", "lib")
-    _recase(src / "src", src / "SRC")
+    recase(monkeypatch, src / "src", src / "SRC")
     _write(src, {"SRC/new.py": CALLER})
     assert check_delete_safe(repo, "helper", storage_path=store)["verdict"] != "safe_to_delete"
     assert not _live(repo, store)["current"] or "src/new.py" in _files(repo, store)
@@ -1436,8 +1426,7 @@ def test_a_change_named_in_the_disks_letters_is_indexed(tmp_path, monkeypatch, t
     macos_paths.use(monkeypatch)
     src = tmp_path / "proj"
     _write(src, {"a.py": "a = 1\n"})
-    if not (tmp_path / typed).exists():
-        pytest.skip("this file system tells the two names apart")
+    second_name(monkeypatch, src, tmp_path / typed)
     store = str(tmp_path / "store")
     repo = index_folder(str(tmp_path / typed), use_ai_summaries=False, storage_path=store)["repo"]
     _write(src, {"new.py": "n = 1\n"})
@@ -1459,8 +1448,7 @@ def test_a_path_is_outside_only_when_no_parent_is_the_folder(tmp_path, monkeypat
     for outside in ("srcs/two.py", "three.py", "gone/four.py"):
         assert below_on_disk(str(tmp_path / outside), root) is None
         assert _should_index_file(tmp_path / outside, _build_index_filters(Path(root)), [])[1] == "path_traversal"
-    if not (tmp_path / "SRC").exists():
-        pytest.skip("this file system tells the two names apart")
+    second_name(monkeypatch, tmp_path / "src", tmp_path / "SRC")
     assert below_on_disk(str(tmp_path / "SRC" / "in" / "one.py"), root) == "in/one.py"
     assert below_on_disk(str(tmp_path / "SRC" / "gone" / "deleted.py"), root) == "gone/deleted.py"
     ok, reason, rel, _ = _should_index_file(tmp_path / "SRC" / "in" / "one.py", _build_index_filters(Path(root)), [])
@@ -1507,7 +1495,7 @@ def test_a_disk_without_file_ids_lets_nothing_in(tmp_path, monkeypatch):
     ("many_new", "src"), ("many_new_and_one_gone", "src"), ("one_gone_of_many", ""), ("only_one_gone", ""),
     ("many_new_recased", "SRC"),
 ])
-def test_the_call_the_answer_names_clears_it(tmp_path, case, named):
+def test_the_call_the_answer_names_clears_it(tmp_path, monkeypatch, case, named):
     """With several indexed folders it named the whole project, and for a
     deleted one it could name a folder that is not there."""
     src = tmp_path / "proj"
@@ -1523,9 +1511,7 @@ def test_the_call_the_answer_names_clears_it(tmp_path, case, named):
     if "gone" in case:
         shutil.rmtree(src / "lib")
     if "recased" in case:
-        if not (src / "SRC").exists():
-            pytest.skip("this file system tells the two names apart")
-        _recase(src / "src", src / "SRC")
+        recase(monkeypatch, src / "src", src / "SRC")
     live = _live(repo, store)
     assert live["reason"] == "too_many_files"
     assert live["args"]["path"] == str(src / named) and Path(live["args"]["path"]).is_dir()
@@ -1627,13 +1613,22 @@ def test_an_index_store_inside_the_project_is_not_walked(tmp_path):
 
 @pytest.mark.parametrize("walks_in", [False, True])
 def test_a_junction_out_of_the_tree_neither_blocks_nor_adds(tmp_path, monkeypatch, walks_in):
-    """Python before 3.12 walks into a Windows junction; the indexer refuses what is there."""
-    winapi = pytest.importorskip("_winapi", reason="junctions are a Windows thing")
+    """Python before 3.12 walks into a Windows junction; the indexer refuses what is there.
+    Elsewhere a symbolic link stands in, and a walk that follows it."""
     src, repo, store = _project(tmp_path, {"util.py": UTIL, "pkg/one.py": "x = 1\n"}, git=False)
     _write(tmp_path / "elsewhere", {"deep/new.py": CALLER})
-    winapi.CreateJunction(str(tmp_path / "elsewhere"), str(src / "link"))
-    if walks_in:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(src / "link"))
+    else:
+        (src / "link").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    if walks_in and sys.platform == "win32":
         monkeypatch.setattr(os.path, "isjunction", lambda path: False, raising=False)
+    elif walks_in:
+        walk = os.walk
+        monkeypatch.setattr(os, "walk", lambda top, **kw: walk(top, **{**kw, "followlinks": True}))
+    if walks_in:
         assert any("deep" in dirs for _, dirs, _ in os.walk(src)), "the walk did not enter the junction"
     assert ror.live_tree_check(repo, store) == {"current": True}
 
