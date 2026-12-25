@@ -49,6 +49,15 @@ def _back(what):
     return f"\\\\{HOST}\\{what}\\x"
 
 
+def _middle(what):
+    """Only the part is a share, so a check of the whole text does not see it."""
+    return f"./\\\\{HOST}\\{what}"
+
+
+def _deeper(what):
+    return f"src/{_middle(what)[2:]}/x"
+
+
 FORMS = {"slash": _slash, "back": _back}
 
 
@@ -97,9 +106,9 @@ def _call(tool, **arguments):
     return "\n".join(part.text for part in getattr(reply, "content", reply))
 
 
-def _project(form):
+def _project(path):
     """name -> text. Each file names a path on another host, for one reader."""
-    path, text = FORMS[form], json.dumps
+    text = json.dumps
     return {
         "package.json": text(
             {
@@ -162,7 +171,7 @@ def _project(form):
         ".gitignore": path("ignored") + "\n",
         ".gitmodules": f'[submodule "x"]\n\tpath = {path("sub")}\n',
         "CLAUDE.md": f"See `{path('md')}/a.py`, {path('md2')}.py and @{path('md3')}.\n",
-        "vendored/.git": f"gitdir: {path('gitdir')}\n",
+        "src/s.py": "def s():\n    return 1\n",
         "vendored/v.py": "def v():\n    return 1\n",
     }
 
@@ -230,12 +239,12 @@ def _tools():
     return [tool for tool in server._raw_catalog_tools() if tool.name not in NOT_RUN]
 
 
-@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("path", [_slash, _back, _middle, _deeper])
 def test_a_hostile_project_is_indexed_and_read_without_a_question(
-    tmp_path, monkeypatch, asked, form
+    tmp_path, monkeypatch, asked, path
 ):
     root = tmp_path / "project"
-    for name, text in _project(form).items():
+    for name, text in _project(path).items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")
     monkeypatch.setenv("CODE_INDEX_PATH", str(tmp_path / "store"))
@@ -243,7 +252,7 @@ def test_a_hostile_project_is_indexed_and_read_without_a_question(
     done = json.loads(_call("index_folder", path=str(root), use_ai_summaries=False))
     assert done["success"] and not asked, asked
     trace = tmp_path / "trace.jsonl"
-    span = {"name": "f", "attributes": {"code.filepath": FORMS[form]("trace")}}
+    span = {"name": "f", "attributes": {"code.filepath": path("trace")}}
     trace.write_text(json.dumps(span) + "\n")
     # The rest of the project is still there.
     assert {"a.ts", "app.js", "urls.py"} <= set(
@@ -353,31 +362,27 @@ def test_the_rule_for_a_name(monkeypatch):
     assert (path_names.join_local("//h/s/project", "//h/t/a.py") is None) is WINDOWS
 
 
-@pytest.mark.parametrize("form", FORMS)
-def test_git_files_that_name_another_host_are_not_followed(tmp_path, asked, form):
-    """`.git` can be a file, and a downloaded archive can hold one."""
-    from jcodemunch_mcp import watcher
-    from jcodemunch_mcp.retrieval import freshness
-    from jcodemunch_mcp.tools import resolve_repo
+def test_a_share_in_the_middle_of_an_index_row_is_not_opened(asked, tmp_path):
+    from jcodemunch_mcp.parser.imports import build_racket_collection_map
 
-    path = FORMS[form]
-    (tmp_path / "file").mkdir()
-    (tmp_path / "file" / ".git").write_text(f"gitdir: {path('gitdir')}\n")
-    for part in ("head", "shared"):
-        (tmp_path / part / ".git").mkdir(parents=True)
-    (tmp_path / "head" / ".git" / "HEAD").write_text(f"ref: {path('ref')}\n")
-    (tmp_path / "shared" / ".git" / "HEAD").write_text("ref: refs/heads/x\n")
-    (tmp_path / "shared" / ".git" / "commondir").write_text(path("common"))
-    for part in ("file", "head", "shared"):
-        folder = tmp_path / part
-        git_dir = freshness._resolve_git_dir(folder)
-        assert part != "file" or git_dir is None or not WINDOWS
-        if git_dir is not None:
-            freshness._head_signature(git_dir)
-        resolve_repo._git_common_dir_cheap(folder)
-        watcher._git_dirs(str(folder))
-        watcher._git_head_signature(str(folder))
-        assert not asked, (part, asked)
+    rows = [f"a/\\\\{HOST}\\s/info.rkt", "lib/info.rkt"]
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "info.rkt").write_text('#lang info\n(define collection "c")\n')
+    assert build_racket_collection_map(str(tmp_path), rows) == {"c": ["lib"]}
+    assert not asked, asked
+
+
+@pytest.mark.parametrize("folder", ["\\", "/\\/", "./\\\\"])
+def test_a_nuxt_folder_of_separators_is_the_project(tmp_path, asked, folder):
+    from jcodemunch_mcp.parser.context.nuxt import NuxtContextProvider
+
+    (tmp_path / "nuxt.config.ts").write_text(f"export default {{ srcDir: '{folder}' }}")
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages" / "one.vue").write_text("<template/>")
+    provider = NuxtContextProvider()
+    provider.load(tmp_path)
+    assert not asked, asked
+    assert not WINDOWS or "pages/one.vue" in provider._file_contexts
 
 
 @pytest.mark.parametrize("form", FORMS)

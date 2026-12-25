@@ -3,7 +3,6 @@
 import functools
 import json
 import logging
-import os
 import posixpath
 import re
 import sys
@@ -2917,8 +2916,10 @@ def build_racket_collection_map(source_root: str, source_files) -> dict[str, lis
         return cached
     mapping: dict[str, list[str]] = {}
     for info in infos:
+        if (on_disk := join_local(source_root, info)) is None:
+            continue
         try:
-            with open(os.path.join(source_root, *info.split("/")), encoding="utf-8", errors="replace") as fh:
+            with open(on_disk, encoding="utf-8", errors="replace") as fh:
                 text = fh.read(65536)
         except OSError:
             logger.debug("info.rkt unreadable: %s", info, exc_info=True)

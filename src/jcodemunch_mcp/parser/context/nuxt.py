@@ -140,7 +140,7 @@ class NuxtContextProvider(ContextProvider):
                 continue
             m = re.search(r"""\bsrcDir\s*:\s*['"]([^'"]+)['"]""", content)
             if m:
-                src_dir = m.group(1).strip().strip("/").removeprefix("./")
+                src_dir = m.group(1).strip().strip("/\\").removeprefix("./")
                 return src_dir if join_local(folder_path, src_dir) is not None else ""
 
         # Fallback probe. Require a Nuxt-shaped child rather than merely an

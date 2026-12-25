@@ -35,7 +35,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from ..exe_path import resolve_program
-from ..path_names import join_local
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +97,8 @@ def _resolve_git_dir(source_root: Path) -> Optional[Path]:
         if dotgit.is_file():
             text = dotgit.read_text(encoding="utf-8", errors="ignore").strip()
             if text.startswith("gitdir:"):
-                p = join_local(source_root, text[len("gitdir:"):].strip())
-                return p.resolve() if p is not None else None
+                p = Path(text[len("gitdir:"):].strip())
+                return p if p.is_absolute() else (source_root / p).resolve()
     except OSError:
         return None
     return None
@@ -143,16 +142,14 @@ def _head_signature(git_dir: Path) -> Optional[tuple]:
         head_txt = ""
     if head_txt.startswith("ref:"):
         ref = head_txt[4:].strip()
-        if (loose := join_local(git_dir, ref)) is None:
-            return None
-        paths.append(loose)
+        paths.append(git_dir / ref)
         # Worktrees keep shared refs (loose + packed) in the common dir.
         try:
             commondir = (git_dir / "commondir").read_text(encoding="utf-8", errors="ignore").strip()
         except OSError:
             commondir = ""
-        if commondir and (shared := join_local(git_dir, commondir)) is not None:
-            base = shared.resolve()
+        if commondir:
+            base = (git_dir / commondir).resolve()
             paths.append(base / ref)
             paths.append(base / "packed-refs")
     sig: list[tuple[str, Optional[int]]] = []

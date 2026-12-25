@@ -97,7 +97,9 @@ def _expand_glob(root: Path, pattern: str) -> list[Path]:
                             next_bases.append(c)
                 bases = next_bases
             else:
-                bases = [b / part for b in bases if (b / part).exists()]
+                # Each part again: `a/\\host\share` is a share only from here.
+                named = [join_local(b, part) for b in bases]
+                bases = [b for b in named if b is not None and b.exists()]
         out = [b for b in bases if b.is_dir()]
         return out
 

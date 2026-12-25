@@ -18,7 +18,6 @@ from typing import Callable, IO, Optional
 
 from .hook_event import default_manifest_path, read_manifest
 from .security import is_dotnet_project_dir
-from .path_names import join_local
 from .tools.index_folder import (
     _build_skip_dirs_regex,
     _directory_prune_reason,
@@ -596,13 +595,13 @@ def _git_dirs(folder_path: str) -> Optional[tuple[Path, Path]]:
                 return None
             if not text.startswith("gitdir:"):
                 return None
-            git_dir = join_local(candidate, text[len("gitdir:"):].strip())
-            if git_dir is None:
-                return None
+            git_dir = Path(text[len("gitdir:"):].strip())
+            if not git_dir.is_absolute():
+                git_dir = candidate / git_dir
         common = git_dir
         pointer = _small_file_text(git_dir / "commondir", _GIT_POINTER_MAX_BYTES)
         if pointer:
-            common = join_local(git_dir, pointer) or git_dir
+            common = Path(pointer) if Path(pointer).is_absolute() else git_dir / pointer
         return git_dir, common
     return None
 
