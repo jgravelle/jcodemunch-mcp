@@ -8,13 +8,14 @@
 
 A private key written in a source file is now masked in every tool reply, and in everything this package sends to a summarizer, to a remote embedding provider or, through `gcm`, to Groq.
 
-**If a private key stood in a source file you indexed, replace that key when an agent used the index, or when one of the services below was on. For the services, do the same for API keys and tokens written in the source.** Upgrading stops new copies. It doesn't take back what was already sent.
+**If a private key stood in a source file you indexed, replace that key if an agent used the index or if one of the services below was on. If one of the services was on, also replace the API keys and tokens written in the source. If an agent used the index with a version before 1.51.0, or with any version from 1.81.2 through 1.108.544, also replace the API keys and tokens written in the source: before 1.51.0 no reply was masked, and from 1.81.2 through 1.108.544 `get_symbol_source`, `get_file_content` and `get_context_bundle` masked nothing.** Upgrading stops new copies. It doesn't take back what was already sent.
 
 What was wrong:
 
-- Since 1.51.0 the redactor masked only the `BEGIN ... PRIVATE KEY` line. The key under it came through in the replies your agent reads, and so reached the provider of its model. Before 1.51.0 no reply was masked. Before 1.108.545, `get_symbol_source`, `get_file_content` and `get_context_bundle` masked nothing at all.
+- Since 1.51.0 the redactor masked only the `BEGIN ... PRIVATE KEY` line. The key under it came through in the replies your agent reads, and so reached the provider of its model. Before 1.51.0 no reply was masked. From 1.81.2 through 1.108.544, `get_symbol_source`, `get_file_content` and `get_context_bundle` masked nothing at all.
 - **SECURITY.md said from 1.108.274 through 1.108.564 that PEM private keys were covered. That was wrong.** It is corrected.
 - Encrypted and PGP private keys were not recognized.
+- From 1.108.255, the text that the session-start hook gives your agent after a compaction showed symbol summaries unmasked, for every kind of credential. Such a summary is usually the first sentence of a docstring or the start of a function's signature. If a key or token stood there, replace it.
 - Text sent to a service was not masked for any kind of credential, except where symbol bodies are sent to a summarizer; there only the key under the `BEGIN` line was missed. A signature can hold a whole key, for example a Swift or C# constant.
 
 The services, and what had to be set for each:
@@ -42,9 +43,9 @@ SECURITY.md names the forms that are not recognized, such as PuTTY, XML and JWK 
 
 ### Security - on Windows, a project's text no longer leads to another computer
 
-On Windows, a path such as `//host/share/x` names another computer. When such a path stood in a project's own files, indexing or reading that project could make Windows ask for it there. Windows is known to offer your sign-in to such a computer; we have not tested that. In our tests the earlier version asked for such paths and this one asks for none, with every request stopped before it left the machine. macOS and Linux are not affected.
+On Windows, a path such as `//host/share/x` names another computer. When such a path stood in a project's own files, indexing or reading that project could make Windows ask for it there. Windows can then offer your sign-in to that computer; we have not tested that. In our tests the earlier version asked for such paths and this one asks for none, with every request stopped before it left the machine. macOS and Linux are not affected.
 
-**Affected on Windows, with default settings: `index_repo` from 0.2.5, `index_folder` from 1.2.11 and `list_workspaces` from 1.108.0, each through 1.108.564.** It needs a project that somebody wrote for this purpose. Upgrade; nothing else is needed.
+**Affected on Windows, with default settings: `index_repo` from 0.2.5, `index_folder` from 1.2.11 and `list_workspaces` from 1.108.0, each through 1.108.564.** It needs a project that somebody wrote for this purpose. Upgrade. We have no sign that anyone used this, and no way to see it.
 
 - A path from a project's text, from GitHub's file list or from an index is checked before the disk is asked.
 - `index_repo` on Windows leaves out a file with such a name, lists it in `not_downloaded_files`, and the safety checks certify nothing until it is excluded with `extra_ignore_patterns`.

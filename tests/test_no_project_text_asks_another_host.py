@@ -567,9 +567,15 @@ def test_a_github_file_with_such_a_name_is_left_out_and_said(
     assert _certifies(tool, github.store)
     IndexStore(base_path=github.store).delete_index("o", "r")
     got = github.index({**files, name: USE})
-    assert got["success"] and not asked, (got, asked)
+    assert not asked, (got, asked)
     if not WINDOWS:
+        # An absolute path there: the save refuses it, as it did before. A name
+        # with backslashes is an ordinary one.
+        said = f"Indexing failed: Unsafe file path in raw_files: {name}"
+        assert got["success"] or (form, got["error"]) == ("slash", said), got
+        assert got["success"] is (form == "back")
         return
+    assert got["success"], got
     assert set(github.held().source_files) == set(files)
     assert name not in github.asked
     assert got["not_downloaded_files"] == [name]
