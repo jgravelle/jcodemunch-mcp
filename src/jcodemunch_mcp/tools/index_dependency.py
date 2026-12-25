@@ -494,8 +494,9 @@ def _copy_checked(src_file: Path, dest_file: Path, src_root: Path, max_size: int
     the time it is opened: another program swaps in a link, and the copy brought
     a file from outside the package into the index. Here the file is opened
     first, and the open file is asked for its own name, which must lie inside
-    the package. Where the system gives no such name, the path is looked up
-    once more and must still lead to the file that was opened.
+    the package. Where the system gives no such name, or gives one outside for
+    a file that has several names, the path is looked up once more and must
+    still lead to the file that was opened.
     """
     # Not followed where the system can refuse it, never blocking on a pipe.
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
