@@ -15,8 +15,7 @@ from ..storage import IndexStore
 from ..embeddings.advice import NO_PROVIDER_MESSAGE
 from ._utils import index_status_to_tool_error, resolve_repo
 from ..embeddings.failures import FailureLedger
-from ..key_files import pieces_of_files
-from ..private_keys import mask_pieces
+from ..key_files import mask_text_of, pieces_of_files
 from ..redact import redact_text
 
 logger = logging.getLogger(__name__)
@@ -441,16 +440,25 @@ def _sym_text(sym: dict) -> str:
 REMOTE_PROVIDERS = ("gemini", "openai")
 
 
-def symbol_texts(batch: list[dict], provider: str, store, owner: str, name: str) -> list[str]:
+def symbol_texts(
+    batch: list[dict], provider: str, store, owner: str, name: str, root: Optional[str] = None
+) -> list[str]:
     """What represents each symbol, with credentials masked when it leaves the
     machine: a constant's signature holds its value. Each part on its own, so
     that the next one cannot hide where a cut value ends."""
     if provider not in REMOTE_PROVIDERS:
         return [_sym_text(sym) for sym in batch]
-    pieces = pieces_of_files(store, owner, name, {sym["file"] for sym in batch if sym.get("file")})
+    files = {sym.get("file") or "" for sym in batch}
+    pieces, unread = pieces_of_files(store, owner, name, files, root)
     parts = ("name", "signature", "summary")
     return [
-        _sym_text({part: redact_text(mask_pieces(sym.get(part) or "", pieces)[0]) for part in parts}) for sym in batch
+        _sym_text(
+            {
+                part: redact_text(mask_text_of(sym.get(part) or "", pieces, (sym.get("file") or "") in unread))
+                for part in parts
+            }
+        )
+        for sym in batch
     ]
 
 
@@ -604,7 +612,7 @@ def embed_repo(
     _embed_total = len(symbols_to_embed)
     for i in range(0, _embed_total, batch_size):
         batch = symbols_to_embed[i : i + batch_size]
-        texts = symbol_texts(batch, provider, store, owner, name)
+        texts = symbol_texts(batch, provider, store, owner, name, index.source_root)
         try:
             vecs = embed_texts(texts, provider, model, task_type=doc_task_type)
         except Exception as exc:

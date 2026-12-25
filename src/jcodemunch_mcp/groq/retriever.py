@@ -128,7 +128,7 @@ def retrieve_context(
         return "", result
 
     # Sent to Groq, so masked whatever the setting for replies says.
-    result = mask_reply_keys(result, {"repo": repo_id}, storage_path)[0]
+    result = mask_reply_keys(result, {"repo": repo_id}, storage_path, sent=True)[0]
     items = result.get("context_items", [])
     if not items:
         return "", result

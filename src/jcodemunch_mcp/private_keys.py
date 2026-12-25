@@ -17,6 +17,7 @@ A leaf, stdlib only. The mask keeps the length and the line ends.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Iterable, NamedTuple, Optional
 
 MARK = "[REDACTED:private_key]"
@@ -32,7 +33,7 @@ _PRIVATE = re.compile(r"(?:^| )PRIVATE KEY(?: BLOCK)?$")
 # One key character as a file can write it: `\/`, `\u002b`, `&#43;`.
 _ESCAPED_CHAR = r"\\{1,8}(?:/|u00(?:2[bBfF]|3[dD]))|&#(?:43|47|61);"
 _LINE_END = r"\\{1,8}(?:u000[aAdD]|x0[aAdD]|01[25]|[nrt])|%0[aAdD]|&#(?:x0*[aAdD]|1[03]);|<br ?/?>"
-_TOKEN = re.compile(rf"(?:{_LINE_END})|(?P<run>(?:[A-Za-z0-9+/=]+|{_ESCAPED_CHAR})+)")
+_TOKEN = re.compile(rf"(?:{_LINE_END})|(?P<run>(?:[A-Za-z0-9+/]+|{_ESCAPED_CHAR})+=*)")
 _ESCAPED = re.compile(_ESCAPED_CHAR)
 
 #: A full line of a key. PEM uses 64 characters, OpenSSH 70, some PGP tools 76.
@@ -72,13 +73,34 @@ def _runs(text: str, start: int, stop: int) -> list[_Run]:
     return out
 
 
-def _full(runs: list[_Run]) -> set[int]:
+def _full(text: str, runs: list[_Run]) -> set[int]:
     """The places in ``runs`` of the full lines of a key."""
     full = {i for i, run in enumerate(runs) if run.mixed and run.size >= _LINE}
     long = [i for i, run in enumerate(runs) if run.mixed and run.size >= _SHORT_LINE]
     for a, b in zip(long, long[1:]):
         if runs[a].size == runs[b].size:
             full |= {a, b}
+    # One line in many thousands has no digit. Its place and its length tell.
+    sizes = {runs[i].size for i in full}
+    if len(full) < len(runs) and full:
+        same = [i for i in range(len(runs)) if i in full or runs[i].size in sizes]
+        shapes = {
+            _shape(text[runs[a].end : runs[b].start])
+            for a, b in zip(same, same[1:])
+            if a in full and b in full and runs[b].start - runs[a].end <= _GAP
+        }
+        for a, i, b in zip(same, same[1:], same[2:]) if not shapes else ():
+            above, below = text[runs[a].end : runs[i].start], text[runs[i].end : runs[b].start]
+            if a in full and b in full and len(above) <= _GAP and _shape(above) == _shape(below):
+                shapes.add(_shape(above))
+        for order in (same, same[::-1]):
+            for before, i in zip(order, order[1:]):
+                if i in full or before not in full:
+                    continue
+                a, b = sorted((i, before))
+                between = text[runs[a].end : runs[b].start]
+                if len(between) <= _GAP and (_shape(between) in shapes or not shapes and runs[i].size >= _LINE):
+                    full.add(i)
     return full
 
 
@@ -86,6 +108,12 @@ def _shape(between: str) -> str:
     """What stands between two lines of a key, without what differs from line to
     line (the 2 of `PART_2`, a line number, the indent)."""
     return re.sub(r"\n+", "\n", re.sub(r"[^\S\n]+", "", re.sub(r"\w+", "w", between)))
+
+
+def _last_line(run: _Run, text: str) -> bool:
+    """Could ``run`` be the last line of a key of one full line? Nothing shows
+    how its lines stand, so the text itself has to: mixed, or padded."""
+    return run.size >= _PIECE and (run.mixed or text[run.end - 1] == "=")
 
 
 def _follows(text: str, runs: list[_Run], last: int, shapes: set[str]) -> Optional[int]:
@@ -114,7 +142,7 @@ def _shapes(text: str, runs: list[_Run], full: Iterable[int]) -> set[str]:
 def _closed(text: str, start: int, stop: int) -> list[_Run]:
     """BEGIN and END are both there: every full line between them, and the last one."""
     runs = _runs(text, start, stop)
-    full = _full(runs)
+    full = _full(text, runs)
     if not full:
         return []
     keep, last = set(full), max(full)
@@ -122,7 +150,7 @@ def _closed(text: str, start: int, stop: int) -> list[_Run]:
     if tail is not None:
         keep.add(tail)
     else:
-        keep |= {i for i in range(last + 1, len(runs)) if runs[i].mixed and runs[i].size >= _PIECE}
+        keep |= {i for i in range(last + 1, len(runs)) if _last_line(runs[i], text)}
     return [runs[i] for i in sorted(keep)]
 
 
@@ -146,7 +174,7 @@ def _cut_after(text: str, start: int, stop: int) -> list[_Run]:
     runs = _runs(text, start, stop)
     if not runs:
         return []
-    full = _full(runs)
+    full = _full(text, runs)
     first = min(full) if full else None
     if first is None or runs[first].start - start > _HEADERS:
         only = runs[-1]  # cut inside the first line
@@ -154,17 +182,17 @@ def _cut_after(text: str, start: int, stop: int) -> list[_Run]:
         return [only] if near and only.mixed and only.size >= _PIECE else []
     chain, shapes = _chain(text, runs, full, first, 1)
     tail = _follows(text, runs, chain[-1], shapes)
-    if tail is None and chain[-1] + 1 < len(runs):
-        after = runs[chain[-1] + 1]
-        if not shapes and after.mixed and after.size >= _PIECE and after.start - runs[chain[-1]].end <= _GAP:
-            tail = chain[-1] + 1
+    if tail is None and not shapes:
+        after = next((i for i in range(chain[-1] + 1, len(runs)) if runs[i].size >= _PIECE), None)
+        if after is not None and _last_line(runs[after], text) and runs[after].start - runs[chain[-1]].end <= _GAP:
+            tail = after
     return [runs[i] for i in chain + ([tail] if tail is not None else [])]
 
 
 def _cut_before(text: str, start: int, stop: int) -> list[_Run]:
     """No BEGIN: the lines above END, read upwards."""
     runs = _runs(text, max(start, stop - 200_000), stop)
-    full = _full(runs)
+    full = _full(text, runs)
     if not full or stop - runs[max(full)].end > 2 * _GAP:
         return []
     last = max(full)
@@ -174,7 +202,7 @@ def _cut_before(text: str, start: int, stop: int) -> list[_Run]:
     if tail is not None:
         keep.add(tail)
     else:
-        keep |= {i for i in range(last + 1, len(runs)) if runs[i].mixed and runs[i].size >= _PIECE}
+        keep |= {i for i in range(last + 1, len(runs)) if _last_line(runs[i], text)}
     before = chain[0] - 1
     if before >= 0 and not text[: runs[before].start].strip(" \t\"'`"):  # cut inside a line
         keep.add(before)
@@ -245,30 +273,55 @@ NO_KEYS = KeyPieces("", frozenset())
 def key_pieces(texts: Iterable[Optional[str]]) -> KeyPieces:
     """The lines of every private key in ``texts``, each a whole file."""
     lines = {text[run.start : run.end] for text in texts if text for run in _find(text)[1]}
+    lines |= {_ESCAPED.sub(_plain, line) for line in lines if "\\" in line or "&" in line}  # as a parser gives it
     lines = {line for line in lines if len(line) >= _PIECE}
     return KeyPieces("\0".join(sorted(lines)), frozenset(lines)) if lines else NO_KEYS
 
 
 def may_hold_a_piece(text: str) -> bool:
     """Cheap, and never a claim: is there anything here that looks like key text?"""
-    return any(_mixed(run) for run in _LOOKS_LIKE.findall(text))
+    return any(
+        _mixed(run) or len(run) >= _LINE and not run.islower() and not run.isupper()
+        for run in _LOOKS_LIKE.findall(text)
+    )
 
 
-_LOOKS_LIKE = re.compile(r"[A-Za-z0-9+/=]{12,}")
+_LOOKS_LIKE = re.compile(r"[A-Za-z0-9+/=]{8,}")
+
+
+def _plain(found: re.Match) -> str:
+    written = found[0].lower()
+    return "/" if written.endswith(("/", "47;")) else "=" if written.endswith(("3d", "61;")) else "+"
+
+
+def mask_lookalikes(text: str, size: int = _LINE) -> tuple[str, int]:
+    """``text`` without anything that could be key text, for when the file that
+    would tell cannot be read. Hashes and long mixed names go too."""
+    runs = _runs(text, 0, len(text))
+    spans = [(run.start, run.end) for run in runs if run.size >= (size if run.mixed else _LINE)]
+    return (_mask(text, spans), len(spans)) if spans else (text, 0)
+
+
+@lru_cache(maxsize=4)
+def _parts(joined: str) -> frozenset:
+    """Every :data:`_PIECE` characters in a row of the key text, so that a word
+    that is no key costs one look and not a search through all keys."""
+    return frozenset(joined[i : i + _PIECE] for i in range(len(joined) - _PIECE + 1))
 
 
 def mask_pieces(text: str, pieces: KeyPieces) -> tuple[str, int]:
     """``text`` without any part of the keys in ``pieces``, and 1 if it held one."""
     if not pieces.lines:
         return text, 0
-    spans = []
+    spans, parts = [], _parts(pieces.all)
     for run in _runs(text, 0, len(text)):
         if run.end - run.start < _PIECE:
             continue
         word = text[run.start : run.end]
-        if word in pieces.all:
+        if word[:_PIECE] in parts and word in pieces.all:
             spans.append((run.start, run.end))
-        elif run.size >= _LINE:  # a line with a `+` or another line joined to it
+        elif run.size >= _LINE and any(word[i : i + _PIECE] in parts for i in range(len(word) - _PIECE + 1)):
+            # A line with a `+` or another line joined to it.
             spans += [
                 (run.start + at, run.start + at + len(line))
                 for line in pieces.lines

@@ -60,6 +60,16 @@ def _block(label, lines):
     return [f"{DASHES}BEGIN {label}{DASHES}", *lines, f"{DASHES}END {label}{DASHES}"]
 
 
+def _best(work, tries=3):
+    """The shortest of some runs: a busy machine only ever adds time."""
+    took = []
+    for _ in range(tries):
+        started = time.perf_counter()
+        work()
+        took.append(time.perf_counter() - started)
+    return min(took)
+
+
 def _seen(out, lines):
     """The key lines of which any eight characters in a row are still readable."""
     return [
@@ -187,14 +197,12 @@ def test_code_that_only_names_the_markers_stays_readable():
 def test_many_blocks_that_never_end_cost_no_more_than_their_length(piece):
     begin, end = _block("PRIVATE KEY", [])
     one = piece.format(b=begin, e=end)
-    took = []
-    for size in (200_000, 800_000):
-        text = one * (size // len(one))
-        started = time.perf_counter()
-        mask_private_keys(text)
-        took.append(time.perf_counter() - started)
-    # Four times the text: a quadratic scan takes sixteen times as long.
-    assert took[1] < 10 * max(took[0], 0.02), took
+    took = [
+        _best(lambda: mask_private_keys(one * (size // len(one))))
+        for size in (50_000, 800_000)
+    ]
+    # Sixteen times the text: a quadratic scan takes 256 times as long.
+    assert took[1] < 80 * took[0], took
 
 
 WRITTEN = {
@@ -269,7 +277,7 @@ def _clean(reply, key):
 
 def _served(repo, reply):
     """What the server makes of a tool's result before it leaves."""
-    known, _n = mask_reply_keys(reply, {"repo": repo.id}, repo.store)
+    known, _n, _unread = mask_reply_keys(reply, {"repo": repo.id}, repo.store)
     return redact_dict(known)[0]
 
 
@@ -483,6 +491,15 @@ def test_a_file_changed_on_disk_is_read_from_there_too(tmp_path, monkeypatch):
     (tmp_path / "src" / "listed.py").write_bytes(_pieces(new)["listed.py"].encode())
     out = serve("search_ast", pattern="call:*.append", max_results=200)
     assert "LISTED.append" in out and not _seen(out, old + new)
+
+
+def test_a_file_gone_from_the_disk_is_known_by_the_index(tmp_path, monkeypatch):
+    key = _key(28)
+    serve = _index_for_server(tmp_path, monkeypatch, _pieces(key))
+    (tmp_path / "src" / "parts.py").unlink()
+    out = serve("get_file_outline", file_path="parts.py")
+    assert "KEY_PART_3" in out and not _seen(out, key)
+    assert "masking_notice" not in out  # it was read, so nothing had to be guessed
 
 
 def test_the_reply_counts_a_masked_piece(tmp_path, monkeypatch):
@@ -846,6 +863,10 @@ def test_a_summarizer_context_line_and_a_cut_body_hold_no_key(monkeypatch):
     prompt = summarizer._build_prompt([symbol])
     assert "note: " in prompt and "***" in prompt.split("Input:")[1]
     assert not _seen(prompt, key), prompt
+    # Other credentials too.
+    token = "gh" + "p_" + "a1B2" * 9
+    symbol.signature = f'TOKEN = "{token}"'
+    assert token not in summarizer._build_prompt([symbol])
     # One line of the key is the whole signature: only the file says what it is.
     symbol.signature = f'PART_3 = "{key[3]}"'
     assert not _seen(summarizer._build_prompt([symbol]), key)
@@ -893,6 +914,199 @@ def test_the_snapshot_a_hook_writes_holds_no_key(tmp_path, monkeypatch, on):
     )
     assert "Holds " in said, said
     assert (token in said) is (key[2] in said) is (key[5] in said) is (not on)
+
+
+def test_a_file_the_index_does_not_hold_is_asked_too(tmp_path, monkeypatch):
+    """`get_project_intel` reads these from the disk; the index has no entry."""
+    key = _key(20)
+    lines = _block("PRIVATE KEY", key)
+    env = "".join(f"KEY_PART_{i}={x}\n" for i, x in enumerate(lines))
+    files = {"a.py": "def a():\n    return 1\n", ".env.example": env}
+    serve = _index_for_server(tmp_path, monkeypatch, files)
+    out = serve("get_project_intel")
+    assert "KEY_PART_3" in out and not _seen(out, key), out
+    monkeypatch.setenv("JCODEMUNCH_REDACT_RESPONSE_SECRETS", "0")
+    assert _seen(serve("get_project_intel"), key)
+
+
+@pytest.mark.parametrize("copy", ["on-disk", "gone"])
+@pytest.mark.parametrize("route", ["embed_repo", "search_symbols", "summarize_repo"])
+def test_no_copy_in_the_index_is_no_reason_to_send_a_key(
+    tmp_path, monkeypatch, route, copy
+):
+    """`cache_mode: metadata_only` keeps signatures and no text to learn from."""
+    import shutil
+
+    from jcodemunch_mcp.parser.symbols import Symbol
+    from jcodemunch_mcp.storage import IndexStore
+    from jcodemunch_mcp.summarizer.batch_summarize import BaseSummarizer
+    from jcodemunch_mcp.tools import embed_repo
+
+    key, sent, store = _key(21), [], str(tmp_path / "store")
+    src = tmp_path / "src"
+    src.mkdir()
+    named = "\n\ndef Base64Decoder9():\n    return 1\n"
+    (src / "parts.py").write_bytes((_pieces(key)["parts.py"] + named).encode())
+    repo = index_folder(str(src), use_ai_summaries=False, storage_path=store)["repo"]
+    owner, name = repo.split("/", 1)
+    holder = IndexStore(base_path=store)
+    shutil.rmtree(holder._sqlite._content_dir(owner, name))
+    if copy == "gone":
+        (src / "parts.py").unlink()
+    if route == "summarize_repo":
+        summarizer = BaseSummarizer(repo=str(src))
+        summarizer.source_for = lambda file: holder.read_cached_source(
+            owner, name, file
+        )
+        symbols = [
+            Symbol(
+                s["id"],
+                s["file"],
+                s["name"],
+                s["name"],
+                s["kind"],
+                "python",
+                s["signature"],
+            )
+            for s in holder.load_index(owner, name).symbols
+        ]
+        sent.append(summarizer._build_prompt(symbols))
+    else:
+        monkeypatch.setattr(
+            embed_repo, "_detect_provider_detailed", lambda: (("openai", "m"), "", [])
+        )
+        monkeypatch.setattr(
+            embed_repo,
+            "_embed_openai",
+            lambda texts, model: sent.extend(texts) or [[1.0, 0.5]] * len(texts),
+        )
+        if route == "embed_repo":
+            embed_repo.embed_repo(repo, storage_path=store)
+        else:
+            search_symbols(repo, "key part", semantic=True, storage_path=store)
+    text = "\n".join(sent)
+    assert "KEY_PART_3" in text and not _seen(text, key), text
+    # With the file to ask, a name that only looks like key text is sent as it is.
+    assert ("def Base64Decoder9()" in text) is (copy == "on-disk"), text
+
+
+@pytest.mark.parametrize("width", [32, 64, 70])
+@pytest.mark.parametrize("at", [0, 1, 4, 7])
+def test_a_line_without_a_digit_is_still_a_line_of_the_key(width, at):
+    """One 64-character line in about 50,000 has none, one of 32 in about 200."""
+    lines = _key(22, 8, width)
+    lines[at] = "".join("qWeRtYuIoP"[i % 10] for i in range(width))
+    for text in (_block("PRIVATE KEY", lines), _block("PRIVATE KEY", lines)[:-1]):
+        masked, _ = mask_private_keys("\n".join(text))
+        if at == 0 or text[-1].startswith(DASHES) or width >= 40:
+            assert not _seen(masked, lines), masked
+
+
+@pytest.mark.parametrize("cut", ["whole", "noend", "nobegin"])
+def test_no_random_key_leaves_a_line(cut):
+    """A key line is random: a rule about its characters fails for some keys."""
+    rng = random.Random(cut)
+    joined = [
+        "\n".join,
+        "\\n".join,
+        lambda b: "\n".join(f"K{i}={x}" for i, x in enumerate(b)),
+        lambda b: "[\n" + "\n".join(f'  "{x}",' for x in b) + "\n]",
+    ]
+    for n in range(2000):
+        width = rng.choice([32, 64, 70, 76])
+        count = rng.choice([3, 12]) if width == 32 else rng.choice([1, 2, 12])
+        key = _key(rng.random(), count, width, rng.randint(9, width - 2))
+        if count > 3 and n % 3 == 0:
+            key[rng.randrange(count)] = "".join(
+                rng.choices(string.ascii_letters, k=width)
+            )
+        block = _block("PRIVATE KEY", key)
+        block = {"whole": block, "noend": block[:-1], "nobegin": block[1:]}[cut]
+        masked, _ = mask_private_keys(rng.choice(joined)(block))
+        assert not _seen(masked, key), (block, masked)
+
+
+@pytest.mark.parametrize("fault", ["file", "index", "masking"])
+def test_what_cannot_be_checked_is_masked_and_said(tmp_path, monkeypatch, fault):
+    from jcodemunch_mcp import key_files
+    from jcodemunch_mcp.storage import IndexStore
+
+    key = _key(23)
+    serve = _index_for_server(tmp_path, monkeypatch, _pieces(key))
+    key_files._cache.clear()
+
+    def fail(*args, **kwargs):
+        raise PermissionError("locked")
+
+    if fault == "file":
+        monkeypatch.setattr(key_files, "key_pieces", fail)
+    elif fault == "index":
+        monkeypatch.setattr(IndexStore, "open_selective", fail)
+    else:
+        monkeypatch.setattr(key_files, "mask_reply_keys", fail)
+    got = json.loads(serve("search_text", query="LISTED.append"))
+    assert "could not be read" in got["masking_notice"]
+    assert not _seen(json.dumps(got), [line for line in key if len(line) >= 40])
+
+
+def test_a_reply_whose_masking_fails_is_not_served(tmp_path, monkeypatch):
+    serve = _index_for_server(tmp_path, monkeypatch, _pieces(_key(24)))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(redact, "redact_dict", fail)
+    out = serve("get_file_content", file_path="parts.py")
+    assert "was not sent" in out and "KEY_PART" not in out
+
+
+def test_a_piece_is_known_as_a_parser_gives_it():
+    """The file writes `\\/` and `\\u002b`; a parsed value holds `/` and `+`."""
+    from jcodemunch_mcp.private_keys import key_pieces, mask_pieces
+
+    key = [line[:20] + "/ab+" + line[24:] for line in _key(25)]
+    written = (
+        "\\n".join(_block("PRIVATE KEY", key))
+        .replace("/", "\\/")
+        .replace("+", "\\u002b")
+    )
+    pieces = key_pieces([f'{{"key": "{written}"}}'])
+    assert not _seen(mask_pieces(f"value {key[2]} end", pieces)[0], key)
+
+
+def test_a_reply_that_names_many_files_reads_them_once():
+    """With room for fewer files than one reply names, each call read them all again."""
+    from jcodemunch_mcp import key_files
+
+    read = []
+
+    class File(str):
+        def stat(self):
+            return types.SimpleNamespace(st_mtime_ns=1, st_size=1)
+
+        def read_bytes(self):
+            read.append(self)
+            return b"x = 1"
+
+    key_files._cache.clear()
+    for _ in range(2):
+        for i in range(20_000):
+            assert key_files._pieces_of(File(f"m{i}.py")) is key_files.NO_KEYS
+    assert len(read) == 20_000
+    key_files._cache.clear()
+
+
+def test_words_that_are_no_key_cost_no_search_through_every_key():
+    from jcodemunch_mcp.private_keys import key_pieces, mask_pieces
+
+    text = " ".join(_key(27, 2000))
+    took = []
+    for lines in (20, 4000):
+        pieces = key_pieces(["\n".join(_block("PRIVATE KEY", _key(26, lines)))])
+        assert mask_pieces(text, pieces) == (text, 0)
+        took.append(_best(lambda: mask_pieces(text, pieces)))
+    # 200 times the keys: a search through all of them takes 100 times as long or more.
+    assert took[1] < 20 * took[0], took
 
 
 def test_a_runtime_trace_holds_no_key():
