@@ -21,7 +21,9 @@ entry appears in both, or in neither.
 src/jcodemunch_mcp/
   watcher.py           # WatcherManager class (dynamic folder watching); watch_folders() wrapper
   parent_watch.py      # (BACKLOG row 64) Stops a stdio server whose client process is gone even when stdin stays open: ParentWatch (PID + creation time), watched_parent() (steps past Windows launchers), start() (daemon poll thread). The rules it keeps are in its docstring
-  redact.py            # Response-level secret redaction; regex patterns for AWS/GCP/Azure/JWT/GitHub/Slack/PEM/API keys, credentials only (L-423); redact_dict() post-processor
+  redact.py            # Response-level secret redaction; regex patterns for AWS/GCP/Azure/JWT/GitHub/Slack/API keys, credentials only (L-423), private keys through private_keys.py; redact_dict() post-processor
+  private_keys.py      # Finds the private keys in one text and masks them, length and line ends kept (`mask_private_keys`); `key_pieces` learns the key text of whole files, `mask_pieces` masks any part of it elsewhere
+  key_files.py         # Which key text a reply can hold: `mask_reply_keys` reads the files a reply names (index copy and disk, cached by file state) and masks their key text in it; no tool masks by itself
   config.py            # JSONC config: global + per-project layering, env var fallback, language/tool gating
   agent_selector.py    # Complexity scoring + model routing (off/manual/auto); default provider batting orders
   cli/

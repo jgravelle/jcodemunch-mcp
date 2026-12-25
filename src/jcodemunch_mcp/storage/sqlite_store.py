@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 from ..parser.imports import written_imports
 from ..parser.symbols import Symbol
 from ..path_map import parse_path_map, remap
-from ..redact import mask_file_text
 from .embedding_store import META_KEY_PREFIX as _EMBED_META_PREFIX
 from .volume_presence import is_network_path, volume_present
 
@@ -4226,14 +4225,8 @@ class SQLiteIndexStore:
     def get_symbol_content(
         self, owner: str, name: str, symbol_id: str,
         _index: Optional["CodeIndex"] = None,
-        raw: bool = False,
     ) -> Optional[str]:
-        """Read symbol source using stored byte offsets from content cache.
-
-        Private keys in it are masked, with the whole file in view: a symbol can
-        begin inside a key. ``raw`` is for hashing the indexed bytes, never for
-        a reply.
-        """
+        """Read symbol source using stored byte offsets from content cache."""
         if _index is not None:
             sym_dict = _index.get_symbol(symbol_id)
             if sym_dict is None:
@@ -4248,12 +4241,6 @@ class SQLiteIndexStore:
             return None
 
         with open(file_path, "rb") as f:
-            if not raw:
-                # latin-1 keeps one character for each byte, so the offsets hold.
-                text = mask_file_text(f.read().decode("latin-1"))
-                start = sym_dict["byte_offset"]
-                source_bytes = text[start : start + sym_dict["byte_length"]].encode("latin-1")
-                return source_bytes.decode("utf-8", errors="replace")
             f.seek(sym_dict["byte_offset"])
             source_bytes = f.read(sym_dict["byte_length"])
 

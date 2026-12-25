@@ -3,7 +3,6 @@
 import time
 from typing import Optional
 
-from ..redact import mask_file_text
 from ..retrieval.verdict import file_verdict_for_index, withheld_file_info
 from ..storage import IndexStore, cost_avoided, estimate_savings, record_savings
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -79,7 +78,6 @@ def get_file_content(
             "source_status": "content_cache_missing",
         }
 
-    content = mask_file_text(content)  # before the cut: a range can begin inside a key
     lines = content.splitlines()
     line_count = len(lines)
     if line_count == 0:

@@ -3,6 +3,7 @@
 import logging
 import time
 
+from ...key_files import mask_reply_keys
 from ...redact import is_redaction_enabled, redact_text
 from ._common import (
     BUDGET_SECONDS,
@@ -90,7 +91,8 @@ def _build_landmark_section(top_n: int = 20, context: "dict | None" = None) -> s
                 line = sym.get("line", 0)
                 summary = sym.get("summary", "") or ""
                 if is_redaction_enabled():  # this text does not pass the server
-                    summary = redact_text(summary)
+                    known = {"repo": repo_id, "file": f, "summary": summary}
+                    summary = redact_text(mask_reply_keys(known, {})[0]["summary"])
                 loc = f"{f}:{line}" if line else f
                 desc = f" — {summary}" if summary else ""
                 parts.append(f"- `{name}` ({kind}, {loc}){desc}")

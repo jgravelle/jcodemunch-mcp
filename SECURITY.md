@@ -131,9 +131,10 @@ JWTs, bearer tokens, GitHub tokens and fine-grained PATs, Anthropic, OpenAI and
 Slack keys, private keys, and generic `api_key`-shaped assignments.
 A private key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH and
 PGP blocks, encrypted ones too, also when the source writes the key as escaped
-text or as strings joined line by line, and when the reply shows only a part of
-it. The number of lines stays the same. Public keys and certificates come back
-as written.
+text or as strings joined line by line. A reply that shows only a part of a key
+is checked against the key text of the files the reply names, so that part is
+masked too. The number of lines stays the same. Public keys and certificates
+come back as written, and so does ordinary code between two markers.
 It masks credentials only: a private IPv4 address or an ordinary email address
 is not a credential and comes back as written. A GCP service-account address
 (`...@<project>.iam.gserviceaccount.com`) names a credential identity and is
@@ -166,9 +167,10 @@ with no recognizable shape (a bare password in a string, an internal token
 format none of the patterns knows) passes through, from any tool. The
 mitigations are the ones you would use anyway, secret scanning in CI and
 pre-commit hooks, because the credential is in your repository regardless of
-what this server does with it. Two kinds of private key are among them: a PuTTY
-key (`.ppk` text) inside a source file, and a key written on one single line
-when the reply holds only the middle of it.
+what this server does with it. Among them are private keys in forms with no
+`BEGIN` line: PuTTY (`.ppk`) text, XML and JWK keys, and a whole PEM file encoded
+again as base64, as a Kubernetes secret holds it. A part of a key also passes
+when the reply does not name the file it came from.
 
 The index on your own disk keeps the text as it is in your files; masking
 happens when text leaves the server.

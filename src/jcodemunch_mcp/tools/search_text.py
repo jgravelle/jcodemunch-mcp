@@ -8,7 +8,6 @@ from pathlib import Path
 from ._enclosing import attach_enclosing_symbols
 from typing import Optional
 
-from ..redact import mask_file_text
 from ..storage import IndexStore, record_savings, cost_avoided
 from ..storage.read_ahead import read_ahead
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -467,7 +466,6 @@ def search_text(
 
             files_searched += 1
             file_matches = []
-            shown = None
             for line_index, line in enumerate(lines):
                 # Check the budget every 256 lines — cheap, and bounds worst-case
                 # blowup on any single regex/line pair.
@@ -482,11 +480,7 @@ def search_text(
                 hit = pattern.search(line) if pattern else (query_lower in line.lower())
                 if not hit:
                     continue
-                if shown is None:
-                    # Found in the file's own text, shown from the masked one:
-                    # a matching line can be the middle of a private key.
-                    shown = mask_file_text("".join(lines)).split("\n")
-                text = shown[line_index].rstrip()[:200]
+                text = line.rstrip()[:200]
                 match = {
                     "line": line_index + 1,
                     "text": text,
@@ -494,8 +488,8 @@ def search_text(
                 if context_lines > 0:
                     before_start = max(0, line_index - context_lines)
                     after_end = min(len(lines), line_index + context_lines + 1)
-                    before = [v.rstrip()[:200] for v in shown[before_start:line_index]]
-                    after = [v.rstrip()[:200] for v in shown[line_index + 1:after_end]]
+                    before = [v.rstrip()[:200] for v in lines[before_start:line_index]]
+                    after = [v.rstrip()[:200] for v in lines[line_index + 1:after_end]]
                     match["before"] = before
                     match["after"] = after
                 file_matches.append(match)

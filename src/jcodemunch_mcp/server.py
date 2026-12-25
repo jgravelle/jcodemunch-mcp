@@ -8101,7 +8101,18 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
             try:
                 from .redact import is_redaction_enabled, redact_dict
                 if is_redaction_enabled():
+                    # A piece of a private key is known by the file it came
+                    # from. First: the marks of the patterns would split it.
+                    from .key_files import mask_reply_keys
+                    try:
+                        result, _key_count = await asyncio.to_thread(
+                            mask_reply_keys, result, arguments, storage_path
+                        )
+                    except Exception:
+                        _key_count = 0
+                        logger.warning("Private key masking failed", exc_info=True)
                     result, _redact_count = redact_dict(result)
+                    _redact_count += _key_count
             except Exception:
                 logger.debug("Secret redaction failed", exc_info=True)
 

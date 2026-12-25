@@ -20,7 +20,9 @@ import types
 import pytest
 
 from jcodemunch_mcp import redact
-from jcodemunch_mcp.redact import mask_private_keys, redact_dict, redact_text
+from jcodemunch_mcp.key_files import mask_reply_keys
+from jcodemunch_mcp.private_keys import mask_private_keys
+from jcodemunch_mcp.redact import redact_dict, redact_text
 from jcodemunch_mcp.tools.check_references import check_references
 from jcodemunch_mcp.tools.get_context_bundle import get_context_bundle
 from jcodemunch_mcp.tools.get_file_content import get_file_content
@@ -148,11 +150,31 @@ def test_public_keys_and_certificates_stay_readable(label):
         assert public in out and count == 1 and not _seen(out, key)
 
 
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_a_marker_split_over_two_lines_keeps_its_line_end(end):
+    text = f"{DASHES}BEGIN{end}PRIVATE KEY{DASHES}{end}" + end.join(_key())
+    masked, count = mask_private_keys(text)
+    assert count == 1 and len(masked) == len(text)
+    assert [c for c in masked if c in "\r\n"] == [c for c in text if c in "\r\n"]
+
+
+@pytest.mark.parametrize("below", ["helper", "0aB" * 20])
+def test_what_stands_far_below_a_cut_key_is_no_line_of_it(below):
+    lines = _key()[:-1]
+    text = "\n".join([_block("PRIVATE KEY", [])[0], *lines]) + "\n" * 300 + below
+    assert mask_private_keys(text)[0].endswith("\n" * 300 + below)
+
+
 def test_code_that_only_names_the_markers_stays_readable():
     begin, end = _block("PRIVATE KEY", [])
     code = f'if s.startswith("{begin}"):\n    value = compute(a, b)\n    return pass_through\nok = s.endswith("{end}")\nlog("done")\n'
     out, _count = mask_private_keys(code)
     assert out.splitlines()[1:] == code.splitlines()[1:]
+    # A cut key, prose right under it, and a line far below that is no part of it.
+    key, far = _key(19, last=0)[:3], _key(20, 1)[0]
+    text = "\n".join([begin, *key]) + "\nsome words here\n" + "word word\n" * 60 + far
+    out, _count = mask_private_keys(text)
+    assert not _seen(out, key) and "some words here" in out and far in out
     # No END line, and a long name alone on the next one.
     out, _count = mask_private_keys(f"# {begin}\nhandlePrivateKeyHeader\n")
     assert "handlePrivateKeyHeader" in out
@@ -173,6 +195,54 @@ def test_many_blocks_that_never_end_cost_no_more_than_their_length(piece):
         took.append(time.perf_counter() - started)
     # Four times the text: a quadratic scan takes sixteen times as long.
     assert took[1] < 10 * max(took[0], 0.02), took
+
+
+WRITTEN = {
+    "array on one line": lambda b: "k = [" + ", ".join(f'"{x}"' for x in b) + "]",
+    "joined on one line": lambda b: "k = " + " + ".join(f'"{x}\\n"' for x in b) + ";",
+    "end-of-line comments": lambda b: " // line\n".join(f'"{x}\\n" +' for x in b),
+    "vb": lambda b: " & vbCrLf & _\n".join(f'"{x}"' for x in b),
+    "sql": lambda b: "\n".join(f"|| '{x}' || chr(10)" for x in b),
+    "eol constant": lambda b: " +\n".join(f'"{x}" + os.EOL' for x in b),
+    "hex escape": lambda b: 'k="' + "\\x0a".join(b) + '"',
+    "unicode escape": lambda b: 'k="' + "\\u000a".join(b) + '"',
+    "octal escape": lambda b: 'k="' + "\\012".join(b) + '"',
+    "xml entity": lambda b: "<k>" + "&#10;".join(b) + "</k>",
+    "html break": lambda b: "<p>" + "<br>".join(b) + "</p>",
+    "url": lambda b: "k=" + "%0A".join(b),
+    "items": lambda b: "\n".join(f'k[{i}] = "{x}";' for i, x in enumerate(b)),
+    "println": lambda b: "\n".join(f'  out.println("{x}"); // l' for x in b),
+    "echo": lambda b: "\n".join(f"echo {x} >> key.pem" for x in b),
+    "printf": lambda b: "\n".join(f'printf("%s\\n", "{x}");' for x in b),
+    "chained": lambda b: "\n".join(f'  .append("{x}").append("\\n")' for x in b),
+    "numbered": lambda b: "\n".join(f"{i:4d} | {x}" for i, x in enumerate(b)),
+    "diff": lambda b: "\n".join("+" + x for x in b),
+    "doc comment": lambda b: "\n".join("/// " + x for x in b),
+    "batch": lambda b: "\n".join("REM " + x for x in b),
+    "json object": lambda b: "\n".join(f'"l{i}": "{x}",' for i, x in enumerate(b)),
+    "json, plus escaped": lambda b: "\\n".join(b).replace("+", "\\u002b"),
+    "json, slash escaped": lambda b: "\\n".join(b).replace("/", "\\u002f"),
+    "constants": lambda b: "\n".join(f'PART_{i} = "{x}"' for i, x in enumerate(b)),
+    "markers split over strings": lambda b: (
+        "\n".join(f'"{x}\\n" +' for x in b)
+        .replace("BEGIN PRIVATE", 'BEGIN " + "PRIVATE')
+        .replace("END PRIVATE", 'END " + "PRIVATE')
+    ),
+}
+
+
+@pytest.mark.parametrize("width, last", [(64, 31), (70, 38), (76, 3), (32, 20)])
+@pytest.mark.parametrize("form", WRITTEN)
+def test_a_key_is_found_however_the_source_writes_it(form, width, last):
+    key = _key(width, width=width, last=last)
+    block = _block("PRIVATE KEY", key)
+    for lines in (block, block[:-1], block[1:]):
+        text = WRITTEN[form](lines)
+        out, count = mask_private_keys(text)
+        assert not _seen(out, key) and count == 1, out
+        assert len(out) == len(text) and [
+            i for i, c in enumerate(out) if c == "\n"
+        ] == [i for i, c in enumerate(text) if c == "\n"]
 
 
 # ── replies ────────────────────────────────────────────────────────────────
@@ -197,34 +267,37 @@ def _clean(reply, key):
     return text
 
 
+def _served(repo, reply):
+    """What the server makes of a tool's result before it leaves."""
+    known, _n = mask_reply_keys(reply, {"repo": repo.id}, repo.store)
+    return redact_dict(known)[0]
+
+
 def test_a_line_range_that_begins_inside_the_key(repo):
     for first in range(1, 14):
         for last in (first, first + 2):
             got = get_file_content(
                 repo.id, "conf.py", first, last, storage_path=repo.store
             )
-            _clean(got, repo.key)
-    whole = get_file_content(repo.id, "conf.py", storage_path=repo.store)["content"]
+            _clean(_served(repo, got), repo.key)
+    raw = get_file_content(repo.id, "conf.py", storage_path=repo.store)
+    whole = _served(repo, raw)["content"]
     assert MARK in whole and "def load():" in whole
-    assert len(whole.splitlines()) == len(
-        (repo.src / "conf.py").read_text(encoding="utf-8").splitlines()
-    )
+    assert [len(x) for x in whole.splitlines()] == [
+        len(x) for x in raw["content"].splitlines()
+    ]
 
 
 @pytest.mark.parametrize("context", [0, 1, 20])
 def test_a_search_that_lands_inside_the_key(repo, context):
-    got = search_text(
-        repo.id, repo.key[4][10:20], context_lines=context, storage_path=repo.store
-    )
-    assert got["result_count"] == 1 and got["results"][0]["matches"][0]["line"] == 7
-    reply = {k: v for k, v in got.items() if k == "results"}
-    _clean(reply, repo.key)
-    _clean(
-        search_text(repo.id, "load", context_lines=context, storage_path=repo.store)[
-            "results"
-        ],
-        repo.key,
-    )
+    for query, line in ((repo.key[4][10:20], 7), ("load", 15)):
+        got = search_text(
+            repo.id, query, context_lines=context, storage_path=repo.store
+        )
+        assert (
+            got["result_count"] == 1 and got["results"][0]["matches"][0]["line"] == line
+        )
+        _clean(_served(repo, {"results": got["results"]}), repo.key)
 
 
 def test_a_reference_scan_shows_no_key_line(repo):
@@ -237,21 +310,20 @@ def test_a_reference_scan_shows_no_key_line(repo):
         )
     )
     index_folder(str(repo.src), use_ai_summaries=False, storage_path=repo.store)
-    _clean(
-        check_references(repo.id, "Zq9", storage_path=repo.store).get(
-            "content_references"
-        ),
-        repo.key,
-    )
+    found = check_references(repo.id, "Zq9", storage_path=repo.store)[
+        "content_references"
+    ]
+    assert _seen(json.dumps(found), repo.key)
+    _clean(_served(repo, {"found": found}), repo.key)
 
 
 def test_a_use_between_the_markers_is_still_a_use(tmp_path):
-    """The reference scan reads the file's own text. Masked first, a long name
-    on a line between BEGIN and END was gone, and the delete read as safe."""
+    """The checks read the file's own text. Masked first, a name that looks like
+    key text was gone, and the delete read as safe."""
     from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
     from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
 
-    name = "Handler" + "ForTheVeryLongNamedThing" * 2
+    name = "Handler" + "ForTheVeryLongNamedThing2" * 2
     begin, end = _block("PRIVATE KEY", [])
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "one.py").write_text(f"def {name}():\n    return 1\n")
@@ -277,14 +349,179 @@ def test_a_use_between_the_markers_is_still_a_use(tmp_path):
     assert {r["file"] for r in found["results"]} == {"one.py", "two.py"}
 
 
-def test_what_an_ordinary_file_holds_is_left_alone():
+ORDINARY = {
+    "parser.py": """def read(lines):
+    inside = False
+    for line in lines:
+        if line == "{b}":
+            inside = True
+            continue
+        if not inside:
+            continue
+        elif line == "{e}":
+            break
+    return inside
+""",
+    "fake.py": 'FAKE = """{b}\nnot a real key\nfake\n{e}"""\nFAKE2 = """{b}\nabc\ndef\n{e}"""\nLIMIT = 40\n',
+    "state.py": """def step(line, state):
+    if line.startswith("{b}"):
+        state = "ReadingTheKeyBodyNow"
+        return state
+    if line.startswith("{e}"):
+        state = "done"
+    return state
+""",
+    "wrap.py": 'def wrap(privateKeyBodyBase64):\n    return f"""{b}\n{{privateKeyBodyBase64}}\n{e}"""\n',
+    "wrap.js": 'const f = (x) => [\n  "{b}",\n  bodyInBase64Encoding,\n  "{e}",\n].join("\\n");\n',
+    "names.py": 'MARKS = [\n    first,\n    second,\n    "{e}",\n]\n',
+    "consts.go": 'package x\n\nconst (\n\tpemHeaderPrivateKey = "{b}"\n\tpemFooterPrivateKey = "{e}"\n)\n',
+    "digest.py": 'SHA = "' + "a1" * 32 + '"  # PRIVATE KEY ----- see docs\n',
+}
+
+
+@pytest.mark.parametrize("name", ORDINARY)
+def test_ordinary_code_is_served_as_it_is(tmp_path, monkeypatch, name):
+    """Through the server, which masks a reply twice: a BEGIN line masked first
+    left an END line alone, and the word above it was starred out."""
     begin, end = _block("PRIVATE KEY", [])
-    fake = f'FAKE_KEY = """{begin}\nnot a real key\nfake\n{end}"""\nLIMIT = 40\nNAME = "a fixture"\n'
-    out, _count = mask_private_keys(fake)
-    assert "not a real key\nfake\n" in out and 'LIMIT = 40\nNAME = "a fixture"' in out
-    digest = "sha = " + "a1" * 32 + "\n"
-    assert mask_private_keys(digest) == (digest, 0)
-    assert mask_private_keys("PRIVATE KEY handling ----- see docs\n" + digest)[1] == 0
+    text = ORDINARY[name]
+    if name != "digest.py":
+        text = text.format(b=begin, e=end)
+    call = _index_for_server(tmp_path, monkeypatch, {name: text})
+    got = json.loads(call("get_file_content", file_path=name))["content"]
+    masked = MARK + "*" * (len(begin) - len(MARK))
+    assert got.splitlines() == text.replace(begin, masked).splitlines()
+
+
+def _index_for_server(tmp_path, monkeypatch, files):
+    import asyncio
+
+    from jcodemunch_mcp import server
+
+    monkeypatch.setenv("CODE_INDEX_PATH", str(tmp_path / "store"))
+    monkeypatch.setenv("JCODEMUNCH_TOOL_SURFACE", "full")
+    (tmp_path / "src").mkdir()
+    for name, text in files.items():
+        (tmp_path / "src" / name).write_bytes(text.encode())
+    repo = index_folder(str(tmp_path / "src"), use_ai_summaries=False)["repo"]
+
+    def call(tool, **arguments):
+        reply = asyncio.run(
+            server.call_tool(tool, {"repo": repo, "format": "json", **arguments})
+        )
+        return "\n".join(part.text for part in getattr(reply, "content", reply))
+
+    call.repo = repo
+    return call
+
+
+def _pieces(key):
+    """Files whose every line, node or constant holds one line of the key."""
+    lines = _block("PRIVATE KEY", key)
+    return {
+        "parts.py": "".join(f'KEY_PART_{i} = "{x}"\n' for i, x in enumerate(lines))
+        + "\n\ndef whole():\n    return KEY_PART_0 + KEY_PART_2\n",
+        "grown.py": 'GROWN = ""\n' + "".join(f'GROWN += "{x}\\n"\n' for x in lines),
+        "listed.py": "LISTED = []\n"
+        + "".join(f'LISTED.append("{x}")\n' for x in lines),
+        "user.py": "from listed import LISTED\n\n"
+        + "".join(f'LISTED.append("{x}")\n' for x in lines),
+        "said.py": "".join(f"# {x}\n" for x in lines) + "SAID = 1\n",
+        "arr.js": "const ARR = [\n" + "".join(f'  "{x}",\n' for x in lines) + "];\n",
+        "one.js": "const ONE = " + " + ".join(f'"{x}\\n"' for x in lines) + ";\n",
+        "enum.ts": "export enum KeyPart {\n"
+        + "".join(f'  P{i} = "{x}",\n' for i, x in enumerate(lines))
+        + "}\n",
+    }
+
+
+PIECE_CALLS = [
+    ("search_ast", {"pattern": "string:/./", "max_results": 200}),
+    ("search_ast", {"pattern": "call:*.append", "max_results": 200}),
+    ("search_ast", {"pattern": "comment:/[A-Za-z0-9]{8}/", "max_results": 200}),
+    (
+        "plan_refactoring",
+        {"symbol": "GROWN", "refactor_type": "rename", "new_name": "OTHER"},
+    ),
+    (
+        "plan_refactoring",
+        {"symbol": "LISTED", "refactor_type": "rename", "new_name": "OTHER"},
+    ),
+    ("get_blast_radius", {"symbol": "LISTED", "include_source": True}),
+    ("check_references", {"identifier": "LISTED"}),
+    (
+        "search_symbols",
+        {"query": "KEY_PART", "detail_level": "full", "max_results": 50},
+    ),
+    ("get_file_outline", {"file_path": "parts.py"}),
+    ("get_symbol_source", {"symbol_id": "enum.ts::KeyPart#type"}),
+    ("get_file_outline", {"file_path": "one.js"}),
+    ("get_ranked_context", {"query": "key part whole"}),
+    ("get_file_content", {"file_path": "parts.py", "start_line": 4, "end_line": 4}),
+]
+
+
+@pytest.mark.parametrize(
+    "call", range(len(PIECE_CALLS)), ids=lambda i: f"{PIECE_CALLS[i][0]}-{i}"
+)
+def test_a_piece_of_a_key_is_known_by_its_file(tmp_path, monkeypatch, call):
+    """These tools cut a file into lines, nodes or constants, and a piece has no
+    BEGIN line: each returned the whole key, one line at a time."""
+    key = _key(12)
+    serve = _index_for_server(tmp_path, monkeypatch, _pieces(key))
+    tool, arguments = PIECE_CALLS[call]
+    assert not _seen(serve(tool, **arguments), key)
+    monkeypatch.setenv("JCODEMUNCH_REDACT_RESPONSE_SECRETS", "0")
+    raw = serve(tool, **arguments)
+    assert "error" not in raw[:60] and _seen(raw, key), raw[:300]
+
+
+def test_a_file_changed_on_disk_is_read_from_there_too(tmp_path, monkeypatch):
+    """`search_ast` cuts the file on disk, which can hold a key the index's copy lacks."""
+    old, new = _key(15), _key(16)
+    serve = _index_for_server(tmp_path, monkeypatch, _pieces(old))
+    (tmp_path / "src" / "listed.py").write_bytes(_pieces(new)["listed.py"].encode())
+    out = serve("search_ast", pattern="call:*.append", max_results=200)
+    assert "LISTED.append" in out and not _seen(out, old + new)
+
+
+def test_the_reply_counts_a_masked_piece(tmp_path, monkeypatch):
+    from jcodemunch_mcp import config
+
+    monkeypatch.setitem(config._GLOBAL_CONFIG, "meta_fields", None)
+    serve = _index_for_server(tmp_path, monkeypatch, _pieces(_key(17)))
+    got = json.loads(
+        serve("get_file_content", file_path="parts.py", start_line=4, end_line=4)
+    )
+    assert got["_meta"]["secrets_redacted"] == 1
+
+
+def test_a_reply_reads_each_file_once_and_only_when_it_may_hold_key_text(
+    tmp_path, monkeypatch
+):
+    from jcodemunch_mcp import key_files
+
+    serve = _index_for_server(
+        tmp_path,
+        monkeypatch,
+        {**_pieces(_key(13)), "plain.py": "def plain():\n    return 1\n"},
+    )
+    read, real = [], key_files.key_pieces
+    monkeypatch.setattr(
+        key_files, "key_pieces", lambda texts: read.append(1) or real(texts)
+    )
+    key_files._cache.clear()
+    serve("get_symbol_source", symbol_id="plain.py::plain#function")
+    assert not key_files._cache
+    for _ in range(2):
+        serve(
+            "search_symbols",
+            query="KEY_PART",
+            detail_level="full",
+            max_results=50,
+            file_pattern="parts.py",
+        )
+    assert 0 < len(read) <= 2  # the index's copy and the file on disk
 
 
 REPLIES = {
@@ -377,37 +614,36 @@ def test_symbol_source_in_every_shape(repo):
     ):
         for symbol in (ids[0], load):
             got = get_symbol_source(repo.id, symbol, storage_path=repo.store, **options)
-            _clean(redact_dict(got)[0], repo.key)
+            _clean(_served(repo, got), repo.key)
     _clean(
-        redact_dict(get_context_bundle(repo.id, ids[0], storage_path=repo.store))[0],
+        _served(repo, get_context_bundle(repo.id, ids[0], storage_path=repo.store)),
         repo.key,
     )
     _clean(
-        redact_dict(
-            get_ranked_context(repo.id, "signing load", storage_path=repo.store)
-        )[0],
+        _served(
+            repo, get_ranked_context(repo.id, "signing load", storage_path=repo.store)
+        ),
         repo.key,
     )
     _clean(
-        redact_dict(
+        _served(
+            repo,
             search_symbols(
                 repo.id, "SIGNING", detail_level="full", storage_path=repo.store
-            )
-        )[0],
+            ),
+        ),
         repo.key,
     )
 
 
-def test_the_lines_around_a_symbol_are_cut_from_the_masked_file(repo):
-    """`load` begins two lines below the key: the lines shown before it hold the
-    key's end and no BEGIN line."""
+def test_the_lines_around_a_symbol_can_begin_inside_the_key(repo):
     load = search_symbols(repo.id, "load", storage_path=repo.store)["results"][0]["id"]
     for around in range(4, 9):
         got = get_symbol_source(
             repo.id, load, context_lines=around, storage_path=repo.store
         )
-        assert "***" in got["context_before"]
-        _clean(got, repo.key)
+        assert _seen(got["context_before"], repo.key)
+        _clean(_served(repo, got), repo.key)
 
 
 def test_a_masked_symbol_still_verifies(repo):
@@ -415,12 +651,12 @@ def test_a_masked_symbol_still_verifies(repo):
         "id"
     ]
     got = get_symbol_source(repo.id, sid, verify=True, storage_path=repo.store)
-    assert got["content_verified"] is True and MARK in got["source"]
+    assert got["content_verified"] is True and MARK in _served(repo, got)["source"]
 
 
 def test_the_reply_says_something_was_masked(repo):
     got = get_file_content(repo.id, "conf.py", 5, 6, storage_path=repo.store)
-    assert redact_dict(got)[1] == 1
+    assert mask_reply_keys(got, {"repo": repo.id}, repo.store)[1] == 1
 
 
 def test_the_switch_still_turns_it_off(repo, monkeypatch):
@@ -464,14 +700,15 @@ def test_gcm_masks_context_question_and_history(repo, monkeypatch, stream):
         monkeypatch.setattr(
             remote, "create", lambda **kw: remote.sent.append(kw) or [], raising=False
         )
+    monkeypatch.setenv("JCODEMUNCH_REDACT_RESPONSE_SECRETS", "0")
     context, _raw = retrieve_context(repo.id, "signing load", storage_path=repo.store)
+    assert not _seen(context, repo.key) and "def load" in context
     question, earlier = (
         "\n".join(_block("PRIVATE KEY", _key(8))),
         "\n".join(_block("EC PRIVATE KEY", _key(9))),
     )
     ask = inference.ask_stream if stream else inference.ask
     # The switch is about replies to the local agent; what is sent stays masked.
-    monkeypatch.setenv("JCODEMUNCH_REDACT_RESPONSE_SECRETS", "0")
     raw = (repo.src / "conf.py").read_text(encoding="utf-8")
     list(
         ask(
@@ -527,6 +764,41 @@ def test_a_remote_embedding_provider_gets_no_key(monkeypatch):
     assert sent.count("SIGNING = ") == 2 and MARK in sent and not _seen(sent, key)
 
 
+@pytest.mark.parametrize("route", ["embed_repo", "search_symbols"])
+def test_the_symbols_sent_to_be_embedded_hold_no_piece_of_a_key(
+    tmp_path, monkeypatch, route
+):
+    """Each constant holds one line; a signature cut inside a line stands before
+    the summary."""
+    from jcodemunch_mcp.tools import embed_repo
+
+    key, sent, store = _key(14), [], str(tmp_path / "store")
+    files = {
+        **_pieces(key),
+        "tpl.js": "const TPL = `" + "\n".join(_block("PRIVATE KEY", key)) + "`;\n",
+    }
+    (tmp_path / "src").mkdir()
+    for name, text in files.items():
+        (tmp_path / "src" / name).write_bytes(text.encode())
+    repo = index_folder(
+        str(tmp_path / "src"), use_ai_summaries=False, storage_path=store
+    )["repo"]
+    monkeypatch.setattr(
+        embed_repo, "_detect_provider_detailed", lambda: (("openai", "m"), "", [])
+    )
+    monkeypatch.setattr(
+        embed_repo,
+        "_embed_openai",
+        lambda texts, model: sent.extend(texts) or [[1.0, 0.5]] * len(texts),
+    )
+    if route == "embed_repo":
+        embed_repo.embed_repo(repo, storage_path=store)
+    else:
+        search_symbols(repo, "key part", semantic=True, storage_path=store)
+    text = "\n".join(sent)
+    assert "KEY_PART_3" in text and "TPL" in text and not _seen(text, key), text
+
+
 def test_a_summarizer_prompt_holds_no_key():
     from jcodemunch_mcp.parser.symbols import Symbol
     from jcodemunch_mcp.summarizer.batch_summarize import BaseSummarizer
@@ -574,6 +846,9 @@ def test_a_summarizer_context_line_and_a_cut_body_hold_no_key(monkeypatch):
     prompt = summarizer._build_prompt([symbol])
     assert "note: " in prompt and "***" in prompt.split("Input:")[1]
     assert not _seen(prompt, key), prompt
+    # One line of the key is the whole signature: only the file says what it is.
+    symbol.signature = f'PART_3 = "{key[3]}"'
+    assert not _seen(summarizer._build_prompt([symbol]), key)
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -593,17 +868,22 @@ def test_the_snapshot_a_hook_writes_holds_no_key(tmp_path, monkeypatch, on):
     monkeypatch.setenv("CODE_INDEX_PATH", str(tmp_path / "store"))
     src = tmp_path / "src"
     src.mkdir()
-    (src / "conf.py").write_text("def load():\n    return 1\n")
+    (src / "conf.py").write_text(
+        "def load():\n    return 1\n" + _pieces(key)["parts.py"]
+    )
     (src / "use.py").write_text(
         "from conf import load\n\n\ndef go():\n    return load()\n"
     )
     assert index_folder(str(src), use_ai_summaries=False)["success"]
     summary = "Holds " + json.dumps("\n".join(_block("PRIVATE KEY", key))) + " " + token
+    summary += " " + key[5]  # one line, known by the file alone
     for db in (tmp_path / "store").glob("*.db"):
         con = sqlite3.connect(db)
         if "symbols" in {r[0] for r in con.execute("SELECT name FROM sqlite_master")}:
             with con:
-                con.execute("UPDATE symbols SET summary = ?", (summary,))
+                con.execute(
+                    "UPDATE symbols SET summary = ? WHERE file = 'conf.py'", (summary,)
+                )
         con.close()
     _cache_clear()
     if not on:
@@ -612,7 +892,7 @@ def test_the_snapshot_a_hook_writes_holds_no_key(tmp_path, monkeypatch, on):
         context={"files_edited": [{"file": "conf.py"}], "files_accessed": []}
     )
     assert "Holds " in said, said
-    assert (token in said) is (key[2] in said) is (not on)
+    assert (token in said) is (key[2] in said) is (key[5] in said) is (not on)
 
 
 def test_a_runtime_trace_holds_no_key():
