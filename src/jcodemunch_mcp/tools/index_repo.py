@@ -426,6 +426,24 @@ async def index_repo(
             )
             warnings.append(PARSER_UPGRADE_WARNING)
 
+        # `index_folder` on a clone names its index `owner/repo` too. ⚠⚠ Keep
+        # that folder through a full run: without it nothing compares the index
+        # with the disk, and an uncommitted use read as no use. A folder that is
+        # gone is dropped, or no check could pass again. A run that keeps the
+        # rest of the index cannot do either, nor widen an index of subfolders
+        # to the whole repository it is about to hold, so both are full runs.
+        recorded = getattr(existing_index, "source_root", None) or ""
+        folder = recorded if recorded and os.path.isdir(recorded) else ""
+        roots = getattr(existing_index, "source_roots", None) or [""]
+        if incremental and recorded and (not folder or "" not in roots):
+            incremental = False
+            rebuild_reason = "folder_not_whole" if folder else "folder_gone"
+        if folder:
+            warnings.append(
+                f"{owner}/{repo} is also the index of a folder on disk: it stays recorded, and the delete, "
+                "rename, edit and dead-code checks compare the index with it."
+            )
+
         # Fast-path incremental check: if the stored tree SHA matches the current
         # one, no files have changed — skip all file downloads entirely.
         if incremental and current_tree_sha and existing_index is not None:
@@ -666,7 +684,8 @@ async def index_repo(
             languages=languages,
             file_hashes=file_hashes,
             file_summaries=file_summaries,
-            source_root="",
+            source_root=folder,
+            git_root=existing_index.git_root if folder else "",
             file_languages=file_languages,
             display_name=repo,
             git_head=current_tree_sha,

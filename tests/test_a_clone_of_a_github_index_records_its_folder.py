@@ -16,6 +16,8 @@ import pytest
 from jcodemunch_mcp import refresh_on_read as ror
 from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.storage.sqlite_store import _cache_clear
+from jcodemunch_mcp.tools._corpus_adequacy import UNPROVEN_CEILING
+from jcodemunch_mcp.tools.check_edit_safe import check_edit_safe
 from jcodemunch_mcp.tools.index_file import index_file
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.invalidate_cache import invalidate_cache
@@ -77,10 +79,7 @@ def _sees_the_disk(src, store):
 def test_the_clone_takes_the_place_of_the_github_index(clone, before, options, tmp_path):
     src, store = clone
     if before == "github_older_parser":
-        for db in (tmp_path / "store").rglob("*.db"):
-            with sqlite3.connect(db) as con:
-                con.execute("UPDATE meta SET value = '1' WHERE key = 'parser_generation'")
-            con.close()
+        _older_parser(tmp_path)
     elif before != "github":
         assert invalidate_cache("o/r", storage_path=store)["success"]
     _cache_clear()
@@ -205,11 +204,80 @@ def test_a_folder_is_never_moved(clone):
     assert s.record_folder("no", "such", str(src), str(src)) is False
 
 
-def test_index_repo_after_the_clone_keeps_the_folder(clone, monkeypatch):
-    """The plain run: GitHub's text goes in, and the check reads the disk again."""
+def _older_parser(tmp_path):
+    for db in (tmp_path / "store").rglob("*.db"):
+        with sqlite3.connect(db) as con:
+            con.execute("UPDATE meta SET value = '1' WHERE key = 'parser_generation'")
+        con.close()
+    _cache_clear()
+
+
+@pytest.fixture(params=["plain", "full", "older_parser"])
+def index_repo(request, clone, monkeypatch, tmp_path):
+    """`index_repo` after `index_folder` on the clone, each way it can run."""
+    src, store = clone
+
+    def run(files=FILES):
+        if request.param == "older_parser":
+            _older_parser(tmp_path)
+        _github(monkeypatch, store, {})(files, **({"incremental": False} if request.param == "full" else {}))
+
+    return run
+
+
+@pytest.mark.parametrize("use", ["added_before", "added_after"])
+def test_index_repo_keeps_the_folder(clone, index_repo, use):
     src, store = clone
     assert _index(src, store)["success"]
+    if use == "added_before":
+        _write(src, {"pkg/a.py": CALLER})
+    index_repo()
+    held = _held(store)
+    assert held.source_root == str(src.resolve()) and held.git_root == str(src.resolve())
+    _sees_the_disk(src, store)
+    assert _index(src, store)["success"]
+    _no_tool_certifies(store)
+
+
+def test_index_repo_over_a_subfolders_index_looks_at_the_whole_clone(clone, index_repo):
+    """It brings the whole repository in, so `pkg` is no longer all there is to
+    compare: a use added to `z.py` was not seen."""
+    src, store = clone
+    invalidate_cache("o/r", storage_path=store)
+    assert _index(src / "pkg", store)["success"]
+    _write(src, {"z.py": CALLER.replace("util", "pkg.util")})
+    index_repo()
+    assert set(_held(store).source_files) == set(FILES)
+    _no_tool_certifies(store)
+
+
+def test_index_repo_drops_a_folder_that_is_gone(clone, index_repo):
+    src, store = clone
+    assert _index(src, store)["success"]
+    src.rename(src.with_name("moved"))
+    assert ror.live_tree_check("o/r", store)["reason"] == "source_root_missing"
+    index_repo()
+    assert not _held(store).source_root and not _held(store).git_root
+    assert ror.live_tree_check("o/r", store) == {"current": True, "basis": "no_source_root"}
+    assert _tool_answer("check_delete_safe", "o/r", store) == "safe_to_delete"
+
+
+def test_a_clone_far_from_github_is_refused_and_the_hint_clears_it(clone, index_repo):
+    src, store = clone
+    assert _index(src, store)["success"]
+    many = {f"pkg/n{i}.py": f"a{i} = 1\n" for i in range(ror.REFRESH_MAX_FILES + 10)}
+    index_repo({**FILES, **many})
+    _write(src, {name: text + "b = 2\n" for name, text in many.items()})
     _write(src, {"pkg/a.py": CALLER})
-    _github(monkeypatch, store, {})(FILES)
-    assert _held(store).source_root == str(src.resolve())
+    live = ror.live_tree_check("o/r", store)
+    assert live["current"] is False and live["reason"] == "too_many_files", live
+    for tool, safe in SAFE.items():
+        if tool != "check_edit_safe":
+            assert not safe(_tool_answer(tool, "o/r", store)), tool
+    # It keeps the verdict's name, under the ceiling of an answer nothing proved.
+    assert check_edit_safe("o/r", "helper", storage_path=store)["confidence"] <= UNPROVEN_CEILING
+    assert live["tool"] == "index_folder"
+    assert index_folder(use_ai_summaries=False, storage_path=store, **live["args"])["success"]
+    _cache_clear()
+    assert ror.live_tree_check("o/r", store) == {"current": True}
     _no_tool_certifies(store)
