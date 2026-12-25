@@ -1674,7 +1674,8 @@ def _merge_subdir_into_existing(
     if walk_prefix == "":
         merged_source_roots: list[str] = [""]
     else:
-        existing_roots = list(existing.source_roots or [])
+        # An index without markers is a whole one, as every reader takes it.
+        existing_roots = list(existing.source_roots or [""])
         if walk_prefix not in existing_roots:
             existing_roots.append(walk_prefix)
         merged_source_roots = sorted(set(existing_roots))
@@ -3260,6 +3261,19 @@ def index_folder(
                     )
                 except Exception as e:
                     logger.warning("Deferred summarization failed for %s: %s", repo_full, e)
+
+        # `index_repo` names its index `owner/repo` too, and that index is of no
+        # folder. ⚠⚠ Record this one before anything else can stop: without it
+        # nothing compares the index with the disk, an incremental save keeps it
+        # that way, and an uncommitted use read as no use. The index still holds
+        # GitHub's text, which the next check reads against the folder; its
+        # empty `source_roots` makes the next whole walk rebuild it.
+        if _git_root and store.record_folder(owner, repo_name, str(folder_path), _git_root):
+            rebuild_reason = "no_folder_recorded" if not (walk_prefix or paths or changed_paths) else None
+            warnings.append(
+                f"The index of {owner}/{repo_name} was not made from a folder (index_repo makes one from "
+                "GitHub); it is now the index of this clone."
+            )
 
         # ── Fast path: watcher-driven incremental reindex ──
         # When the watcher provides the exact change set, skip full directory

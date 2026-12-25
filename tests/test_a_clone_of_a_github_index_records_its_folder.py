@@ -1,0 +1,215 @@
+"""`index_folder` on a clone of a repository `index_repo` indexed records the folder.
+
+Both name the index `owner/repo` by default. The run on the clone updated the
+GitHub index and left out where the clone is, so the check that compares the
+index with the disk had nothing to compare: an uncommitted use of a function
+was not seen and `check_delete_safe` answered `safe_to_delete` at 1.0. Cloning
+and running `index_folder` is what the documentation tells a user to do.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from jcodemunch_mcp import refresh_on_read as ror
+from jcodemunch_mcp.storage import IndexStore
+from jcodemunch_mcp.storage.sqlite_store import _cache_clear
+from jcodemunch_mcp.tools.index_file import index_file
+from jcodemunch_mcp.tools.index_folder import index_folder
+from jcodemunch_mcp.tools.invalidate_cache import invalidate_cache
+from jcodemunch_mcp.tools.register_edit import register_edit
+from tests.test_live_tree_check_asks_about_every_file import _commit, _git, _write
+from tests.test_lost_stored_text_is_never_no_use import SAFE, _github
+from tests.test_safety_checks_see_live_code import _tool_answer
+
+UTIL = "def helper():\n    return 42\n"
+CALLER = "from util import helper\n\ncompute = 7\n\n\ndef go():\n    return helper()\n"
+FILES = {"pkg/util.py": UTIL, "pkg/a.py": "a = 1\n", "z.py": "z = 1\n"}
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    ror.reset_cooldowns()
+    monkeypatch.setattr(ror, "LIVE_TREE_BUDGET_SECONDS", 60.0)
+    yield
+    ror.reset_cooldowns()
+
+
+@pytest.fixture
+def clone(tmp_path, monkeypatch):
+    """A clone of `o/r`, whose GitHub index is in the store already."""
+    store = str(tmp_path / "store")
+    _github(monkeypatch, store, {})(FILES)
+    src = tmp_path / "r"
+    _write(src, FILES)
+    _commit(src)
+    _git(src, "remote", "add", "origin", "https://github.com/o/r.git")
+    return src, store
+
+
+def _index(path, store, **options):
+    got = index_folder(str(path), use_ai_summaries=False, storage_path=store, **options)
+    _cache_clear()
+    return got
+
+
+def _held(store):
+    _cache_clear()
+    return IndexStore(base_path=store).load_index("o", "r")
+
+
+def _no_tool_certifies(store):
+    for tool, safe in SAFE.items():
+        assert not safe(_tool_answer(tool, "o/r", store)), tool
+    assert _tool_answer("check_delete_safe", "o/r", store) == "external_uses_blocking"
+
+
+def _sees_the_disk(src, store):
+    assert _held(store).source_root == str(src.resolve())
+    _write(src, {"pkg/a.py": CALLER})
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("before", ["github", "github_older_parser", "nothing", "invalidated"])
+@pytest.mark.parametrize("options", [{}, {"incremental": False}], ids=["defaults", "full"])
+def test_the_clone_takes_the_place_of_the_github_index(clone, before, options, tmp_path):
+    src, store = clone
+    if before == "github_older_parser":
+        for db in (tmp_path / "store").rglob("*.db"):
+            with sqlite3.connect(db) as con:
+                con.execute("UPDATE meta SET value = '1' WHERE key = 'parser_generation'")
+            con.close()
+    elif before != "github":
+        assert invalidate_cache("o/r", storage_path=store)["success"]
+    _cache_clear()
+    got = _index(src, store, **options)
+    assert got["success"] and got["repo"] == "o/r", got
+    assert any("this clone" in w for w in got.get("warnings", [])) is before.startswith("github")
+    if before == "github":
+        assert got["rebuild_reason"] == "no_folder_recorded"
+    assert _held(store).source_roots == [""]
+    # Once: the next run finds an index with a folder.
+    again = _index(src, store)
+    assert "rebuild_reason" not in again and again["message"] == "No changes detected"
+    _sees_the_disk(src, store)
+
+
+@pytest.mark.parametrize("github", [True, False], ids=["github_index_first", "alone"])
+def test_a_subfolder_of_the_clone_does_not_cost_the_index_its_other_files(clone, github):
+    """`z.py` uses the function and is not in `pkg`: it left the index, and the
+    delete was safe with nothing edited. Without an index before it, `pkg` is
+    all the user asked for, and the answer is about `pkg`."""
+    src, store = clone
+    _write(src, {"z.py": CALLER.replace("util", "pkg.util")})
+    if not github:
+        invalidate_cache("o/r", storage_path=store)
+    got = _index(src / "pkg", store)
+    assert got["success"], got
+    held = _held(store)
+    assert held.source_root == str(src.resolve())
+    if not github:
+        assert held.source_roots == ["pkg"] and set(held.source_files) == {"pkg/util.py", "pkg/a.py"}
+        return
+    assert held.source_roots == ["", "pkg"] and set(held.source_files) == set(FILES)
+    _no_tool_certifies(store)
+    # The whole walk still rebuilds it, once.
+    _index(src, store)
+    assert _held(store).source_roots == [""]
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("route", ["watched", "listed", "listed_folder"])
+def test_a_partial_run_records_the_folder_and_keeps_the_rest(clone, route):
+    src, store = clone
+    _write(src, {"z.py": "z = 2\n"})
+    if route == "watched":
+        from watchfiles import Change
+
+        got = _index(src, store, changed_paths=[(Change.modified, str(src / "z.py"))])
+    else:
+        got = _index(src, store, paths=[str(src / ("z.py" if route == "listed" else "pkg"))])
+    assert got["success"], got
+    assert set(_held(store).source_files) == set(FILES)
+    _sees_the_disk(src, store)
+    _index(src, store)
+    assert _held(store).source_roots == [""]
+    _no_tool_certifies(store)
+
+
+@pytest.mark.parametrize("tool", ["index_file", "register_edit"])
+def test_one_file_of_the_clone_is_refused_and_nothing_certifies_over_it(clone, tool):
+    src, store = clone
+    _write(src, {"pkg/a.py": CALLER})
+    one = str(src / "pkg/a.py")
+    if tool == "index_file":
+        got = index_file(one, use_ai_summaries=False, storage_path=store)
+        assert got["success"] is False and "Run index_folder" in got["error"]
+    else:
+        register_edit("o/r", [one], reindex=True, storage_path=store)
+    assert _held(store).source_root == str(src.resolve())
+    _no_tool_certifies(store)
+    assert _index(src, store)["success"]
+    assert index_file(one, use_ai_summaries=False, storage_path=store)["success"]
+    _no_tool_certifies(store)
+
+
+def test_a_rebuild_that_stops_leaves_nothing_certified(clone, monkeypatch):
+    src, store = clone
+    _write(src, {"pkg/a.py": CALLER})
+
+    def stop(*_args, **_kwargs):
+        raise RuntimeError("stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(IndexStore, "save_index", stop)
+        assert _index(src, store)["success"] is False
+    assert _held(store).source_root == str(src.resolve())
+    _no_tool_certifies(store)
+
+
+def test_a_folder_that_can_not_be_recorded_stops_the_run(clone, monkeypatch):
+    """Nothing else is written over an index that would stay without a folder."""
+    src, store = clone
+    before = _held(store).file_hashes
+
+    def locked(*_args, **_kwargs):
+        raise RuntimeError("locked")
+
+    monkeypatch.setattr(IndexStore, "record_folder", locked)
+    _write(src, {"z.py": "z = 2\n"})
+    got = _index(src, store, paths=[str(src / "z.py")])
+    assert got["success"] is False and "locked" in got["error"]
+    assert _held(store).file_hashes == before
+
+
+def test_a_file_limit_does_not_certify(clone, monkeypatch):
+    from jcodemunch_mcp.tools import index_folder as module
+
+    src, store = clone
+    monkeypatch.setattr(module, "get_max_folder_files", lambda *_a, **_kw: 2)
+    assert _index(src, store)["success"]
+    assert _held(store).source_root == str(src.resolve())
+    _write(src, {"pkg/a.py": CALLER})
+    for tool, safe in SAFE.items():
+        assert not safe(_tool_answer(tool, "o/r", store)), tool
+
+
+def test_a_folder_is_never_moved(clone):
+    src, store = clone
+    s = IndexStore(base_path=store)
+    assert s.record_folder("o", "r", str(src), str(src)) is True
+    assert s.record_folder("o", "r", "elsewhere", "elsewhere") is False
+    assert _held(store).source_root == str(src)
+    assert s.record_folder("no", "such", str(src), str(src)) is False
+
+
+def test_index_repo_after_the_clone_keeps_the_folder(clone, monkeypatch):
+    """The plain run: GitHub's text goes in, and the check reads the disk again."""
+    src, store = clone
+    assert _index(src, store)["success"]
+    _write(src, {"pkg/a.py": CALLER})
+    _github(monkeypatch, store, {})(FILES)
+    assert _held(store).source_root == str(src.resolve())
+    _no_tool_certifies(store)

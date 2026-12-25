@@ -56,7 +56,13 @@ def _sibling_checkout_error(file_path: Path, store: IndexStore) -> Optional[str]
             return None
         indexed_root = status.source_root or ""
         if not indexed_root:
-            return None
+            # `index_repo` made it. ⚠⚠ Record the clone, as `index_folder` does:
+            # the file asked about can hold a use GitHub's text does not.
+            store.record_folder(owner, name, str(root), str(root))
+            return (
+                f"{repo_id} was not indexed from a folder (index_repo makes an index from GitHub), so this "
+                f"file was not indexed. Run index_folder(path='{root}') to index this clone."
+            )
         if Path(indexed_root).expanduser().resolve() == Path(root).resolve():
             return None  # same checkout — the ordinary not-contained case
         return (

@@ -1656,6 +1656,10 @@ class IndexStore:
         """
         return self._sqlite.detect_changes_with_mtimes(owner, name, current_mtimes, hash_fn)
 
+    def record_folder(self, owner: str, name: str, folder: str, git_root: str) -> bool:
+        """Give an index made from GitHub its folder; see the SQLite method."""
+        return self._sqlite.record_folder(owner, name, folder, git_root)
+
     def update_symbol_summaries(
         self, owner: str, name: str, summaries: dict[str, tuple[str, str]]
     ) -> int:

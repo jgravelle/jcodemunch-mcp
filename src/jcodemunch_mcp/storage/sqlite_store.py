@@ -2935,6 +2935,39 @@ class SQLiteIndexStore:
         _evict_result_cache(owner, name)
         return saved
 
+    def record_folder(self, owner: str, name: str, folder: str, git_root: str) -> bool:
+        """Say which folder an index without one is of. True when written.
+
+        ⚠⚠ Never moves an index that names a folder already. Raises when the
+        row cannot be written: the caller must not go on over an index that no
+        check compares with the disk.
+        """
+        db_path = self._db_path(owner, name)
+        if not db_path.exists():
+            return False
+        from . import process_locks
+
+        lock_target, storage_root = f"{owner}/{name}", str(self.base_path)
+        with process_locks.held("indexwrite", lock_target, storage_root, wait_seconds=60.0) as got_lock:
+            if not got_lock:
+                detail = process_locks.current_holder_diagnostic("indexwrite", lock_target, storage_root)
+                raise RuntimeError(f"Could not acquire index-write lock for {lock_target} after 60s{detail}")
+            conn = self._connect(db_path)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._read_meta(conn).get("source_root"):
+                    return False
+                conn.executemany(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    [("source_root", folder), ("git_root", git_root)],
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            _cache_evict(owner, name)
+        _evict_result_cache(owner, name)
+        return True
+
     def update_symbol_summaries(
         self, owner: str, name: str, summaries: dict[str, tuple[str, str]]
     ) -> int:
