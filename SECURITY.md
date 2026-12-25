@@ -173,8 +173,11 @@ mitigations are the ones you would use anyway, secret scanning in CI and
 pre-commit hooks, because the credential is in your repository regardless of
 what this server does with it. Among them are private keys in forms with no
 `BEGIN` line: PuTTY (`.ppk`) text, XML and JWK keys, and a whole PEM file encoded
-again as base64, as a Kubernetes secret holds it. A part of a key also passes
+again as base64, as a Kubernetes secret holds it. So are the SSH2 form, whose
+markers have four dashes, and markers in lower case. A part of a key also passes
 when the reply does not name the file it came from, or when it is very short.
+A file that a link leads to is not read for its key text: a reply that names it
+is treated like one whose file cannot be read, except for a file name with no dot.
 Error messages are not masked.
 
 The index on your own disk keeps the text as it is in your files; masking

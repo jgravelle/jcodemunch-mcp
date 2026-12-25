@@ -80,21 +80,26 @@ def pieces_of_files(
     """``(key text, unread)`` of ``files``: from the index's own copy, and from
     the file under ``root``, which some tools read instead. ``unread`` are those
     with no copy that could be read (`cache_mode: metadata_only` and the file is
-    gone, a locked file): of them nothing is known, which is not "no key"."""
+    gone or behind a link, a locked file): of them nothing is known, which is not "no key"."""
     bases = [
         Path(base)
         for base in (store._sqlite._content_dir_or_none(owner, name), root)
         if base
     ]
-    found, unread = [], set()
+    disk = Path(root) if root else None
+    found, unread, seen = [], set(), {}
     for file in files:
         copies = []
         for base in bases:
-            path = store._sqlite._safe_content_path(base, file)
             try:
+                if base == disk and _behind_a_link(str(base), file, seen):
+                    continue  # resolving it asks for what the link names
+                path = store._sqlite._safe_content_path(base, file)
                 copy = _pieces_of(path) if path else None
+            except (FileNotFoundError, NotADirectoryError, ValueError):
+                continue
             except OSError:
-                logger.debug("cannot read %s for its key text", path, exc_info=True)
+                logger.debug("cannot read %s for its key text", file, exc_info=True)
                 unread.add(file)
                 continue
             if copy is not None:
@@ -138,8 +143,35 @@ def _named_files(strings: Iterable[str], known: set) -> set[str]:
     return found
 
 
-def _is_own_file(root: str, name: str) -> bool:
-    """Is ``name`` a file of the project at ``root``, reached through no link?
+#: Set in the tag of a link and a junction, not in that of a file kept in a cloud.
+_NAME_SURROGATE = 0x20000000
+
+
+def _behind_a_link(root: str, name: str, seen: Optional[dict] = None) -> bool:
+    """Is a part of ``name``, a file under ``root``, a link? Asked of each part
+    in turn, so no link is followed to find out. OSError: there is no such file.
+    ValueError: ``name`` leads to another drive or share, which is not asked."""
+    at, drive = root, os.path.splitdrive(root)[0]
+    for part in name.split("/"):
+        at = os.path.join(at, part)
+        if os.path.splitdrive(at)[0] != drive:
+            raise ValueError(name)
+        if seen is None or at not in seen:
+            found = os.lstat(at)
+            tag = getattr(found, "st_reparse_tag", 0)
+            link = stat.S_ISLNK(found.st_mode) or bool(tag & _NAME_SURROGATE)
+            if seen is not None:
+                seen[at] = link
+        else:
+            link = seen[at]
+        if link:
+            return True
+    return False
+
+
+def _is_own_file(root: str, name: str) -> Optional[bool]:
+    """Is ``name`` a file of the project at ``root``? None: it may be, but a link
+    leads to it, so it is not read.
 
     ⚠⚠ ``name`` is any text of a repository. Joined to a folder,
     `//host/share/x.js` drops the folder, and asking Windows for it contacts
@@ -151,25 +183,26 @@ def _is_own_file(root: str, name: str) -> bool:
         return False
     if os.name == "nt" and any(_DEVICE.match(part) for part in parts):
         return False
-    at = root
     try:
-        for part in parts:
-            at = os.path.join(at, part)
-            found = os.lstat(at)
-            if stat.S_ISLNK(found.st_mode) or getattr(found, "st_reparse_tag", 0):
-                return False
+        if _behind_a_link(root, name):
+            # A linked folder is named often and holds no text itself.
+            return None if "." in parts[-1] else False
+        found = os.lstat(os.path.join(root, name))
     except (OSError, ValueError):
         return False
     return stat.S_ISREG(found.st_mode) and found.st_size <= _OUTSIDE_LARGEST
 
 
-def _files_outside_the_index(strings: Iterable[str], known: set, root: str) -> set[str]:
+def _files_outside_the_index(
+    strings: Iterable[str], known: set, root: str
+) -> tuple[set[str], bool]:
     """Files of the project a reply names that the index does not hold: some
-    tools read a `.env.example` or a Dockerfile from the disk."""
+    tools read a `.env.example` or a Dockerfile from the disk. And whether a link
+    leads to one of them, which is then not read."""
     try:
         top = set(os.listdir(root))
     except OSError:
-        return set()
+        return set(), False
     names = {
         name
         for text in strings
@@ -177,7 +210,8 @@ def _files_outside_the_index(strings: Iterable[str], known: set, root: str) -> s
         for name in (text, text.split(":", 1)[0])  # `Dockerfile:ENTRYPOINT`
         if name.split("/", 1)[0] in top and name not in known
     }
-    return {name for name in names if _is_own_file(root, name)}
+    own = {name: _is_own_file(root, name) for name in names}
+    return {name for name in names if own[name]}, None in own.values()
 
 
 def _is_repo_id(value: Any) -> bool:
@@ -309,7 +343,9 @@ def mask_reply_keys(
         paths |= known
         files = _named_files(strings, known)
         if root:
-            files |= _files_outside_the_index(strings, known, root)
+            more, linked = _files_outside_the_index(strings, known, root)
+            files |= more
+            unread = unread or linked
         pieces, missed = pieces_of_files(store, owner, name, files, root)
         found.append(pieces)
         unread = unread or bool(missed)

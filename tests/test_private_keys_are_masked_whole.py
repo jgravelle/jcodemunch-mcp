@@ -14,6 +14,7 @@ import json
 import random
 import string
 import sys
+from types import SimpleNamespace
 import time
 import types
 
@@ -1142,7 +1143,8 @@ def test_a_file_behind_a_link_is_not_the_projects_own(tmp_path):
     _link(root / "link", other)
     assert (root / "link" / "x.txt").read_text() == "x"
     assert _is_own_file(str(root), "real/x.txt")
-    assert not _is_own_file(str(root), "link/x.txt")
+    assert _is_own_file(str(root), "link/x.txt") is None
+    assert _is_own_file(str(root), "link") is False
     for name in (
         "real",
         "real/../real/x.txt",
@@ -1152,7 +1154,123 @@ def test_a_file_behind_a_link_is_not_the_projects_own(tmp_path):
         "real\\x.txt",
         "",
     ):
-        assert not _is_own_file(str(root), name), name
+        assert _is_own_file(str(root), name) is False, name
+
+
+def test_a_file_kept_in_a_cloud_is_read(tmp_path, monkeypatch):
+    """Its tag is no link's. Every file of a synced folder has one."""
+    import os
+
+    from jcodemunch_mcp import key_files
+
+    (tmp_path / "x.txt").write_text("x")
+    real = os.lstat(tmp_path / "x.txt")
+    for tag, own in ((0x9000001A, True), (0xA0000003, None), (0xA000000C, None)):
+        state = SimpleNamespace(
+            st_mode=real.st_mode, st_size=real.st_size, st_reparse_tag=tag
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "lstat", lambda path, state=state: state)
+            assert key_files._is_own_file(str(tmp_path), "x.txt") is own, hex(tag)
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_an_indexed_folder_that_became_a_link_is_not_followed(
+    tmp_path, monkeypatch, stored
+):
+    """The index's own copy still tells the key. With none, all is masked that
+    may be a part of one."""
+    import shutil
+
+    from jcodemunch_mcp import key_files, security
+    from jcodemunch_mcp.storage import IndexStore
+
+    key = _key(61)
+    files = {f"sub/{name}": text for name, text in _pieces(key).items()}
+    (tmp_path / "src" / "sub").mkdir(parents=True)
+    for name, text in files.items():
+        (tmp_path / "src" / name).write_bytes(text.encode())
+    monkeypatch.setenv("CODE_INDEX_PATH", str(tmp_path / "store"))
+    repo = index_folder(str(tmp_path / "src"), use_ai_summaries=False)["repo"]
+    if not stored:  # as `cache_mode: metadata_only` leaves it
+        shutil.rmtree(IndexStore()._sqlite._content_dir(*repo.split("/", 1)))
+    shutil.copytree(tmp_path / "src" / "sub", tmp_path / "far")
+    shutil.rmtree(tmp_path / "src" / "sub")
+    _link(tmp_path / "src" / "sub", tmp_path / "far")
+    key_files._cache.clear()
+    asked, real = [], security.resolve_within
+    monkeypatch.setattr(
+        security,
+        "resolve_within",
+        lambda base, *args, **kwargs: asked.append(base) or real(base, *args, **kwargs),
+    )
+    reply = {"repo": repo, "file": "sub/parts.py", "text": f'"{key[1]}"'}
+    out, count, unread = key_files.mask_reply_keys(reply, {})
+    assert count and not _seen(json.dumps(out), key)
+    assert unread is not stored
+    assert out["file"] == "sub/parts.py"
+    assert tmp_path / "src" not in asked  # resolving asks for what a link names
+
+
+def test_a_file_a_link_leads_to_counts_as_not_read(tmp_path, monkeypatch):
+    """`get_project_intel` reads a linked `.env.example`; the masking does not."""
+    from jcodemunch_mcp.key_files import mask_reply_keys
+
+    key = _key(62)
+    serve = _index_for_server(tmp_path, monkeypatch, {"a.py": "A = 1\n"})
+    (tmp_path / "far").mkdir()
+    (tmp_path / "far" / ".env.example").write_text("\n".join(key))
+    _link(tmp_path / "src" / "deploy", tmp_path / "far")
+    for name, found in (("deploy/.env.example", True), ("deploy", False)):
+        reply = {"repo": serve.repo, "file": name, "text": key[1]}
+        out, count, unread = mask_reply_keys(reply, {})
+        assert (bool(count), unread, bool(_seen(out["text"], key))) == (
+            found,
+            found,
+            not found,
+        ), name
+
+
+def test_a_path_of_the_index_on_another_share_is_not_asked_for(tmp_path, monkeypatch):
+    """A git tree can hold a file named `\\\\host\\share\\x.py`, so an index can."""
+    import ntpath
+    import os
+
+    from jcodemunch_mcp.key_files import _behind_a_link
+    from jcodemunch_mcp.security import resolve_within
+
+    asked = []
+
+    def spy(owner, name):
+        real = getattr(owner, name)
+
+        def call(path, *args, **kwargs):
+            asked.append(str(path).replace("\\", "/"))
+            if "example.invalid" in asked[-1]:
+                raise FileNotFoundError(path)
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(owner, name, call)
+
+    for name in ("stat", "lstat", "readlink"):
+        spy(os, name)
+    if sys.platform == "win32":
+        spy(ntpath, "_getfinalpathname")
+        spy(ntpath, "_nt_readlink")
+    for name in (
+        "\\\\files.example.invalid\\share\\b.py",
+        "//files.example.invalid/share/b.py",
+        "\\\\?\\UNC\\files.example.invalid\\share\\b.py",
+    ):
+        found = resolve_within(tmp_path, name)
+        assert found is None or tmp_path in found.parents
+        if sys.platform == "win32":
+            assert found is None
+            with pytest.raises((ValueError, FileNotFoundError)):
+                _behind_a_link(str(tmp_path), name)
+            assert not [path for path in asked if path.startswith("//")]
+    assert resolve_within(tmp_path, "a/b.py") == tmp_path.resolve() / "a" / "b.py"
+    assert resolve_within(tmp_path, str(tmp_path / "a.py")) is not None
 
 
 def test_a_repo_named_in_a_reply_is_a_name_and_never_a_path():

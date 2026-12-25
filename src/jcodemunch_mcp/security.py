@@ -158,6 +158,11 @@ def resolve_within(
     relative name on Linux and macOS, where resolving it under the base is the
     right answer. Assert confinement, never that a particular string is refused.
 
+    ⚠⚠ One thing is asked of the string first: which drive or share it names.
+    Resolving is a question to the file system, and for ``//host/share/x`` or
+    ``\\\\host\\share\\x`` Windows sends it to that host. A path on another drive
+    or share than the base is outside it, so it is refused unasked.
+
     Args:
         base: The directory the result must stay inside.
         relative: An untrusted path fragment (archive member, stored file path).
@@ -169,7 +174,13 @@ def resolve_within(
     """
     try:
         base_str = base_resolved if base_resolved is not None else str(base.resolve())
-        candidate = (base / relative).resolve()
+        joined = base / relative
+        if joined.drive.lower() not in {
+            base.drive.lower(),
+            os.path.splitdrive(base_str)[0].lower(),
+        }:
+            return None
+        candidate = joined.resolve()
         if os.path.commonpath([base_str, str(candidate)]) != base_str:
             return None
         return candidate
