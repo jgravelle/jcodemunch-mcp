@@ -1,0 +1,191 @@
+"""A caller's regex stops at its time budget, on one line as on many.
+
+The budget was read between lines, so one match that never came back was never
+stopped: `(a|aa)+$` on a long line, and also plain `\\w+zz` on a line of the
+length a minified file has. `search_ast` had no budget at all.
+
+⚠ Each slow case runs in a child process with its own time limit: a test that
+called the tool directly would hang the suite against the defect it names.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import time
+
+import pytest
+
+from jcodemunch_mcp import bounded_regex
+from jcodemunch_mcp.bounded_regex import BoundedRegex, RegexBudgetExceeded
+from jcodemunch_mcp.encoding.schemas import search_ast as search_ast_wire
+from jcodemunch_mcp.tools.index_folder import index_folder
+from jcodemunch_mcp.tools.search_ast import search_ast
+from jcodemunch_mcp.tools.search_text import search_text
+
+LONG = "a" * 300_000
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory):
+    base = tmp_path_factory.mktemp("budget")
+    root = base / "p"
+    root.mkdir()
+    (root / "app.py").write_text(
+        f"first = 1  # early\n# {LONG}!\nword = '{'a' * 400}!'\nlast = 2\n", encoding="utf-8"
+    )
+    store = str(base / "s")
+    done = index_folder(str(root), use_ai_summaries=False, storage_path=store)
+    assert done["success"], done
+    return done["repo"], store
+
+
+def _apart(code, *args):
+    """Run *code* in a process that is stopped after 30 s; its printed JSON."""
+    done = subprocess.run(
+        [sys.executable, "-c", code, *args], capture_output=True, text=True, encoding="utf-8", timeout=30,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+_TEXT = """
+import json, sys, time
+from jcodemunch_mcp.tools.search_text import search_text
+began = time.perf_counter()
+got = search_text(sys.argv[1], sys.argv[3], is_regex=True, storage_path=sys.argv[2])
+print(json.dumps([time.perf_counter() - began, got]))
+"""
+_AST = """
+import json, sys, time
+from jcodemunch_mcp.tools.search_ast import search_ast
+began = time.perf_counter()
+got = search_ast(sys.argv[1], pattern=sys.argv[3], storage_path=sys.argv[2])
+print(json.dumps([time.perf_counter() - began, got]))
+"""
+
+
+@pytest.mark.parametrize("query", ["(a|aa)+$", r"\w+zz", "a.*a.*zz", r"(?:\w|a)*zz"])
+def test_search_text_answers_and_says_it_was_cut(project, query):
+    seconds, got = _apart(_TEXT, *project, query)
+    assert got["timed_out"] is True and got["result_count"] == 0, got
+    assert seconds < 10
+    # An answer that was cut proves nothing about what is not there.
+    assert got.get("absence_citable") is not True and "absent:" not in json.dumps(got)
+
+
+@pytest.mark.parametrize("pattern", ["string:/(a|aa)+$/", "string:/(a+)+$/", r"comment:/\w+zz/"])
+def test_search_ast_answers_and_says_it_was_cut(project, pattern):
+    seconds, got = _apart(_AST, *project, pattern)
+    assert got["timed_out"] is True and "not complete" in got["note"], got
+    assert seconds < 10
+    text, _meta = search_ast_wire.encode("search_ast", got)
+    back = search_ast_wire.decode(text)
+    assert back["timed_out"] is True and back["note"] == got["note"]
+
+
+def test_what_was_found_before_the_cut_is_kept(project):
+    # `early` is on the first line; the second line is the one that never ends.
+    _seconds, got = _apart(_TEXT, *project, r"early|\w+zz")
+    assert got["timed_out"] is True
+    assert [m["line"] for r in got["results"] for m in r["matches"]] in ([], [1])
+
+
+def test_a_search_that_ends_says_nothing_about_a_budget(project):
+    repo, store = project
+    got = search_text(repo, r"fir\w+ = \d", is_regex=True, storage_path=store)
+    assert (got["result_count"], got["timed_out"]) == (1, False)
+    got = search_ast(repo, pattern="comment:/EARLY/i", storage_path=store)
+    assert got["total_matches"] == 1 and "timed_out" not in got and "note" not in got
+
+
+# ── The two routes give one answer ─────────────────────────────────────────
+
+PATTERNS = [
+    "abc", "a.c", "^x", "x$", r"\bfoo\b", "foo|bar", "(foo|bar)+", r"(\w+\s)*z", r"a{2,3}b?", r"(a)(b)\1",
+    r"(?<=x)y", r"x(?!y)", r"[^a-z]+", r"(?i:FOO)", r"(?:ab|ac)+d", "é+", r"\d+(?:\.\d+)?", "", "(x)?(?(1)y|z)",
+]
+TEXTS = ["", "abc", "xy", "xz", "foo bar foo", "FOO", "aab", "aaab", "aba", "abaca d", "abacd", "é é", "3.14", "z z z", "y", "a\u2028b"]
+
+
+@pytest.mark.parametrize("source", PATTERNS)
+@pytest.mark.parametrize("flags", [0, re.IGNORECASE])
+def test_the_helper_and_this_process_agree_with_re(source, flags, monkeypatch):
+    want = [i for i, t in enumerate(TEXTS) if re.search(source, t, flags)]
+    for limit in (float("inf"), -1.0):  # never the helper, always the helper
+        monkeypatch.setattr(bounded_regex, "_INLINE_STEPS", limit)
+        pattern = BoundedRegex(source, flags, seconds=30)
+        try:
+            assert pattern.matching(TEXTS) == want, limit
+            assert (pattern._child is not None) == (limit < 0)
+        finally:
+            pattern.close()
+
+
+@pytest.mark.parametrize("source", [
+    r"foo\s*=\s*\w+", r"def \w+\(", "TODO|FIXME", r"(?:get|post|put)+\(", r"import\s+\{[^}]*\}", r"^\s*class\s",
+])
+def test_an_ordinary_search_of_ordinary_lines_starts_no_process(source, monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("started a process"))
+    lines = ["    def helper(value):  # one line of code of an ordinary length, in an ordinary file"] * 1000
+    BoundedRegex(source, re.IGNORECASE, seconds=30).matching(lines)
+
+
+@pytest.mark.parametrize("source, grows", [
+    ("abc", 1), (r"\w+z", 2), (r"a.*b.*c", 3), ("(a|b)*c", 2), ("(foo|bar)+c", 2), (r"foo\s*=\s*\w+", 2),
+])
+def test_the_worst_case_follows_the_length(source, grows):
+    pattern = BoundedRegex(source)
+    ratio = pattern.steps(20_000) / pattern.steps(10_000)
+    assert 2 ** grows * 0.9 < ratio < 2 ** grows * 1.1
+
+
+@pytest.mark.parametrize("source", [
+    "(a|aa)+", "(a+)+", r"(\w+\s?)*x", "(a|a)*b", "(?:a?){40}b", r"(a*)*\1", "(ab|AB)*c", r"(?i)(?:kx|\u212ax)+b",
+    r"(?:\d+|\w)+z", "(?=(a|aa)+$)b", r"(?:ab|a|b)+c", r"(.*)*x", r"(?:a*b?)*c", r"(\s*\w*)*;",
+])
+def test_a_repeat_of_something_ambiguous_is_never_run_here(source):
+    assert BoundedRegex(source, re.IGNORECASE).steps(200) > bounded_regex._INLINE_STEPS
+
+
+# ── The helper process ends ────────────────────────────────────────────────
+
+def test_the_helper_ends_itself_in_the_middle_of_a_match():
+    """Nobody has to stop it, so it cannot outlive a server that was closed."""
+    pattern = BoundedRegex("(a|aa)+$")
+    began = time.perf_counter()
+    child = None
+    original = pattern.close
+    pattern.close = lambda: None  # what a server that is gone would do
+    try:
+        with pytest.raises(RegexBudgetExceeded):
+            list(pattern.hits(["a" * 200 + "!"], began + 1.0))
+        child = pattern._child
+        assert child.wait(timeout=20) != 0
+    finally:
+        pattern.close = original
+        pattern.close()
+
+
+def test_a_helper_that_cannot_start_is_a_cut_search(project, monkeypatch):
+    def refuse(*_a, **_k):
+        raise OSError("no")
+
+    monkeypatch.setattr(bounded_regex.subprocess, "Popen", refuse)
+    repo, store = project
+    got = search_text(repo, "(a|aa)+$", is_regex=True, storage_path=store)
+    assert got["timed_out"] is True
+
+
+def test_no_tool_runs_a_callers_regex_by_itself():
+    """The two tools that take a regex from the caller hand it to BoundedRegex."""
+    from pathlib import Path
+
+    import jcodemunch_mcp
+
+    src = Path(jcodemunch_mcp.__file__).parent
+    for tool, name in (("search_text.py", "query"), ("search_ast.py", "regex")):
+        body = (src / "tools" / tool).read_text(encoding="utf-8")
+        uses = re.findall(rf"re\.(?:compile|search|match|finditer|findall|sub)\(\s*{name}\b[^\n]*", body)
+        assert [u for u in uses if "re.compile(query, re.IGNORECASE)" not in u] == [], (tool, uses)
+        assert "BoundedRegex(" in body

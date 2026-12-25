@@ -8,6 +8,7 @@ from pathlib import Path
 from ._enclosing import attach_enclosing_symbols
 from typing import Optional
 
+from ..bounded_regex import BoundedRegex, RegexBudgetExceeded
 from ..storage import IndexStore, record_savings, cost_avoided
 from ..storage.read_ahead import read_ahead
 from ._utils import index_status_to_tool_error, resolve_repo
@@ -50,10 +51,10 @@ def validate_query_args(query, is_regex: bool) -> Optional[dict]:
 
 
 # Wall-clock budget for regex evaluation across all files in a single
-# search_text call. Python's `re` has no per-call timeout and the existing
-# nested-quantifier guard only catches `(a+)+`-shape patterns; alternation
-# overlap and look-ahead-driven blowup slip through. Cap total regex time
-# so a crafted pattern can't pin a worker thread indefinitely.
+# search_text call. ⚠ The nested-quantifier guard above only catches
+# `(a+)+`-shape patterns, and a clock read between lines cannot stop one line:
+# the budget holds because `bounded_regex` runs a match that could be long in
+# a process that ends when the time is up.
 _REGEX_BUDGET_SEC = 2.0
 
 # Brace alternation in file_pattern: `a/{b,c}/**` is `a/b/**` or `a/c/**`.
@@ -121,15 +122,27 @@ def _file_patterns(file_pattern: str) -> list[str]:
     return out
 
 
+def _matching_lines(lines, pattern, query_lower, deadline):
+    """The indexes of the lines that match: THE line test, for the page and the counts.
+
+    Raises `RegexBudgetExceeded` when a regex runs out of its time budget.
+    """
+    if pattern is not None:
+        yield from pattern.hits([line.rstrip("\n") for line in lines], deadline)
+        return
+    for line_index, line in enumerate(lines):
+        if query_lower in line.rstrip("\n").lower():
+            yield line_index
+
+
 def _count_matching_lines(lines, pattern, query_lower, deadline) -> tuple[int, bool]:
     """Lines that match, the same test the page uses; (count, finished)."""
     n = 0
-    for line_index, line in enumerate(lines):
-        if deadline is not None and (line_index & 0xFF) == 0 and time.perf_counter() > deadline:
-            return n, False
-        line = line.rstrip("\n")
-        if pattern.search(line) if pattern else (query_lower in line.lower()):
+    try:
+        for _ in _matching_lines(lines, pattern, query_lower, deadline):
             n += 1
+    except RegexBudgetExceeded:
+        return n, False
     return n, True
 
 
@@ -368,7 +381,7 @@ def search_text(
     # Python's optimized `in` operator (faster than re.search per line).
     # Compile can't fail here — validate_query_args already vetted it
     # (re's internal cache makes the second compile free).
-    pattern = re.compile(query, re.IGNORECASE) if is_regex else None
+    pattern = BoundedRegex(query, re.IGNORECASE) if is_regex else None
     query_lower = None if is_regex else query.lower()
 
     try:
@@ -466,21 +479,16 @@ def search_text(
 
             files_searched += 1
             file_matches = []
-            for line_index, line in enumerate(lines):
-                # Check the budget every 256 lines — cheap, and bounds worst-case
-                # blowup on any single regex/line pair.
-                if (
-                    _budget_deadline is not None
-                    and (line_index & 0xFF) == 0
-                    and time.perf_counter() > _budget_deadline
-                ):
+            line_hits = _matching_lines(lines, pattern, query_lower, _budget_deadline)
+            while True:
+                try:
+                    line_index = next(line_hits, None)
+                except RegexBudgetExceeded:
                     timed_out = True
                     break
-                line = line.rstrip("\n")
-                hit = pattern.search(line) if pattern else (query_lower in line.lower())
-                if not hit:
-                    continue
-                text = line.rstrip()[:200]
+                if line_index is None:
+                    break
+                text = lines[line_index].rstrip()[:200]
                 match = {
                     "line": line_index + 1,
                     "text": text,
@@ -532,6 +540,8 @@ def search_text(
             "more_files_complete": complete,
         }
 
+    if pattern is not None:
+        pattern.close()
     text_filter.flush()
     attach_enclosing_symbols(results, _symbols_of_matched_files(store, owner, name, index, results))
 

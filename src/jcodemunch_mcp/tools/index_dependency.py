@@ -22,13 +22,16 @@ import logging
 import os
 import re
 import shutil
+import stat
 import time
 from glob import glob
 from pathlib import Path
 from typing import Optional
 
 from ..parser import LANGUAGE_EXTENSIONS, get_language_for_path
-from ..security import get_max_file_size, is_binary_file, resolve_within, should_exclude_file
+from ..security import (
+    get_max_file_size, is_binary_content, is_binary_file, resolve_within, should_exclude_file,
+)
 from ..storage import IndexStore
 from .index_folder import index_folder
 from ._utils import resolve_repo
@@ -450,6 +453,35 @@ def _host_gitignore_root(source_root: Path, installed: Path) -> Optional[Path]:
     return root
 
 
+def _copy_checked(src_file: Path, dest_file: Path, src_root: Path, max_size: int) -> bool:
+    """Copy *src_file* from ONE open handle, and only if that handle is a file of the package.
+
+    The checks before this read the path, and a path can name another file by
+    the time it is opened: another program swaps in a link, and the copy brought
+    a file from outside the package into the index. Here the file is opened
+    first and what was opened is checked, so there is no second look-up to win.
+    """
+    # Not followed where the system can refuse it, never blocking on a pipe.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with open(os.open(src_file, flags), "rb") as source:
+        opened = os.fstat(source.fileno())
+        real = Path(os.path.realpath(src_file))
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or not os.path.samestat(opened, os.stat(real))
+            # By the name it really has: inside the package, and no secret file.
+            or should_exclude_file(real, src_root, max_file_size=max_size) is not None
+        ):
+            return False
+        # One byte past the limit says the file grew after it was measured.
+        data = source.read(max_size + 1)
+        if len(data) > max_size or is_binary_content(data):
+            return False
+    dest_file.write_bytes(data)
+    os.utime(dest_file, ns=(opened.st_atime_ns, opened.st_mtime_ns))
+    return True
+
+
 def _copy_snapshot(
     src: Path, dest: Path, max_files: int, repo: Optional[str] = None,
     gitignore_root: Optional[Path] = None,
@@ -522,7 +554,9 @@ def _copy_snapshot(
             dest_file = dest / rel
             try:
                 dest_file.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_file, dest_file)
+                if not _copy_checked(src_file, dest_file, src_root, max_size):
+                    skipped["changed_during_copy"] = skipped.get("changed_during_copy", 0) + 1
+                    continue
             except OSError:
                 logger.debug("snapshot copy failed for %s", src_file, exc_info=True)
                 continue
