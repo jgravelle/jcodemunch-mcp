@@ -223,9 +223,9 @@ def target_span_of(sym: dict) -> Optional[tuple[str, int, int]]:
         return None
     span = TargetSpan((file_path, lo, max(lo, hi)))
     try:
-        start = int(sym.get("byte_offset"))
-        length = int(sym.get("byte_length"))
-    except (TypeError, ValueError):
+        start = int(sym["byte_offset"])
+        length = int(sym["byte_length"])
+    except (KeyError, TypeError, ValueError):
         return span
     if start >= 0 and length > 0:
         span.byte_range = (start, start + length)

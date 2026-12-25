@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import config as _config
+from .path_prefix import below_on_disk
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +193,9 @@ def is_symlink_escape(root: Path, path: Path) -> bool:
         if path.is_symlink():
             resolved = path.resolve()
             resolved_root = root.resolve()
-            return os.path.commonpath([resolved_root, resolved]) != str(resolved_root)
+            if os.path.commonpath([resolved_root, resolved]) == str(resolved_root):
+                return False
+            return below_on_disk(str(resolved), str(resolved_root)) is None
     except (OSError, ValueError):
         return True  # If we can't resolve, treat as escape
     return False

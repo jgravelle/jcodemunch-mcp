@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from tests import macos_paths
 from jcodemunch_mcp import refresh_on_read as ror
 from jcodemunch_mcp.storage.sqlite_store import _cache_clear
 from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
@@ -1058,6 +1059,13 @@ def _recase(folder, to):
     folder.with_name("between").rename(to)
 
 
+@pytest.fixture(params=["paths_as_here", "paths_as_on_macos"])
+def paths(request, monkeypatch):
+    if request.param == "paths_as_on_macos":
+        macos_paths.use(monkeypatch)
+
+
+@pytest.mark.usefixtures("paths")
 @pytest.mark.parametrize("folders", [["src"], ["src", "lib"]], ids=["alone", "beside_another"])
 @pytest.mark.parametrize("rule, uses, before, after", [
     ("src/one.py", "src/one.py", set(), {"src/one.py"}),
@@ -1079,9 +1087,10 @@ def test_an_ignore_rule_is_matched_against_the_name_on_disk(tmp_path, folders, r
     assert _files(repo, store) == rest | before
     _recase(src / "src", src / "SRC")
     live = _live(repo, store)
-    if os.name != "nt" and not live["current"]:
+    if not live["current"]:
         # macOS resolves no letter case, so the re-index refuses the old
         # spelling: a refusal, which the call it names must clear.
+        assert os.path.realpath(src / "src").endswith("src")
         assert Path(live["args"]["path"]) == src / "SRC"
         index_folder(live["args"]["path"], use_ai_summaries=False, storage_path=store, identity_mode="git")
         live = _live(repo, store)
@@ -1402,6 +1411,98 @@ def _many(folder, n=60):
     return {f"{folder}/n{i}.py": f"a{i} = 1\n" for i in range(n)}
 
 
+def test_a_new_file_in_a_recased_folder_is_never_dropped_for_its_letters(tmp_path, monkeypatch):
+    """`SRC/new.py` read as outside `src` on macOS and was dropped without a
+    word: `current`, and "safe" over the call in it."""
+    macos_paths.use(monkeypatch)
+    src = tmp_path / "proj"
+    src.mkdir()
+    _write(src, {"src/util.py": UTIL, "lib/z.py": "z = 1\n"})
+    _commit(src)
+    if not (src / "SRC").exists():
+        pytest.skip("this file system tells the two names apart")
+    store = str(tmp_path / "store")
+    repo = _index_all(src, store, "src", "lib")
+    _recase(src / "src", src / "SRC")
+    _write(src, {"SRC/new.py": CALLER})
+    assert check_delete_safe(repo, "helper", storage_path=store)["verdict"] != "safe_to_delete"
+    assert not _live(repo, store)["current"] or "src/new.py" in _files(repo, store)
+
+
+@pytest.mark.parametrize("typed", ["PROJ", "proj"])
+def test_a_change_named_in_the_disks_letters_is_indexed(tmp_path, monkeypatch, typed):
+    """A change can name a file as the disk spells it, whatever was typed for
+    the folder; on macOS it was dropped without a word."""
+    macos_paths.use(monkeypatch)
+    src = tmp_path / "proj"
+    _write(src, {"a.py": "a = 1\n"})
+    if not (tmp_path / typed).exists():
+        pytest.skip("this file system tells the two names apart")
+    store = str(tmp_path / "store")
+    repo = index_folder(str(tmp_path / typed), use_ai_summaries=False, storage_path=store)["repo"]
+    _write(src, {"new.py": "n = 1\n"})
+    index_folder(
+        str(tmp_path / typed), use_ai_summaries=False, storage_path=store,
+        changed_paths=[("added", str(src / "new.py"))],
+    )
+    assert _files(repo, store) == {"a.py", "new.py"}
+
+
+def test_a_path_is_outside_only_when_no_parent_is_the_folder(tmp_path, monkeypatch):
+    from jcodemunch_mcp.path_prefix import below_on_disk
+    from jcodemunch_mcp.security import is_symlink_escape
+    from jcodemunch_mcp.tools.index_folder import _build_index_filters, _should_index_file
+
+    macos_paths.use(monkeypatch)
+    _write(tmp_path, {"src/in/one.py": "x = 1\n", "srcs/two.py": "y = 1\n", "three.py": "z = 1\n"})
+    root = str(tmp_path / "src")
+    for outside in ("srcs/two.py", "three.py", "gone/four.py"):
+        assert below_on_disk(str(tmp_path / outside), root) is None
+        assert _should_index_file(tmp_path / outside, _build_index_filters(Path(root)), [])[1] == "path_traversal"
+    if not (tmp_path / "SRC").exists():
+        pytest.skip("this file system tells the two names apart")
+    assert below_on_disk(str(tmp_path / "SRC" / "in" / "one.py"), root) == "in/one.py"
+    assert below_on_disk(str(tmp_path / "SRC" / "gone" / "deleted.py"), root) == "gone/deleted.py"
+    ok, reason, rel, _ = _should_index_file(tmp_path / "SRC" / "in" / "one.py", _build_index_filters(Path(root)), [])
+    assert (ok, reason, rel) == (True, "", "in/one.py")
+    monkeypatch.setattr(Path, "is_symlink", lambda self: True)
+    assert is_symlink_escape(Path(root), tmp_path / "SRC" / "in" / "one.py") is False
+    assert is_symlink_escape(Path(root), tmp_path / "srcs" / "two.py") is True
+
+
+def test_a_disk_without_file_ids_lets_nothing_in(tmp_path, monkeypatch):
+    """`samestat` compares device and file id only; where every id is 0, any
+    parent on the same device would be the folder."""
+    from types import SimpleNamespace
+
+    from jcodemunch_mcp import path_prefix
+    from jcodemunch_mcp.security import is_symlink_escape
+
+    _write(tmp_path, {"src/one.py": "x = 1\n", "srcs/two.py": "y = 1\n"})
+    root, inside, outside = (str(tmp_path / p) for p in ("src", "src/one.py", "srcs/two.py"))
+    assert path_prefix.below_on_disk(inside, root) == "one.py"
+    # A link in the project that leads out of it stays one that escapes.
+    link = tmp_path / "src" / "link.py"
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "is_symlink", lambda self: True)
+        patch.setattr(Path, "resolve", lambda self, strict=False: Path(outside) if self == link else self)
+        patch.setattr(path_prefix.os, "stat", lambda p, **kw: SimpleNamespace(st_ino=0, st_dev=1))
+        escapes = is_symlink_escape(Path(root), link)
+    assert escapes is True
+    with monkeypatch.context() as patch:
+        patch.setattr(path_prefix.os.path, "samestat", lambda a, b: True)
+        assert path_prefix.below_on_disk(outside, root) is None
+    with monkeypatch.context() as patch:
+        patch.setattr(path_prefix.os, "stat", lambda p: SimpleNamespace(st_ino=0, st_dev=1))
+        answers = [path_prefix.below_on_disk(p, root) for p in (outside, inside)]
+        patch.setattr(path_prefix.os, "stat", lambda p: SimpleNamespace(st_ino=1, st_dev=1))
+        # macOS also takes an accented name in either Unicode form.
+        accented = path_prefix.below_on_disk(os.path.join(root, "su\u0308d", "one.py"), os.path.join(root, "S\u00dcD"))
+    assert answers == [None, None]
+    assert accented == "one.py"
+
+
+@pytest.mark.usefixtures("paths")
 @pytest.mark.parametrize("case, named", [
     ("many_new", "src"), ("many_new_and_one_gone", "src"), ("one_gone_of_many", ""), ("only_one_gone", ""),
     ("many_new_recased", "SRC"),

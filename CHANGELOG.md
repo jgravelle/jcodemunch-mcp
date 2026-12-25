@@ -44,7 +44,7 @@ Each occurrence is read from its syntax node: a comment, a string, a keyword arg
 
 What you would have seen: a tool returning a file's old text after you had edited it, and re-indexing not fixing it. A save recorded a file's new hash first and stored its text second. When the text could not be stored, on Windows for example because another program had the stored copy open, the index kept the old text under the new hash, and no later run read the file again unless you edited it or ran `index_folder` with `incremental: false`. A file now counts as indexed only once its text is stored, so after an incremental save that stops part-way the next run reads those files again. A folder replaced by a file of the same name, or the reverse, failed the same way and is now stored.
 
-`index_folder` and the refresh before a read now also hash a file recorded with the same size and time as one that is gone or changed, as the check does. The watcher now re-indexes an edit in an indexed folder below one the indexer skips, such as `build/app`; it ignored those edits before.
+`index_folder` and the refresh before a read now also hash a file recorded with the same size and time as one that is gone or changed, as the check does. The watcher now re-indexes an edit in an indexed folder below one the indexer skips, such as `build/app`; it ignored those edits before. On a disk that ignores letter case, such as a Mac's default one, `index_folder` no longer skips a changed file because its path and the folder's are written in a different letter case (`Proj` and `proj`).
 
 ## [1.108.562] - 2026-12-23 - on Windows, index writes no longer stall behind a lock that was already released
 

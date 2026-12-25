@@ -791,6 +791,7 @@ def plan_refactoring(
     depth = max(1, min(3, depth))
 
     # Resolve symbol(s)
+    sym: dict = {}
     if refactor_type == "extract":
         sym_names = [s.strip() for s in symbol.split(",")]
         syms = []
@@ -814,7 +815,7 @@ def plan_refactoring(
             return {
                 "error": (
                     f"{new_name!r} is not a usable {language} name "
-                    f"({why.replace('_', ' ')}); renaming to it would break the file."
+                    f"({(why or '').replace('_', ' ')}); renaming to it would break the file."
                 ),
                 "invalid_name": {"new_name": new_name, "language": language, "reason": why},
             }

@@ -23,13 +23,15 @@ from jcodemunch_mcp import refresh_on_read as ror
 from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
 from jcodemunch_mcp.tools.index_folder import index_folder
+from tests import macos_paths
 
 STEPS = 24
 # Each of these failed before the check it found: 20 a git ignore rule that
 # matches in any letter case, 1059 two spellings of one file, 1050 a file
 # edited and ignored at once, folders 5 and 14 an indexed subfolder renamed in
 # case (its own config was no longer found; one below `build` was refused).
-FIXED = [("git", 20), ("plain", 1059), ("plain", 1050), ("folders", 5), ("folders", 14)]
+FIXED = [("git", 20), ("plain", 1059), ("plain", 1050), ("folders", 5), ("folders", 14),
+         ("macos", 5), ("macos", 14)]
 # What the "folders" kind indexes, each on its own, in one git repository.
 FOLDERS = ("pkg", "build/app")
 
@@ -39,7 +41,7 @@ def _cases():
     if not span:
         return FIXED
     lo, hi = map(int, span.split(":"))
-    return [(kind, seed) for seed in range(lo, hi) for kind in ("git", "plain", "folders")]
+    return [(kind, seed) for seed in range(lo, hi) for kind in ("git", "plain", "folders", "macos")]
 
 
 @pytest.fixture(autouse=True)
@@ -271,10 +273,18 @@ def _held(store: str, repo: str) -> dict:
     return {rel: index.file_hashes.get(rel) for rel in index.source_files}
 
 
+def _on_disk(root: Path, folder: str) -> Path:
+    """As the disk spells it, which Windows does by itself. On macOS an ignore
+    rule is matched against the letters the folder was asked for in."""
+    for part in folder.split("/") if folder else ():
+        root = root / next(n for n in os.listdir(root) if n.lower() == part.lower())
+    return root
+
+
 def _index(tree: _Tree, store: str) -> str:
     for folder in FOLDERS if tree.folders else ("",):
         if (tree.root / folder).is_dir():
-            repo = index_folder(str(tree.root / folder), use_ai_summaries=False, storage_path=store)["repo"]
+            repo = index_folder(str(_on_disk(tree.root, folder)), use_ai_summaries=False, storage_path=store)["repo"]
     return repo
 
 
@@ -283,17 +293,23 @@ def _spelled(held: dict, tree: _Tree) -> dict:
     takes the one on disk. Below it, and in a whole index, the case must agree."""
     if not tree.folders:
         return held
-    return {
-        next((f + rel[len(f):] for f in FOLDERS if rel.lower().startswith(f + "/")), rel): digest
-        for rel, digest in held.items()
-    }
+    out: dict = {}
+    for rel, digest in held.items():
+        rel = next((f + rel[len(f):] for f in FOLDERS if rel.lower().startswith(f + "/")), rel)
+        # Indexed again by its new name, a folder is held under both (L-490):
+        # each copy must be the file on disk.
+        assert out.setdefault(rel, digest) == digest, f"two copies of {rel} differ"
+    return out
 
 
 @pytest.mark.parametrize("kind, seed", _cases())
-def test_a_current_index_equals_a_fresh_one(tmp_path, kind, seed):
+def test_a_current_index_equals_a_fresh_one(tmp_path, monkeypatch, kind, seed):
+    if kind == "macos":  # the folders again, where a path keeps the letters it was given
+        macos_paths.use(monkeypatch)
     rnd = random.Random(seed)
-    tree = _Tree(tmp_path / "proj", kind != "plain", rnd, folders=kind == "folders")
+    tree = _Tree(tmp_path / "proj", kind != "plain", rnd, folders=kind in ("folders", "macos"))
     store = str(tmp_path / "store")
+    whole = {"identity_mode": "git"} if tree.folders else {}
     repo = _index(tree, store)
     tree.indexed = {rel.lower() for rel in _held(store, repo)}
     current = 0
@@ -311,8 +327,15 @@ def test_a_current_index_equals_a_fresh_one(tmp_path, kind, seed):
         tree.indexed = {rel.lower() for rel in _held(store, repo)}
         where = f"seed {seed}, step {step}, {live}: {tree.log}"
         if live["current"] is not True:
-            continue
-        current += 1
+            # The user's next move: the calls the answer names, in order. A
+            # refusal they do not clear would come back for good.
+            for call in [live, *live.get("then", ())]:
+                index_folder(call["args"]["path"], use_ai_summaries=False, storage_path=store, **whole)
+            tree.log.append("[call]")
+            after = ror.live_tree_check(repo, store)
+            assert after["current"] is True, f"{after} after the call of {where}"
+        else:
+            current += 1
         fresh = str(tmp_path / f"fresh{step}")
         again = _index(tree, fresh)
         assert _spelled(_held(store, repo), tree) == _spelled(_held(fresh, again), tree), where

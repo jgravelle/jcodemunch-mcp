@@ -1443,18 +1443,15 @@ def _should_index_file(
     resolved_norm = os.path.normcase(resolved_str)
 
     # 5. Path traversal — resolved path must be under root
-    if not (
-        resolved_norm == cfg.root_str_norm
-        or resolved_norm.startswith(cfg.root_prefix_norm)
-    ):
-        return False, "path_traversal", "", f"Skipped path traversal: {file_path}"
-
     # 6. Relative path (posix-style)
-    rel_path = (
-        resolved_str[len(cfg.root_prefix):].replace("\\", "/")
-        if resolved_norm != cfg.root_str_norm
-        else ""
-    )
+    if resolved_norm == cfg.root_str_norm:
+        rel_path = ""
+    elif resolved_norm.startswith(cfg.root_prefix_norm):
+        rel_path = resolved_str[len(cfg.root_prefix):].replace("\\", "/")
+    else:
+        rel_path = path_prefix.below_on_disk(resolved_str, str(cfg.root))
+        if rel_path is None:
+            return False, "path_traversal", "", f"Skipped path traversal: {file_path}"
     if not rel_path:
         # The file resolved to the root itself — degenerate case.
         return False, "unreadable", "", None
@@ -1975,6 +1972,7 @@ def _rel_to_root(abs_path: Path, root: Path) -> Optional[str]:
         prefix = _dir_prefix(r_norm)
         if p_norm.startswith(prefix):
             return str(resolved)[len(prefix):].replace("\\", "/")
+        return path_prefix.below_on_disk(str(resolved), str(root_resolved))
     except OSError:
         pass
     return None

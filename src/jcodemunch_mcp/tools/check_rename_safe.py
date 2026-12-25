@@ -88,7 +88,7 @@ def check_rename_safe(
         return {
             "error": (
                 f"{new_name!r} is not a usable {language} name "
-                f"({invalid_reason.replace('_', ' ')}); renaming to it would break the file."
+                f"({(invalid_reason or '').replace('_', ' ')}); renaming to it would break the file."
             ),
             "invalid_name": {
                 "new_name": new_name,
