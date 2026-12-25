@@ -1,6 +1,12 @@
 {
-  "current": "1.108.563",
+  "current": "1.108.564",
   "entries": [
+    {
+      "version": "1.108.564",
+      "date": "2026-12-25",
+      "title": "index_repo says which files it could not download, and nothing is called safe without them",
+      "summary": "index_repo asks GitHub for each file on its own, and a download that failed was dropped without a word. Without a token GitHub allows 60 requests an hour, so an index could hold only part of a repository and still answer success: true, and check_delete_safe could call a function safe to delete that a missing file used. index_repo now counts and names the files it could not download (not_downloaded_count, not_downloaded_files), says why and what to do, and asks for them again on the next run. Until they are there, check_delete_safe, check_rename_safe, check_edit_safe, find_dead_code, get_dead_code_v2 and the rename plan of plan_refactoring do not certify an answer. If you indexed a repository from GitHub with index_repo, run index_repo once more with this version, then check again any delete, rename or edit you made on one of these answers. If you work in a clone, run index_folder on the clone instead."
+    },
     {
       "version": "1.108.563",
       "date": "2026-12-25",

@@ -4063,3 +4063,9 @@ The 1.108.559 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.560 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.560):** **a Groovy script's calls are no longer read as definitions**: A Groovy script's calls are no longer indexed as definitions, a field set by a call is a field, and every Groovy symbol ends at its own text, so the delete check sees those callers; PARSER_GENERATION 48 (L-477). L-476 documents a slow Go const block. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-25, release 1.108.564)
+
+The 1.108.561 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.561):** **the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls**: an override roots only its own method (L-480); L-479 documented. Full text: `CHANGELOG.md`.
