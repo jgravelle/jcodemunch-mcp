@@ -4069,3 +4069,9 @@ The 1.108.560 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.561 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.561):** **the delete check no longer certifies Spring MVC hooks, overrides or the constructors Spring calls**: an override roots only its own method (L-480); L-479 documented. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-25, release 1.108.565)
+
+The 1.108.562 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.562):** **on Windows, index writes no longer stall behind a lock that was already released**: a refused delete is retried and its leftover reclaimed by its own process, and register_edit reports a failed reindex (#1794, @MariusAdrian88). Full text: `CHANGELOG.md`.

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from ._route_utils import has_dependency, make_route_file_context
+from ...path_names import join_local
 from .base import ContextProvider, FileContext, register_provider
 
 logger = logging.getLogger(__name__)
@@ -176,6 +177,8 @@ class DjangoProvider(ContextProvider):
         # Try as relative path first
         for i in range(len(parts), 0, -1):
             subpath = "/".join(parts[:i])
+            if join_local(from_dir, subpath) is None:
+                continue
             candidate = from_dir / subpath
             for ext in ("", "/urls.py", "/urls/index.py"):
                 if ext:

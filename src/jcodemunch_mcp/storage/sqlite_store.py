@@ -4,6 +4,7 @@ Replaces monolithic JSON files with per-repo SQLite databases.
 WAL mode enables concurrent readers + single writer with delta writes.
 """
 
+import itertools
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 from ..parser.imports import written_imports
 from ..parser.symbols import Symbol
 from ..path_map import parse_path_map, remap
+from ..path_names import any_row_leaves, leaves_its_folder
 from .embedding_store import META_KEY_PREFIX as _EMBED_META_PREFIX
 from .volume_presence import is_network_path, volume_present
 
@@ -1485,6 +1487,13 @@ def _stored_identity(db_path: Path) -> tuple[bool, Optional[str]]:
     return False, None
 
 
+def _refuse_paths_that_leave(*names) -> None:
+    """Raise before anything is written for a path that is no file of the project."""
+    for name in itertools.chain(*names):
+        if leaves_its_folder(name):
+            raise ValueError(f"Unsafe file path in raw_files: {name}")
+
+
 def _meta_names_other_repo(meta: dict, owner: str, name: str) -> bool:
     """True when an index's own meta records a DIFFERENT repository. A missing
     or malformed ``repo`` is UNKNOWN and returns False."""
@@ -2191,6 +2200,7 @@ class SQLiteIndexStore:
         from . import process_locks
 
         normalized_source_files = sorted(dict.fromkeys(source_files or list(raw_files.keys())))
+        _refuse_paths_that_leave(normalized_source_files, raw_files)
 
         if file_hashes is None:
             file_hashes = {fp: _file_hash(content) for fp, content in raw_files.items()}
@@ -2514,6 +2524,13 @@ class SQLiteIndexStore:
                     if stored_version > cast(int, _INDEX_VERSION):
                         logger.warning("Index version %d > current %d for %s/%s", stored_version, _INDEX_VERSION, owner, name)
                         return None
+                    if any_row_leaves(conn):
+                        logger.warning(
+                            "The index of %s/%s holds a file path that leads out of the "
+                            "project (a network path); not serving it. Index it again.",
+                            owner, name,
+                        )
+                        return None
 
                     symbol_rows = conn.execute("SELECT * FROM symbols").fetchall()
                     file_rows = conn.execute("SELECT * FROM files").fetchall()
@@ -2653,6 +2670,8 @@ class SQLiteIndexStore:
                     return None
                 if stored_version > cast(int, _INDEX_VERSION):
                     return None
+                if any_row_leaves(conn):
+                    return None  # load_index refuses it, and says why
 
                 file_rows = conn.execute("SELECT * FROM files").fetchall()
 
@@ -3249,6 +3268,7 @@ class SQLiteIndexStore:
         github_writes: Any = ...,
     ) -> Optional["CodeIndex"]:
         """Inner body of incremental_save; runs under the indexwrite lock."""
+        _refuse_paths_that_leave(changed_files, new_files, raw_files)
         db_path = self._db_path(owner, name)
         if not db_path.exists():
             return None

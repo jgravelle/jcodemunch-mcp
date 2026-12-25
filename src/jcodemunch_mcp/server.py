@@ -8097,13 +8097,31 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         # served row, and minted first it attested unmasked bytes the caller
         # never received. The count is attached after the display filter.
         _redact_count = 0
+        _keys_unread = False
         if isinstance(result, dict):
             try:
                 from .redact import is_redaction_enabled, redact_dict
                 if is_redaction_enabled():
+                    # A piece of a private key is known by the file it came
+                    # from. First: the marks of the patterns would split it.
+                    from .key_files import mask_reply_keys, mask_unread
+                    try:
+                        result, _key_count, _keys_unread = await asyncio.to_thread(
+                            mask_reply_keys, result, arguments, storage_path
+                        )
+                    except Exception:
+                        logger.warning("Could not look for private keys in the reply", exc_info=True)
+                        result, _key_count = mask_unread(result)
+                        _keys_unread = bool(_key_count)
                     result, _redact_count = redact_dict(result)
+                    _redact_count += _key_count
             except Exception:
-                logger.debug("Secret redaction failed", exc_info=True)
+                # Not the unmasked reply: nobody would see that it is one.
+                logger.warning("Secret redaction failed", exc_info=True)
+                return _fail(json.dumps({
+                    "error": "The reply was not sent: masking the credentials in it failed. The server log says why.",
+                    "tool": name,
+                }, separators=(',', ':')))
 
         # Evidence receipts (#377 phase 2): opt-in per call. A receipt binds one
         # canonical subject to one snapshot and one effective operation, so a
@@ -8330,6 +8348,13 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("policy notice attach failed", exc_info=True)
 
+        if _keys_unread and isinstance(result, dict):
+            # In the body and as JSON, for the reasons at `surface_notice`.
+            result = {**result, "masking_notice": (
+                "A file named here could not be read to look for a private key in it, "
+                "so every long run of characters that looks like key text is masked."
+            )}
+            _requested_format = "json"
         if _index_refresh and isinstance(result, dict) and "error" not in result:
             result = {**result, "index_refresh": _index_refresh}
 

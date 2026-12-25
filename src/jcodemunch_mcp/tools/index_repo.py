@@ -14,6 +14,7 @@ import httpx
 logger = logging.getLogger(__name__)
 
 from ..parser import get_language_for_path
+from ..path_names import leaves_its_folder
 from ..security import is_secret_file, is_binary_extension, get_max_index_files, get_max_file_size, get_extra_ignore_patterns, get_skip_patterns
 from ..security import generated_migrations_prefixes, get_skip_generated_migrations
 from ..storage import IndexStore
@@ -71,7 +72,7 @@ _MAX_RETRY_WAIT_SECONDS = 10
 _RETRY_DELAY_SECONDS = 0.5
 
 #: Characters Windows refuses in a file name; one such file failed the whole save.
-_WINDOWS_REFUSES = frozenset('<>:"|?*') | {chr(i) for i in range(32)}
+_WINDOWS_REFUSES = frozenset('<>:"|?*\\') | {chr(i) for i in range(32)}
 
 
 def _not_on_windows(path: str) -> bool:
@@ -189,7 +190,7 @@ async def _download(
         nonlocal stopped, in_a_row, done
         async with semaphore:
             why = stopped
-            if os.name == "nt" and _not_on_windows(path):
+            if leaves_its_folder(path) or (os.name == "nt" and _not_on_windows(path)):
                 why = "name"
             for last in (False, True):
                 if stopped or why == "name":

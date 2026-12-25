@@ -401,10 +401,15 @@ def _listed_file_on_disk(index, rel: str) -> Optional[bool]:
     try:
         from pathlib import Path
 
+        from ..path_names import join_local
+
         base = Path(root).resolve()
         if not base.is_dir():
             return None
-        target = (base / rel).resolve()
+        target = join_local(base, rel)
+        if target is None:
+            return False
+        target = target.resolve()
         target.relative_to(base)
         return target.is_file()
     except ValueError:

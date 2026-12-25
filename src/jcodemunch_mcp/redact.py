@@ -18,7 +18,9 @@ import logging
 import math
 import os
 import re
-from typing import Any
+from typing import Any, Callable, Union
+
+from .private_keys import mask_private_keys
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,26 @@ logger = logging.getLogger(__name__)
 # `]` (the key closes a subscript: os.environ["AWS_SECRET_ACCESS_KEY"] = "...")
 # and a backslash (the same line stored JSON-escaped, in a notebook).
 
-_PATTERNS: list[tuple[str, re.Pattern]] = [
+class _JwtPattern:
+    """A JWT, looked for from each ``eyJ`` and nowhere else.
+
+    What follows a run of token characters is the same for every ``eyJ`` in it, so
+    a run that starts no token is passed whole (``other``). Trying each one took
+    time squared in their number: 16 s for 200 KB of them.
+    """
+
+    _FROM_START = re.compile(
+        r"(?P<secret>eyJ(?:[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+        r"|(?P<other>[A-Za-z0-9_-]*)))"
+    )
+
+    def sub(self, repl: Callable[[re.Match], str], text: str) -> str:
+        if "eyJ" not in text:
+            return text
+        return self._FROM_START.sub(lambda m: m.group() if m["other"] is not None else repl(m), text)
+
+
+_PATTERNS: list[tuple[str, Union[re.Pattern, _JwtPattern]]] = [
     # AWS access key IDs: always start with AKIA and are 20 chars
     ("aws_access_key", re.compile(
         r"(?<![A-Za-z0-9/+])(?P<secret>AKIA[0-9A-Z]{16})(?![A-Za-z0-9/+])"
@@ -62,9 +83,7 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
         r"[\s:=\"'\]\\]+(?P<secret>[A-Za-z0-9~._\-]{34,})"
     )),
     # JWT tokens (three dot-separated base64url segments)
-    ("jwt", re.compile(
-        r"(?P<secret>eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_\-]{10,})"
-    )),
+    ("jwt", _JwtPattern()),
     # Bearer tokens in Authorization-header form.
     # Require the `Authorization` header prefix — matching a bare `Bearer`
     # produced false positives on prose/docstrings containing the word
@@ -104,10 +123,8 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
     ("slack_token", re.compile(
         r"(?P<secret>xox[bpasor]-[A-Za-z0-9\-]{10,})"
     )),
-    # Private key blocks (PEM)
-    ("private_key", re.compile(
-        r"(?P<secret>-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)"
-    )),
+    # A private key is not one pattern: `private_keys.py`. ⚠⚠ A pattern for the
+    # BEGIN line alone put a marker over the label and let the key through.
     # Generic high-entropy API key patterns (key=... or api_key=...)
     # Requires 32+ chars of high-entropy content to reduce false positives
     ("generic_api_key", re.compile(
@@ -142,7 +159,7 @@ def _redact_string(text: str) -> tuple[str, int]:
 
     Returns the original string unchanged if no patterns match.
     """
-    count = 0
+    text, count = mask_private_keys(text)
     for label, pattern in _PATTERNS:
         def _replacer(m: re.Match, _label: str = label) -> str:
             nonlocal count

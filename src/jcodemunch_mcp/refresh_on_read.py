@@ -41,6 +41,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Optional
 from .exe_path import resolve_program
+from .path_names import leaves_its_folder
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,8 @@ def _is_git_worktree(source_root: str, deadline: float) -> bool:
 
 
 def _paths(out: bytes) -> list[str]:
-    return [p.replace("\\", "/") for p in out.decode("utf-8", errors="replace").split("\0") if p]
+    names = [p.replace("\\", "/") for p in out.decode("utf-8", errors="replace").split("\0") if p]
+    return [name for name in names if not leaves_its_folder(name)]
 
 
 def _in_indexed_folders(index, rel: str) -> bool:
@@ -261,7 +263,7 @@ def _changes(
     parts = diff.decode("utf-8", errors="replace").split("\0")
     for status, rel in zip(parts[0::2], parts[1::2]):
         rel = rel.replace("\\", "/")
-        if not status or not rel:
+        if not status or not rel or leaves_its_folder(rel):
             continue
         if rel not in indexed:
             if not status.startswith("D"):

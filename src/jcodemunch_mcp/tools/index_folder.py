@@ -18,6 +18,7 @@ import pathspec
 logger = logging.getLogger(__name__)
 
 from .. import config as _config
+from ..path_names import join_local, leaves_its_folder, on_another_host
 from ..parser import cached_parse_file as parse_file, LANGUAGE_EXTENSIONS, get_language_for_path
 from ..parser import grammar_pack
 from ..parser.context import discover_providers, enrich_symbols, collect_metadata, collect_extra_imports
@@ -1236,6 +1237,8 @@ def indexable_paths(root: Path, rel_paths) -> list:
     cfg = replace(_walk_filter_config(root, per_file=True), check_binary=False)
     kept = []
     for rel in rel_paths:
+        if leaves_its_folder(rel):
+            continue  # a git tree can hold such a name; no checkout here can
         try:
             ok = _should_index_file(root / rel, cfg)[0]
         except Exception:
@@ -2212,7 +2215,10 @@ def _scan_package_json_forced_paths(folder_path: Path) -> set[str]:
             pkg_dir = pkg.parent
             for cand in candidates:
                 cand = cand.lstrip("./")
-                target = (pkg_dir / cand).resolve()
+                target = join_local(pkg_dir, cand)
+                if target is None:
+                    continue
+                target = target.resolve()
                 # If extension-less, try common JS/TS extensions and index
                 # variants so we resolve to a concrete file on disk.
                 if target.is_file():
@@ -2537,6 +2543,9 @@ def resolve_explicit_paths(
         p = Path(raw).expanduser()
         if not p.is_absolute():
             p = (walk_root / p)
+        if on_another_host(p, walk_root):
+            warnings.append(f"Skipped path outside walk root: {raw!r}")
+            continue
         try:
             p = p.resolve()
         except OSError as e:

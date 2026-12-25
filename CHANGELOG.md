@@ -36,6 +36,62 @@ Both now keep to their time limit on every line. A pattern that could take very 
 
 SECURITY.md said a failed file-list request was tried once more; it is not.
 
+## [1.108.565] - 2026-12-25 - private keys are masked whole, and a project's text no longer sends Windows to another computer
+
+### Security - private keys are masked whole
+
+A private key written in a source file is now masked in every tool reply, and in everything this package sends to a summarizer, to a remote embedding provider or, through `gcm`, to Groq.
+
+**If a private key stood in a source file you indexed, replace that key if an agent used the index or if one of the services below was on. If one of the services was on, also replace the API keys and tokens written in the source. If an agent used the index with a version before 1.51.0, or with any version from 1.81.2 through 1.108.544, also replace the API keys and tokens written in the source: before 1.51.0 no reply was masked, and from 1.81.2 through 1.108.544 `get_symbol_source`, `get_file_content` and `get_context_bundle` masked nothing.** Upgrading stops new copies. It doesn't take back what was already sent.
+
+What was wrong:
+
+- Since 1.51.0 the redactor masked only the `BEGIN ... PRIVATE KEY` line. The key under it came through in the replies your agent reads, and so reached the provider of its model. Before 1.51.0 no reply was masked. From 1.81.2 through 1.108.544, `get_symbol_source`, `get_file_content` and `get_context_bundle` masked nothing at all.
+- **SECURITY.md said from 1.108.274 through 1.108.564 that PEM private keys were covered. That was wrong.** It is corrected.
+- Encrypted and PGP private keys were not recognized.
+- From 1.108.255, the text that the session-start hook gives your agent after a compaction showed symbol summaries unmasked, for every kind of credential. Such a summary is usually the first sentence of a docstring or the start of a function's signature. If a key or token stood there, replace it.
+- Text sent to a service was not masked for any kind of credential, except where symbol bodies are sent to a summarizer; there only the key under the `BEGIN` line was missed. A signature can hold a whole key, for example a Swift or C# constant.
+
+The services, and what had to be set for each:
+
+| Service | What was sent | What had to be set | Since |
+|---|---|---|---|
+| AI summaries by Anthropic or Gemini | signatures and context lines | the API key and the optional package; from 1.108.128 also `summarizer_provider` or `allow_paid_summaries` | 0.2.0 or earlier, 0.2.3 |
+| AI summaries by an OpenAI-compatible endpoint | the same | a remote endpoint, and from 1.5.0 `allow_remote_summarizer` | 0.2.11 |
+| AI summaries by MiniMax, GLM or OpenRouter | the same | the API key and `allow_remote_summarizer` | 1.12.7, 1.12.9 |
+| Summaries with symbol bodies | the body | `summarizer_body_chars` above 0, and `allow_remote_summarizer` | 1.108.386 |
+| `gcm`, voice and explainer included | the source found for your question; for the explainer the repository summary, file tree and symbol names | `gcm` run with `GROQ_API_KEY` | 1.39.0 |
+| Remote embeddings by Gemini or OpenAI | name, signature and summary | the API key and a named embedding model, with no local model in its place, and an embedding run | 1.11.17 |
+
+With none of these set, your source went to no service through these routes. Files with the usual names of key files (`*.pem`, `*.key`, `id_rsa`) are not indexed.
+
+What it does now:
+
+- A key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH and PGP, encrypted ones too, also as escaped text or as strings joined line by line. Line numbers stay the same. Public keys, certificates and ordinary code stay readable.
+- A reply that shows only a part of a key is checked against the key text of the files it names. When such a file cannot be read, long runs that look like key text are masked too, and `masking_notice` says so.
+- An index you already have is masked when it is read. You don't need to index again.
+- The delete, rename and reference checks still search your own text, so masking hides no use from them.
+- `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` turns masking off for replies only.
+
+SECURITY.md names the forms that are not recognized, such as PuTTY, XML and JWK keys. The index on your own disk keeps your text as it is.
+
+### Security - on Windows, a project's text no longer leads to another computer
+
+On Windows, a path such as `//host/share/x` names another computer. When such a path stood in a project's own files, indexing or reading that project could make Windows ask for it there. Windows can then offer your sign-in to that computer; we have not tested that. In our tests the earlier version asked for such paths and this one asks for none, with every request stopped before it left the machine. macOS and Linux are not affected.
+
+**Affected on Windows, with default settings: `index_repo` from 0.2.5, `index_folder` from 1.2.11 and `list_workspaces` from 1.108.0, each through 1.108.564.** It needs a project that somebody wrote for this purpose. Upgrade. We have no sign that anyone used this, and no way to see it.
+
+- A path from a project's text, from GitHub's file list or from an index is checked before the disk is asked.
+- `index_repo` on Windows leaves out a file with such a name, lists it in `not_downloaded_files`, and the safety checks certify nothing until it is excluded with `extra_ignore_patterns`.
+- An index that already holds such a path is not served. Index the project again.
+- A path you give yourself still works, and so does a project you keep on a network share.
+
+Two limits, with what you can do, are in SECURITY.md: symbolic links, and Git data that came with a project.
+
+### Fixed - a long run of token starts is read once
+
+The pattern that masks JSON web tokens read a long run of `eyJ` again from each of them, so 99 KB of it took over four seconds. It now takes under a millisecond, and the same tokens are masked.
+
 ## [1.108.564] - 2026-12-25 - index_repo says which files it could not download, and nothing is called safe without them
 
 ### Fixed - index_repo says which files it could not download, and nothing is called safe without them

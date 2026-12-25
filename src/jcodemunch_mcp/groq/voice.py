@@ -14,6 +14,7 @@ import time
 import wave
 from typing import Optional
 
+from ..redact import redact_text
 from .config import GcmConfig
 
 # Audio recording parameters
@@ -146,7 +147,7 @@ def speak(cfg: GcmConfig, text: str, verbose: bool = False) -> None:
     response = client.audio.speech.create(
         model=TTS_MODEL,
         voice=TTS_VOICE,
-        input=text,
+        input=redact_text(text),
         response_format="wav",
     )
 
