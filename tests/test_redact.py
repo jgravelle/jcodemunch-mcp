@@ -3,7 +3,9 @@
 Covers findings F1 (pattern tightening), F2 (depth cap), F6 (_meta scan).
 """
 
-from jcodemunch_mcp.redact import redact_dict, _redact_string, _shannon_entropy
+import pytest
+
+from jcodemunch_mcp.redact import redact_dict, redact_text, _redact_string, _shannon_entropy
 
 
 # ── F1: pattern tightening ─────────────────────────────────────────────────
@@ -211,3 +213,30 @@ class TestKeyAnchoredSubscriptAndEscapedForms:
             out, count = _redact_string(line)
             assert count == 0, line
             assert out == line
+
+
+_JWT = "eyJ" + "a" * 12 + ".eyJ" + "b" * 12 + "." + "c" * 12
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("", ""), ("token_", " x"), ("%22", "%22"), ("eyJ.", ""), ("eyJshort.", "\n"), ("x.y.", " ")],
+)
+def test_a_jwt_is_masked_wherever_it_starts_in_a_run(before, after):
+    from jcodemunch_mcp.runtime.redact import _redact_string as redact_trace
+
+    masked = f"{before}[REDACTED:jwt]{after}"
+    assert redact_text(before + _JWT + after) == masked
+    assert redact_trace(before + _JWT + after)[0] == masked
+
+
+def test_a_long_run_of_token_starts_is_read_once():
+    """200 KB of `eyJ` with no dot took about 16 s: each one read the run to its end."""
+    import time
+
+    text = "eyJ" * 66_000
+    started = time.perf_counter()
+    assert redact_text(text) == text
+    assert time.perf_counter() - started < 3
+    # The run is the first part of a token after all.
+    assert redact_text(text + _JWT[_JWT.index(".") :]) == "[REDACTED:jwt]"

@@ -53,6 +53,10 @@ On Windows, a path such as `//host/share/x` names another computer. When such a 
 
 Two limits, with what you can do, are in SECURITY.md: symbolic links, and Git data that came with a project.
 
+### Fixed - a long run of token starts is read once
+
+The pattern that masks JSON web tokens read a long run of `eyJ` again from each of them, so 99 KB of it took over four seconds. It now takes under a millisecond, and the same tokens are masked.
+
 ## [1.108.564] - 2026-12-25 - index_repo says which files it could not download, and nothing is called safe without them
 
 ### Fixed - index_repo says which files it could not download, and nothing is called safe without them
