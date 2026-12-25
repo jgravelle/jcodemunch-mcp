@@ -29,6 +29,13 @@ from jcodemunch_mcp import path_names, server
 from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.storage.sqlite_store import _cache_clear
 from jcodemunch_mcp.tools.index_folder import index_folder
+from tests.test_index_repo_reports_lost_downloads import (  # noqa: F401
+    UTIL,
+    USE,
+    _certifies,
+    github,
+)
+from tests.test_safety_checks_see_live_code import SIX
 
 HOST = "files.example.invalid"
 WINDOWS = sys.platform == "win32"
@@ -535,3 +542,32 @@ def test_a_project_on_a_share_is_indexed_and_read(tmp_path, monkeypatch):
     assert "web/src/b.ts" in importers
     assert '"web"' in _call("list_workspaces", repo=repo)
     assert not elsewhere, elsewhere
+
+
+@pytest.mark.parametrize("tool", SIX)
+@pytest.mark.parametrize("form", FORMS)
+def test_a_github_file_with_such_a_name_is_left_out_and_said(
+    github,  # noqa: F811
+    asked,
+    monkeypatch,
+    tool,
+    form,
+):
+    """Git allows the name. What the file holds is not known, so nothing that it
+    could use is called safe."""
+    monkeypatch.setenv("CODE_INDEX_PATH", github.store)
+    name = FORMS[form]("tree") + ".py"
+    files = {"util.py": UTIL, "z.py": "z = 1\n"}
+    github.index(files)
+    assert _certifies(tool, github.store)
+    IndexStore(base_path=github.store).delete_index("o", "r")
+    got = github.index({**files, name: USE})
+    assert got["success"] and not asked, (got, asked)
+    if not WINDOWS:
+        return
+    assert set(github.held().source_files) == set(files)
+    assert name not in github.asked
+    assert got["not_downloaded_files"] == [name]
+    assert any("Windows cannot store their names" in said for said in got["warnings"])
+    assert github.held().coverage["complete"] is False
+    assert not _certifies(tool, github.store) and not asked, asked
