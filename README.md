@@ -132,23 +132,23 @@ The ones your agent reaches for most:
 
 The rest is under [Features](#what-you-can-do), with the full reference in [USER_GUIDE.md](USER_GUIDE.md) and [CAPABILITIES.md](CAPABILITIES.md).
 
-Want to skip initial indexing for popular frameworks? Pre-built **starter packs**: `jcodemunch-mcp install-pack --list` (free packs need no license).
+Want to search a framework you haven't cloned? Pre-built **starter packs** carry its symbols, signatures and import relationships, without its source: `jcodemunch-mcp install-pack --list` (free packs need no license).
 
 ### See it on Express (free)
 
 1. Install and set up your client:
    `uv tool install jcodemunch-mcp`, then `jcodemunch-mcp init`
-2. Load the free starter pack **Node.js Essentials** (Node, Express, Fastify, Koa): `jcodemunch-mcp install-pack nodejs`. Free packs need no license.
-3. Ask your agent: *"Using jCodeMunch, find where Express registers a route handler and show me that function."*
+2. Get Express and index it: `git clone https://github.com/expressjs/express`, then `jcodemunch-mcp index express`. No API key and no account.
+3. Ask your agent: *"Using jCodeMunch, show me the source of `app.use` in Express, just that function."*
 
-What that lookup costs, from our benchmark on Express at commit `1faf2289`, counted with cl100k:
+What one lookup costs in our benchmark, on Express at commit `1faf2289`, counted with cl100k:
 
 | | Tokens |
 |---|---:|
 | Grep-and-read: search `router route handler`, open the top 3 matching files whole | 9,890 |
 | jCodeMunch: one symbol search, then the source of the top 3 matches | 506 |
 
-That's one of the 15 lookups in the benchmark (5 each on express, fastapi and gin at pinned commits). jCodeMunch used 96.3% fewer tokens per lookup on average than grep-and-read on our 15-lookup benchmark. The pack is built from Express 4.x, while the benchmark pins commit `1faf2289` on upstream main, so your count can differ. To rerun the benchmark at the pinned commits, follow [`benchmarks/REPRODUCING.md`](benchmarks/REPRODUCING.md); raw data is in [`benchmarks/`](benchmarks/).
+That's one of the 15 lookups in the benchmark (5 each on express, fastapi and gin at pinned commits). jCodeMunch used 96.3% fewer tokens per lookup on average than grep-and-read on our 15-lookup benchmark. Your question and your clone are not that row's (the benchmark pins commit `1faf2289` and a fixed search), so your count will differ. To rerun the benchmark at the pinned commits, follow [`benchmarks/REPRODUCING.md`](benchmarks/REPRODUCING.md); raw data is in [`benchmarks/`](benchmarks/).
 
 ---
 
