@@ -32,6 +32,10 @@ Both now keep to their time limit on every line. A pattern that could take very 
 
 `index_dependency` checks that each file of a package really lies inside it, then copies it. A program running at that moment could swap the file for a link to another file, and the other file was copied into the index. The file is now opened once, checked, and copied from what was opened. One that changed in between is left out, with the reason `changed_during_copy`. Affected since 1.108.94.
 
+### Documentation
+
+SECURITY.md said a failed file-list request was tried once more; it is not.
+
 ## [1.108.564] - 2026-12-25 - index_repo says which files it could not download, and nothing is called safe without them
 
 ### Fixed - index_repo says which files it could not download, and nothing is called safe without them
