@@ -131,6 +131,23 @@ def _project(form):
         "app.js": 'const express = require("express");\nconst app = express();\n'
         f"const r = require({text(path('js'))});\napp.use('/x', r);\n"
         "app.get('/y', (q, s) => s.end());\n",
+        "composer.json": text(
+            {
+                "autoload": {"psr-4": {"App\\": path("psr")}},
+                "repositories": [{"type": "path", "url": path("composer")}],
+            }
+        ),
+        "settings.gradle": f"include ':a'\nproject(':a').projectDir = file('{path('gradle')}')\n",
+        "crates/c/Cargo.toml": f"[package]\nname = 'c'\n[lib]\npath = '{path('lib')}'\n",
+        "crates/c/src/lib.rs": f"#[path = {text(path('mod'))}]\nmod z;\n",
+        ".jcodemunch.jsonc": text(
+            {"extra_ignore_patterns": [path("ignore")], "trusted_folders": [path("t")]}
+        ),
+        ".env.example": f"FILE={path('env')}\n",
+        "Dockerfile": f"FROM x\nCOPY {path('docker')} /x\n",
+        "docker-compose.yml": f"services:\n  a:\n    build: '{path('compose')}'\n"
+        f"    env_file: '{path('envfile')}'\n",
+        ".github/workflows/x.yml": f"jobs:\n  a:\n    uses: '{path('uses')}'\n",
         "a.ts": f"import x from {text(path('ts-import'))};\nexport const f = () => x;\n",
         "c.c": f'#include "{path("inc")}"\nint f(void) {{ return 1; }}\n',
         "m.rkt": f'#lang racket\n(require (file "{path("rkt")}"))\n',
@@ -143,25 +160,67 @@ def _project(form):
     }
 
 
-TOOLS = {
-    "list_workspaces": {},
-    "audit_agent_config": {"project_path": "ROOT"},
-    "suggest_corrections": {"project_path": "ROOT"},
-    "get_project_intel": {},
-    "get_repo_health": {},
-    "find_dead_code": {},
-    "get_dead_code_v2": {},
-    "get_repo_outline": {},
-    "get_file_tree": {},
-    "get_file_outline": {"file_path": "a.ts"},
-    "get_file_content": {"file_path": "a.ts"},
-    "search_text": {"query": "files"},
-    "search_symbols": {"query": "f"},
-    "search_ast": {"category": "all"},
-    "find_importers": {"file_path": "a.ts"},
-    "get_dependency_graph": {"file": "a.ts"},
-    "get_ranked_context": {"query": "files"},
+#: Not run: each needs a network, a model or another service, or changes settings.
+NOT_RUN = {
+    "announce_model",
+    "embed_repo",
+    "index_repo",
+    "set_tool_tier",
+    "summarize_repo",
+    "test_summarizer",
 }
+VALUES = {
+    "action": "find_dead_code",
+    "category": "all",
+    "file": "a.ts",
+    "file_path": "a.ts",
+    "file_paths": ["a.ts"],
+    "files": ["a.ts"],
+    "identifier": "f",
+    "new_name": "g",
+    "package": "express",
+    "path": "ROOT",
+    "project_path": "ROOT",
+    "query": "files",
+    "refactor_type": "rename",
+    "symbol": "f",
+    "symbol_id": "a.ts::f#function",
+    "symbols": ["a.ts::f#function"],
+    "target": "a.ts::f#function",
+    "target_file": "b.ts",
+    "task": "how does f work",
+}
+#: Tools that take one of several arguments, none of them required.
+ALSO = {
+    "check_references": ("identifier",),
+    "find_importers": ("file_path",),
+    "find_references": ("identifier",),
+    "get_context_bundle": ("symbol_id",),
+    "get_file_outline": ("file_path",),
+    "get_symbol_source": ("symbol_id",),
+    "index_dependency": ("package",),
+    "search_ast": ("category",),
+    "audit_agent_config": ("project_path",),
+    "suggest_corrections": ("project_path",),
+}
+
+
+def _arguments(tool, root, repo):
+    """A call of ``tool`` that a new tool gets as well."""
+    known = tool.inputSchema.get("properties", {})
+    out = {}
+    for name in (*tool.inputSchema.get("required", ()), *ALSO.get(tool.name, ())):
+        value = VALUES.get(name)
+        if value is None:
+            kind = known[name].get("type")
+            choice = (known[name].get("enum") or ["f"])[0]
+            value = {"array": [], "object": {}, "integer": 1}.get(kind, choice)
+        out[name] = str(root) if value == "ROOT" else value
+    return {**out, "repo": repo} if "repo" in known else out
+
+
+def _tools():
+    return [tool for tool in server._raw_catalog_tools() if tool.name not in NOT_RUN]
 
 
 @pytest.mark.parametrize("form", FORMS)
@@ -176,18 +235,22 @@ def test_a_hostile_project_is_indexed_and_read_without_a_question(
     monkeypatch.setenv("JCODEMUNCH_TOOL_SURFACE", "full")
     done = json.loads(_call("index_folder", path=str(root), use_ai_summaries=False))
     assert done["success"] and not asked, asked
+    trace = tmp_path / "trace.jsonl"
+    span = {"name": "f", "attributes": {"code.filepath": FORMS[form]("trace")}}
+    trace.write_text(json.dumps(span) + "\n")
     # The rest of the project is still there.
     assert {"a.ts", "app.js", "urls.py"} <= set(
         IndexStore().load_index(*done["repo"].split("/", 1)).source_files
     )
-    for tool, arguments in TOOLS.items():
-        arguments = {
-            key: str(root) if value == "ROOT" else value
-            for key, value in arguments.items()
-        }
-        reply = _call(tool, repo=done["repo"], **arguments)
-        assert "Internal error" not in reply, (tool, reply[:300])
-        assert not asked, (tool, asked)
+    for tool in _tools():
+        if tool.name == "invalidate_cache":
+            continue  # it deletes the index
+        arguments = _arguments(tool, root, done["repo"])
+        if tool.name == "import_runtime_signal":
+            arguments["path"] = str(trace)
+        reply = _call(tool.name, **arguments)
+        assert "Internal error" not in reply, (tool.name, reply[:300])
+        assert not asked, (tool.name, asked)
     (root / "package.json").write_text("{}")  # a second run takes another route
     _call("index_folder", path=str(root), use_ai_summaries=False)
     _call("resolve_repo", path=str(root / "vendored"))
@@ -218,13 +281,16 @@ def test_an_index_that_holds_such_a_path_is_not_served(
         )
     connection.close()
     _cache_clear()
-    for tool, arguments in {**TOOLS, "check_delete_safe": {"symbol": "aone"}}.items():
-        if "project_path" in arguments:
+    for tool in _tools():
+        if tool.name in ("invalidate_cache", "index_folder", "index_file"):
             continue
-        reply = _call(tool, repo=repo, **arguments)
-        assert not asked, (tool, asked)
-        if WINDOWS and tool != "list_workspaces":
-            assert "aone" not in reply and "safe_to_delete" not in reply, (tool, reply)
+        reply = _call(tool.name, **_arguments(tool, root, repo))
+        assert not asked, (tool.name, asked)
+        if WINDOWS:
+            assert "aone" not in reply, (tool.name, reply)
+    if WINDOWS:
+        safe = _call("check_delete_safe", repo=repo, symbol="aone")
+        assert "safe_to_delete" not in safe and not asked
     if WINDOWS:
         assert IndexStore().load_index(*repo.split("/", 1)) is None
     # Indexing the project again is the way out.
@@ -346,3 +412,126 @@ def test_a_name_from_git_or_a_caller_is_not_followed(tmp_path, asked, form):
     connection.close()
     watch_scope.tree_changed_since(str(tmp_path), database, 2**62)
     assert not asked, asked
+
+
+def test_a_project_on_a_share_is_indexed_and_read(tmp_path, monkeypatch):
+    """Whoever indexes a network share keeps all of it, and reads no other share.
+
+    The share is a folder here: every question for it is answered from there."""
+    if not WINDOWS:
+        return
+    share, real_root = "\\\\files.example.invalid\\work", tmp_path / "share"
+    elsewhere = []
+
+    def here(path):
+        text = os.fspath(path) if isinstance(path, (str, os.PathLike)) else path
+        if not isinstance(text, str):
+            return path
+        plain = text.replace("/", "\\")
+        if plain.lower().startswith(share):
+            return str(real_root) + plain[len(share) :]
+        if plain.startswith("\\\\") and plain[5:6] != ":":
+            elsewhere.append(text)
+            raise FileNotFoundError(2, "refused", text)
+        return path
+
+    def back(text):
+        return (
+            share + text[len(str(real_root)) :]
+            if text.startswith(str(real_root))
+            else text
+        )
+
+    def answer(owner, name):
+        real = getattr(owner, name)
+        monkeypatch.setattr(
+            owner, name, lambda path=".", *a, **k: real(here(path), *a, **k)
+        )
+
+    real_scandir = os.scandir
+
+    class Entry:
+        def __init__(self, entry):
+            self._entry, self.name, self.path = entry, entry.name, back(entry.path)
+
+        def __fspath__(self):
+            return self.path
+
+        def __getattr__(self, name):
+            return getattr(self._entry, name)
+
+    class Listing:
+        def __init__(self, path="."):
+            self._listing = real_scandir(here(path))
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return Entry(next(self._listing))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *rest):
+            self._listing.close()
+
+        def close(self):
+            self._listing.close()
+
+    for name in ("stat", "lstat", "open", "listdir", "readlink", "access"):
+        answer(os, name)
+    for name in ("isfile", "isdir", "exists", "islink", "lexists", "isjunction"):
+        if hasattr(os.path, name):
+            answer(os.path, name)
+    for owner in (builtins, io):
+        answer(owner, "open")
+    monkeypatch.setattr(os, "scandir", Listing)
+    final = ntpath._getfinalpathname
+    monkeypatch.setattr(
+        ntpath,
+        "_getfinalpathname",
+        lambda path: back(final(here(path)).removeprefix("\\\\?\\")),
+    )
+    popen = subprocess.Popen.__init__
+
+    def start(self, args, *rest, **kwargs):
+        if kwargs.get("cwd"):
+            kwargs["cwd"] = here(kwargs["cwd"])
+        if isinstance(args, list):
+            args = [here(arg) for arg in args]
+        return popen(self, args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", start)
+
+    (real_root / "p" / "web" / "src").mkdir(parents=True)
+    for name, text in {
+        "package.json": '{"name": "p", "workspaces": ["web"], "main": "web/src/a.js"}',
+        "web/package.json": '{"name": "web", "main": "src/a.js"}',
+        "web/tsconfig.json": '{"extends": "./base.json"}',
+        "web/base.json": '{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}',
+        "web/src/a.js": "export function one() { return 1; }\n",
+        "web/src/b.ts": 'import { one } from "@/a";\nexport const two = () => one();\n',
+        "other.json": json.dumps({"module": "//files.example.invalid/other/x"}),
+    }.items():
+        (real_root / "p" / name).write_text(text)
+    monkeypatch.setenv("CODE_INDEX_PATH", str(tmp_path / "store"))
+    monkeypatch.setenv("JCODEMUNCH_TOOL_SURFACE", "full")
+    root = share + "\\p"
+    done = json.loads(_call("index_folder", path=root, use_ai_summaries=False))
+    assert done["success"], done
+    index = IndexStore().load_index(*done["repo"].split("/", 1))
+    assert index.source_root.lower().replace("/", "\\").startswith(share)
+    assert {"web/src/a.js", "web/src/b.ts"} <= set(index.source_files)
+    (real_root / "p" / "web" / "src" / "c.js").write_text(
+        "export function three() { return 3; }\n"
+    )
+    _call("index_folder", path=root, use_ai_summaries=False)
+    repo = done["repo"]
+    assert "three" in _call("search_symbols", repo=repo, query="three")
+    got = _call("get_file_content", repo=repo, file_path="web/src/a.js")
+    assert "return 1" in got
+    importers = _call("find_importers", repo=repo, file_path="web/src/a.js")
+    assert "web/src/b.ts" in importers
+    assert '"web"' in _call("list_workspaces", repo=repo)
+    assert not elsewhere, elsewhere
