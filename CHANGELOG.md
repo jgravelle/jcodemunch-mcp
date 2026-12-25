@@ -2,9 +2,30 @@
 
 ## [Unreleased]
 
-### Fixed - index_repo keeps a record of its downloads
+## [1.108.564] - 2026-12-25 - index_repo says which files it could not download, and nothing is called safe without them
 
-`index_repo` now keeps a record of its downloads in the index and reports on them in its reply. The full entry comes with the release.
+### Fixed - index_repo says which files it could not download, and nothing is called safe without them
+
+`index_repo` now counts every file it could not download from GitHub, names up to 50 of them, and asks for all of them again on the next run. Until those files are there, the delete, rename, edit and dead-code checks do not certify an answer.
+
+**If you indexed a repository from GitHub with `index_repo`, run `index_repo` once more with this version, then check again any delete, rename or edit you made on one of these answers: `check_delete_safe`, `check_rename_safe`, `check_edit_safe`, `find_dead_code`, `get_dead_code_v2` or the rename plan of `plan_refactoring`.** An index an earlier version made has no record of its downloads, so until that run these checks do not certify an answer from it (`undetermined`, `unchecked: downloads`). The run downloads only the files that are missing or have changed. If this version also needs to parse the index again, it downloads every file. If you work in a clone, run `index_folder` on the clone instead.
+
+What was wrong: `index_repo` asks GitHub for each file on its own. A download that failed was dropped without a word. Without a token GitHub allows 60 requests an hour, so the first index of a larger repository could hold only part of it and still answer `success: true` with no warning; the next run said "No changes detected" and the files stayed missing. An update whose downloads failed counted the files as changed and kept their old text. `check_delete_safe` could then answer `safe_to_delete` at confidence 1.0 for a function that a missing file used. A lost connection had the same effect.
+
+In detail:
+
+- The reply counts and names the files that could not be downloaded (`not_downloaded_count`, and up to 50 names in `not_downloaded_files`), with a warning that says why and what to do. For a rate limit that is to set `GITHUB_TOKEN`.
+- The next `index_repo` run asks for those files again, also when nothing has changed on GitHub.
+- Until they are there, the six checks do not certify an answer: `withheld`, with the file reason `not_downloaded`. `check_edit_safe` keeps its verdict, at most at 0.6.
+- A run that downloads nothing it needed answers `success: false`. So does a full run (`incremental: false`) that loses a file: it keeps the index you had.
+- A rate limit ends the downloads. A failed connection or a GitHub server error is tried once more, and the downloads end after 20 such failures in a row or 50 in one run.
+- When GitHub sends only part of the file list of a very large repository, `index_repo` says so, removes no file for it, and the checks certify nothing.
+- Files left out by `max_index_files` or `max_file_size` count as missing for an index made from GitHub, as they do for one made from a folder.
+- A path with `#`, `?` or `%` in it is asked for under its own name. On Windows, a file whose name Windows cannot store is reported, and no longer stops the rest from being indexed. An empty file is indexed.
+
+When the index is also the index of a folder, a file that could not be downloaded keeps the entry it had, and the record `index_folder` made of the folder is kept.
+
+An index that 1.108.562 or older made from GitHub and then from a clone, with no folder on record, is still refused after a default `index_repo` run, and the reply says to run `index_folder` on the clone. When two `index_repo` runs overlap and leave files of two revisions, the reply says to run it again, and the checks certify nothing until then.
 
 ## [1.108.563] - 2026-12-25 - delete, rename and dead-code checks read the files on disk before they answer
 
