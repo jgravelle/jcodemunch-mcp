@@ -23,6 +23,7 @@ import math
 import time
 from typing import Optional
 
+from ..git_read import is_not_read
 from ..parser.symbols import STATE_KINDS
 from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
 from ..runtime.confidence import symbol_hit_count
@@ -118,6 +119,9 @@ def _churn_for_symbol(
     history = out.get("git_history")
     if isinstance(history, dict) and history.get("complete") is not True:
         return None, "history_incomplete"
+    if out.get("history_note"):
+        # A partial clone: a file that was renamed and changed counts from there.
+        return None, "history_incomplete"
     return out["commits"], None
 
 
@@ -154,6 +158,8 @@ def _last_breaking_change(symbol_id: str, owner: str, name: str, storage_path: O
             f"{owner}/{name}", symbol=symbol_id, storage_path=storage_path,
         )
         lineage = out.get("lineage", []) if isinstance(out, dict) else []
+        if lineage and is_not_read(out.get("history_note")):
+            return None  # the commits of the file, and not of the symbol
         for entry in lineage:
             category = (entry.get("category") or "").lower()
             if category in {"refactor", "rename", "revert", "feature"} and entry.get("date"):

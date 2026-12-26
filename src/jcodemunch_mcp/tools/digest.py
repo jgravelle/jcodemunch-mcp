@@ -34,7 +34,7 @@ from typing import Optional
 
 from ..storage import IndexStore
 from ._utils import index_status_to_tool_error, resolve_repo
-from ..git_read import git_env, git_read
+from ..git_read import git_env, git_read, is_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -163,8 +163,11 @@ def compose_digest(
         structured["delta"] = delta
 
     # Section 2: hotspots (always)
-    hotspots = _compose_hotspots(owner, name, max_hotspots, storage_path)
+    unread: list[str] = []
+    hotspots = _compose_hotspots(owner, name, max_hotspots, storage_path, unread)
     structured["hotspots"] = hotspots
+    if unread:
+        structured["hotspots_error"] = unread[0]
 
     # Section 3: dead-code candidates (always)
     dead = _compose_dead_code(owner, name, max_dead_code, storage_path)
@@ -241,6 +244,7 @@ def _compose_delta(
             "removed": removed,
             "from_sha": result.get("from_sha"),
             "to_sha": result.get("to_sha"),
+            **({"unreadable_note": result["unreadable_note"]} if "unreadable_note" in result else {}),
         }
     except Exception:
         logger.debug("compose_delta failed", exc_info=True)
@@ -248,9 +252,9 @@ def _compose_delta(
 
 
 def _compose_hotspots(
-    owner: str, name: str, max_n: int, storage_path: Optional[str],
+    owner: str, name: str, max_n: int, storage_path: Optional[str], unread: list[str],
 ) -> list[dict]:
-    """Top-N hotspots by complexity × churn. Failures degrade silently."""
+    """Top-N hotspots by complexity × churn. Failures degrade silently, but for a history that is not in the clone."""
     try:
         from .get_hotspots import get_hotspots
         result = get_hotspots(
@@ -258,6 +262,8 @@ def _compose_hotspots(
             top_n=max_n,
             storage_path=storage_path,
         )
+        if is_not_read(result.get("error")):
+            unread.append(result["error"])
         return (result.get("hotspots") or [])[:max_n]
     except Exception:
         logger.debug("compose_hotspots failed", exc_info=True)
@@ -393,6 +399,10 @@ def _render_markdown(s: dict) -> str:
                 for sym in removed[:3]:
                     sid = sym.get("symbol_id") or sym.get("name", "?")
                     lines.append(f"- `{_truncate_symbol_id(sid)}`")
+        if delta.get("unreadable_note"):
+            lines.append(f"\n**Not every changed file could be read**, so its symbols are not listed. {delta['unreadable_note']}")
+    elif is_not_read(delta.get("error")):
+        lines.append(f"\n**What changed since the last session could not be read.** {delta['error']}")
     elif s.get("prior_head") is None:
         lines.append("\n_(first session — no prior digest state; future calls will surface deltas)_")
 
@@ -404,6 +414,8 @@ def _render_markdown(s: dict) -> str:
             score = h.get("hotspot_score", 0)
             lines.append(f"- `{_truncate_symbol_id(sid)}` — score {score:.1f}")
         lines.append("Drill in: `get_symbol_complexity` / `get_call_hierarchy`.")
+    elif s.get("hotspots_error"):
+        lines.append(f"\n### Risk surface (hotspots)\nIt could not be read. {s['hotspots_error']}")
 
     dead = s.get("dead_code") or []
     if dead:

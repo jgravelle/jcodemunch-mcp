@@ -9,6 +9,7 @@ names and keeps what the user set for every project.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -586,6 +587,72 @@ def test_history_that_is_not_in_the_clone_is_not_an_empty_one(tmp_path):
     assert "git fetch --refetch origin" in tectonic["signals_withheld"]["temporal"]["reason"], tectonic
 
 
+def test_an_answer_built_from_another_tools_answer_says_what_was_not_read(tmp_path, monkeypatch):
+    """The lists of `get_changed_symbols` are empty when a file could not be read, and that read as "low risk"."""
+    from jcodemunch_mcp.tools import get_changed_symbols as changed
+    from jcodemunch_mcp.tools import get_group_contracts as contracts
+    from jcodemunch_mcp.tools.assemble_task_context import assemble_task_context
+    from jcodemunch_mcp.tools.digest import _state_path, compose_digest
+    from jcodemunch_mcp.tools.get_pr_risk_profile import get_pr_risk_profile
+    from jcodemunch_mcp.tools.get_repo_health import get_repo_health
+    from jcodemunch_mcp.tools.index_folder import index_folder
+
+    source = tmp_path / "whole"
+    source.mkdir()
+    _git(source, "init", "-q")
+    _git(source, "config", "uploadpack.allowFilter", "true")
+    for n in (1, 2, 3):
+        (source / "a.py").write_text(f"def f(x):\n    if x:\n        return {n}\n    return 0\n", encoding="utf-8")
+        _git(source, "add", "-A")
+        _git(source, "commit", "-qm", f"refactor: step {n}")
+    for name, less in (("blobs", "blob:none"), ("trees", "tree:0")):
+        _git(tmp_path, "clone", "-q", f"--filter={less}", source.as_uri(), name)
+    # A task context starts at the indexed commit, and here that is the newest one.
+    asked = changed.get_changed_symbols
+    monkeypatch.setattr(changed, "get_changed_symbols", lambda *a, **kw: asked(*a, **{"since_sha": "HEAD~2", **kw}))
+    said = {}
+    for name in ("whole", "blobs", "trees"):
+        root, store = tmp_path / name, str(tmp_path / f"store-{name}")
+        repo = index_folder(str(root), use_ai_summaries=False, storage_path=store)["repo"]
+        owner, short = repo.split("/", 1)
+        before = _ask(root, "rev-parse", "HEAD~2").stdout
+        before = (before if isinstance(before, str) else before.decode()).strip()
+        state = _state_path(owner, short, store)
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({"git_head": before, "session_at": "2026-01-01T00:00:00+00:00"}), encoding="utf-8")
+        said[name] = SimpleNamespace(
+            risk=get_pr_risk_profile(repo, base_ref="HEAD~2", storage_path=store),
+            text=compose_digest(repo, storage_path=store)["briefing"],
+            health=get_repo_health(repo, storage_path=store),
+            broke=contracts._last_breaking_change("a.py::f#function", owner, short, store),
+            review=json.dumps(assemble_task_context(repo, "review the changes on this branch", storage_path=store)),
+        )
+    repair = "git fetch --refetch origin"
+
+    whole = said["whole"]
+    assert whole.risk["risk_level"] and whole.risk["untested_count"] == 1 and "unreadable_note" not in whole.risk
+    assert "Modified symbols" in whole.text and "Risk surface" in whole.text
+    assert whole.broke
+    assert "top_hotspots_error" not in whole.health
+    assert not any(repair in str(got) for got in vars(whole).values())
+
+    risk = said["blobs"].risk
+    assert risk["risk_score"] is None and risk["risk_level"] is None, risk
+    assert risk["changed_symbols_count"] is None and risk["untested_count"] is None
+    assert risk["unmeasurable_axes"] == ["complexity", "test_gap", "volume"]
+    assert all(risk["signal_breakdown"][axis]["score"] is None for axis in risk["unmeasurable_axes"])
+    assert repair in risk["unreadable_note"] and risk["_meta"]["confidence_level"] == "low"
+    assert not any("No major risk" in line for line in risk["recommendations"])
+    assert said["blobs"].broke is None
+
+    for name in ("blobs", "trees"):
+        assert repair in said[name].text, (name, said[name].text)
+        assert repair in said[name].review, (name, said[name].review)
+    assert "What changed since the last session could not be read" in said["trees"].text
+    assert "Risk surface (hotspots)\nIt could not be read" in said["trees"].text
+    assert repair in said["trees"].health["top_hotspots_error"]
+
+
 def test_a_partial_clone_starts_no_helper_the_project_names(partial, monkeypatch, tmp_path):
     """The project chooses the name of the protocol, and allows it itself."""
     _repo_id, _store, root = partial
@@ -613,6 +680,7 @@ def test_history_in_a_partial_clone_goes_on_without_the_old_versions(tmp_path, m
     from jcodemunch_mcp.tools.get_changed_symbols import get_changed_symbols
     from jcodemunch_mcp.tools.get_churn_rate import get_churn_rate
     from jcodemunch_mcp.tools.get_delivery_metrics import get_delivery_metrics
+    from jcodemunch_mcp.tools.get_group_contracts import _churn_for_symbol
     from jcodemunch_mcp.tools.get_hotspots import get_hotspots
     from jcodemunch_mcp.tools.index_folder import index_folder
     from jcodemunch_mcp.tools.winnow_symbols import winnow_symbols
@@ -631,7 +699,7 @@ def test_history_in_a_partial_clone_goes_on_without_the_old_versions(tmp_path, m
     (origin / "new.py").write_text(body + "z = 1\n", encoding="utf-8", newline="\n")
     _git(origin, "add", "-A")
     _git(origin, "commit", "-qm", "two")
-    answers, blamed = {}, {}
+    answers, blamed, contracts = {}, {}, {}
     for kind, more in (("whole", []), ("partial", ["--filter=blob:none"])):
         root, store = tmp_path / kind, str(tmp_path / f"s-{kind}")
         _git(tmp_path, "clone", "-q", *more, "--no-local", origin.as_uri(), kind)
@@ -644,6 +712,7 @@ def test_history_in_a_partial_clone_goes_on_without_the_old_versions(tmp_path, m
             "winnow": winnow_symbols(repo, [{"axis": "churn", "op": ">=", "value": 1}], storage_path=store),
             "changed": get_changed_symbols(repo, since_sha="HEAD~1", storage_path=store),
         }
+        contracts[kind] = _churn_for_symbol(None, *repo.split("/", 1), "new.py", 90, store)
         blame = GitBlameProvider()
         blame.load(root)
         blamed[kind] = set(blame._blame)
@@ -653,6 +722,8 @@ def test_history_in_a_partial_clone_goes_on_without_the_old_versions(tmp_path, m
         assert "history_note" not in answers["whole"][tool], tool
     assert blamed["whole"] and blamed["whole"] <= blamed["partial"]
     assert answers["whole"]["churn"]["commits"] == 2
+    # One commit too few makes a contract look more stable than it is.
+    assert contracts == {"whole": (2, None), "partial": (None, "history_incomplete")}
     assert answers["partial"]["moved"]["commits"] == answers["whole"]["moved"]["commits"] == 2
     # The command the note names brings everything back, and the note goes.
     _git(root, "fetch", "-q", "--refetch", "--no-filter")

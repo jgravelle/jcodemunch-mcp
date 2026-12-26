@@ -204,6 +204,11 @@ def why_not_read(cwd) -> str:
     return "" if remote is None else _NOT_IN_CLONE + _repair(remote)
 
 
+def is_not_read(said) -> bool:
+    """Whether another tool's error or note is `why_not_read`'s, so that its caller can pass it on."""
+    return _NOT_IN_CLONE in str(said or "")
+
+
 def _repair(remote: str) -> str:
     said = _REPAIR.format(remote)
     if remote == _SOME_REMOTE:

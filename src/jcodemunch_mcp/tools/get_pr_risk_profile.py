@@ -500,6 +500,13 @@ def get_pr_risk_profile(
         # (Standing lesson 2026-08-28, "a refusal is not a zero").
         risk_score = None
         risk_level = None
+    # The symbols of a changed file that could not be read are in none of the
+    # lists above, so what counts them is not zero but unknown.
+    unread = diff_result.get("unreadable_note")
+    unread_axes = ["complexity", "test_gap", "volume"] if unread else []
+    if unread:
+        risk_score = None
+        risk_level = None
 
     # -------------------------------------------------------------------
     # Hottest symbols (mini-hotspot score per changed symbol)
@@ -527,6 +534,8 @@ def get_pr_risk_profile(
     # Recommendations
     # -------------------------------------------------------------------
     recommendations: list[str] = []
+    if unread:
+        recommendations.append(f"No risk level: not every changed file could be read. {unread}")
     if signal_test_gap > 0.5:
         recommendations.append(
             f"{len(untested_symbols)} changed symbol(s) have no test coverage. "
@@ -632,6 +641,10 @@ def get_pr_risk_profile(
             "symbols_with_runtime": len(per_sym_hits),
         }
 
+    for axis in unread_axes:
+        signal_breakdown[axis].update(score=None, measurable=False)
+    unmeasured = ([] if blast_measurable else ["blast_radius"]) + unread_axes
+
     elapsed = (time.perf_counter() - t0) * 1000
     response: dict = {
         "repo": f"{owner}/{name}",
@@ -640,16 +653,17 @@ def get_pr_risk_profile(
         "risk_score": risk_score,
         "risk_level": risk_level,
         **(
-            {}
-            if not blast_unresolvable
-            else {"unmeasurable_axes": ["blast_radius"]}
-            if not blast_measurable
+            {"unmeasurable_axes": unmeasured}
+            if unmeasured
             else {"risk_score_is_lower_bound": True}
+            if blast_unresolvable
+            else {}
         ),
-        "changed_symbols_count": sym_count,
+        **({"unreadable_note": unread} if unread else {}),
+        "changed_symbols_count": None if unread else sym_count,
         "changed_files_count": file_count,
         "blast_radius_files": len(blast_files),
-        "untested_count": len(untested_symbols),
+        "untested_count": None if unread else len(untested_symbols),
         "signal_breakdown": signal_breakdown,
         "hottest_symbols": top_5,
         "untested_symbols": untested_symbols[:10],  # cap output
@@ -661,7 +675,7 @@ def get_pr_risk_profile(
                 if runtime_present
                 else "weighted_multi_signal_fusion"
             ),
-            "confidence_level": "high" if git_ok else "medium",
+            "confidence_level": "low" if unread else "high" if git_ok else "medium",
             "runtime_data_present": runtime_present,
             "weights": eff_weights,
             "tip": (
