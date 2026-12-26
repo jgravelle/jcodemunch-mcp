@@ -33,6 +33,7 @@ from collections import deque
 from typing import Callable, NamedTuple, Optional
 
 from ..parser.imports import python_star_modules, resolve_specifier, specifier_stem
+from ..parser.symbols import MEMBER_KINDS, STATE_KINDS
 from ..word_rule import word_pattern
 
 _FOLLOWED = frozenset({"python", "javascript", "typescript", "tsx", "jsx"})
@@ -407,6 +408,10 @@ class _Text:
         return False
 
 
+#: State a module binds: a constant or a variable, never a member of a class.
+_BOUND_KINDS = frozenset(STATE_KINDS) - MEMBER_KINDS
+
+
 class _Walk:
     """One name followed from the file that defines it to every file that takes it."""
 
@@ -422,7 +427,7 @@ class _Walk:
         #: none: `const helper = core.helper` is this very name, bound again.
         self.defined = {
             s.get("file") for s in index.symbols
-            if s.get("name") == name and not s.get("parent") and s.get("kind") not in ("constant", "variable")
+            if s.get("name") == name and not s.get("parent") and s.get("kind") not in _BOUND_KINDS
         }
         alias_map = getattr(index, "alias_map", None) or {}
         psr4_map = getattr(index, "psr4_map", None)

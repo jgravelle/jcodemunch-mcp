@@ -2314,10 +2314,14 @@ def _places_warning(reason: str, first_lines: dict[str, int], note: str) -> dict
     }
 
 
+#: What a Ruby call without a receiver can name: a function, a method, an `attr_reader`.
+_RUBY_CALLED_KINDS = (MEMBER_KINDS - {"field"}) | {"function"}
+
+
 def _ruby(index, sym, read) -> RubyReach:
     """Where the method is met with no receiver; nowhere for what is not a Ruby method."""
     language = sym.get("language") or (getattr(index, "file_languages", None) or {}).get(sym.get("file"))
-    if language != "ruby" or sym.get("kind") not in ("method", "property", "function"):
+    if language != "ruby" or sym.get("kind") not in _RUBY_CALLED_KINDS:
         return NOWHERE
     return ruby_reach(index, sym, read)
 
