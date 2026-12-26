@@ -137,6 +137,16 @@ def check_rename_safe(
 
         _, unresolvable = blast_verdict(index, frozenset(index.source_files), sym_file, 0)
 
+    # A file that takes the name through a re-export, or from its own Go
+    # package, imports nothing from sym_file and was never opened.
+    from .plan_refactoring import files_that_meet, takes_the_name  # noqa: PLC0415
+
+    met, unfollowed = files_that_meet(index, store, owner, name, sym)
+    further = met - files_to_check
+    files_to_check |= further
+    if unresolvable is None:
+        unresolvable = unfollowed
+
     # Build a per-file symbol name map for fast lookup
     name_by_file: dict[str, list[dict]] = {}
     for s in index.symbols:
@@ -148,6 +158,8 @@ def check_rename_safe(
     for f in files_to_check:
         for s in name_by_file.get(f, []):
             if s.get("name", "").lower() == new_name_lower and s["id"] != sym["id"]:
+                if f in further and not takes_the_name(s, new_name):
+                    continue
                 conflicts.append({
                     "file": f,
                     "existing_symbol_id": s["id"],

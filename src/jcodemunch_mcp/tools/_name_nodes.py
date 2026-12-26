@@ -72,6 +72,10 @@ class Occurrence(NamedTuple):
     module_name: bool = False
     #: ... and it is what binds that name there: an import, a `def`, an `=`.
     binds_module: bool = False
+    #: Ruby, BARE only: ``local`` where the method binds the name (a variable, a
+    #: parameter), ``call`` where nothing does, so the bare word is a method call.
+    #: None for anything that is not a plain word (`:count`).
+    ruby: Optional[str] = None
     #: False when no node could be read: no tree, or an ERROR node.
     certain: bool = True
 
@@ -102,6 +106,9 @@ def occurrences(text: str, language: str, name: str) -> list[Occurrence]:
     if language == "python":
         for (i, _node), found in zip(bare, _python_scopes([node for _i, node in bare])):
             out[i] = out[i]._replace(module_name=found[0], binds_module=found[1])
+    if language == "ruby":
+        for (i, _node), found in zip(bare, _ruby_roles([node for _i, node in bare])):
+            out[i] = out[i]._replace(ruby=found)
     return out
 
 
@@ -128,6 +135,11 @@ def _field_of(node) -> Optional[str]:
     parent = node.parent
     if parent is None:
         return None
+    # ⚠ Asked once per occurrence, and a walk over the children for each made a
+    # list of one name quadratic. The cursor steps over whole runs of siblings.
+    cursor = parent.walk()
+    if cursor.goto_first_child_for_byte(node.start_byte) is not None and cursor.node.id == node.id:
+        return cursor.field_name
     for i, child in enumerate(parent.children):
         if child.id == node.id:
             return parent.field_name_for_child(i)
@@ -150,6 +162,8 @@ def _classify(root, lo: int, hi: int, language: str, line: int) -> Optional[Occu
     if kind in _STRINGS:
         # `println!("{count}")` reads the variable, and the grammar has no node for it.
         if language == "rust" and _in_format_braces(node, lo):
+            return Occurrence(line, BARE)
+        if language == "go" and _go_import_binds(node, lo, hi):
             return Occurrence(line, BARE)
         return None
 
@@ -193,6 +207,73 @@ def _classify(root, lo: int, hi: int, language: str, line: int) -> Optional[Occu
 def _in_format_braces(node, lo: int) -> bool:
     before = node.text[: lo - node.start_byte].replace(b"{{", b"").replace(b"}}", b"")
     return before.rfind(b"{") > before.rfind(b"}")
+
+
+def _go_import_binds(node, lo: int, hi: int) -> bool:
+    """`import "sort"` binds `sort` in the file, and only the path spells it.
+
+    ⚠ The package's real name is in its own source, which is not here. The name
+    is taken from the path by the usual rules (`math/rand/v2` is `rand`,
+    `gopkg.in/yaml.v3` is `yaml`, `go-yaml` could be `yaml`), so a hit means
+    "may be taken". A path that spells nothing like the name is caught where
+    the file uses it (:func:`go_package_use`).
+    """
+    spec = node
+    while spec is not None and spec.type != "import_spec":
+        spec = spec.parent
+    if spec is None or spec.child_by_field_name("name") is not None:
+        return False
+    path = _text(spec.child_by_field_name("path")).strip('"`')
+    parts = path.split("/")
+    if len(parts) > 1 and re.fullmatch(r"v\d+", parts[-1]):
+        parts.pop()
+    word = node.text[lo - node.start_byte: hi - node.start_byte].decode("utf-8", "replace")
+    last = re.sub(r"\.v\d+$", "", parts[-1])
+    # The last match in the path is the one that stands for the segment.
+    tail = node.text[hi - node.start_byte:].decode("utf-8", "replace").strip('"`')
+    return word in re.split(r"[-.]", last) and "/" not in re.sub(r"/v\d+$", "", tail)
+
+
+def go_package_use(text: str, name: str) -> Optional[int]:
+    """The first line where a Go file uses *name* as a package no path spells.
+
+    `odd.Do()` with nothing in the function, or at the top of the file, called
+    `odd`: the package behind some import has that name. None when the file has
+    no import that could be it.
+    """
+    root = _parse(text, "go")
+    if root is None or not re.search(word_pattern(name) + r"\s*\.", text):
+        return None
+    if not re.search(r"^\s*import\b", text, re.M):
+        return None
+    raw = text.encode("utf-8", "replace")
+    nodes = []
+    for m in re.finditer(word_pattern(name).encode("utf-8"), raw):
+        node = root.descendant_for_byte_range(m.start(), m.end())
+        if node is not None and node.type in ("identifier", "package_identifier"):
+            nodes.append(node)
+    used, bound = [], set()
+    for node in nodes:
+        kind, field = node.parent.type if node.parent else "", _field_of(node)
+        if (kind == "selector_expression" and field == "operand") or kind == "qualified_type":
+            used.append(node)
+        elif kind in ("parameter_declaration", "var_spec", "const_spec", "expression_list", "range_clause",
+                      "variadic_parameter_declaration", "function_declaration", "receive_statement",
+                      "type_switch_statement"):
+            bound.add(_go_function(node))
+    for node in used:
+        if _go_function(node) not in bound and None not in bound:
+            return node.start_point[0] + 1
+    return None
+
+
+def _go_function(node) -> Optional[int]:
+    up = node.parent
+    while up is not None:
+        if up.type in ("function_declaration", "method_declaration"):
+            return up.id if _field_of(node) != "name" or node.parent.id != up.id else None
+        up = up.parent
+    return None
 
 
 def _is_import_source(node, field: Optional[str]) -> bool:
@@ -352,6 +433,46 @@ def _direct_class(node, language: str) -> Optional[str]:
             return _class_name(up)
         up = up.parent
     return None
+
+
+# ── Is a bare Ruby word a local or a call? ────────────────────────────────
+
+_RUBY_SCOPES = frozenset({"method", "singleton_method", "class", "module", "singleton_class", "program"})
+_RUBY_BINDERS = frozenset({
+    "left_assignment_list", "rest_assignment", "destructured_left_assignment", "method_parameters",
+    "block_parameters", "lambda_parameters", "destructured_parameter", "exception_variable",
+    "splat_parameter", "hash_splat_parameter", "block_parameter", "array_pattern", "find_pattern",
+    "as_pattern", "in_clause", "alternative_pattern",
+})
+
+
+def _ruby_roles(nodes: list) -> list[Optional[str]]:
+    """``local``, ``call`` or None for each bare occurrence of ONE name.
+
+    Ruby reads a bare word as the local when the method assigned it earlier and
+    as a method call otherwise. The order is not asked: a word that is a local
+    anywhere in the method is `local` there.
+    """
+    placed = []
+    bound = set()
+    for node in nodes:
+        scope = node.parent
+        while scope is not None and scope.parent is not None and scope.type not in _RUBY_SCOPES:
+            scope = scope.parent
+        key = scope.id if scope is not None else None
+        placed.append((node, key))
+        kind, field = node.parent.type if node.parent else "", _field_of(node)
+        if (
+            kind in _RUBY_BINDERS
+            or (kind in ("assignment", "operator_assignment") and field == "left")
+            or (kind in ("optional_parameter", "keyword_parameter") and field == "name")
+            or (kind == "for" and field == "pattern")
+        ):
+            bound.add(key)
+    return [
+        None if node.type != "identifier" else "local" if key in bound else "call"
+        for node, key in placed
+    ]
 
 
 # ── Which scope a Python name means ───────────────────────────────────────

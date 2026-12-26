@@ -29,6 +29,7 @@ from ..parser.symbols import MEMBER_KINDS
 from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ._corpus_adequacy import NO_STORED_TEXT, partial_index, text_blockers
 from ._identifier_rules import check_identifier
+from ._rename_reach import go_package_files, rename_reach
 
 logger = logging.getLogger(__name__)
 
@@ -881,6 +882,38 @@ def _find_affected_files(index, store, owner, name, sym_file, sym_name, depth):
         if content and _name_in_content(content, sym_name):
             confirmed.append(imp_file)
     return confirmed, unresolvable
+
+
+def files_that_meet(index, store, owner, name, sym) -> tuple[frozenset, Optional[dict]]:
+    """``(files, unfollowed)``: what a rename of *sym* itself meets.
+
+    ``files``: every file that takes the name through imports, whatever the hop
+    count, and the rest of a Go package. ``unfollowed``: why an empty answer is
+    not "no other file". A member is met through its object, never by its bare
+    name, so neither applies to one.
+    """
+    if sym.get("kind") in MEMBER_KINDS:
+        return frozenset(), None
+    read = _reader(store, owner, name)
+    reach = rename_reach(index, sym, read)
+    return frozenset(reach.files) | set(go_package_files(index, sym["file"], read)), reach.unfollowed
+
+
+def _reader(store, owner, name):
+    def read(path: str) -> Optional[str]:
+        content, error = _get_file_content_safe(store, owner, name, path)
+        return None if error else content
+
+    return read
+
+
+def takes_the_name(symbol: dict, new_name: str) -> bool:
+    """Does *symbol*, in a file no direct import leads to, take *new_name* there?
+
+    Only a top-level name does, and case counts: a method `Len` is no clash for
+    a function `Len`, nor is `Order` for `order`.
+    """
+    return symbol.get("name") == new_name and not symbol.get("parent") and symbol.get("kind") not in MEMBER_KINDS
 
 
 def _apply_word_replacement(text: str, old_name: str, new_name: str) -> str:
@@ -2128,6 +2161,19 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
     # Find affected files (importers that reference the name)
     affected, unresolvable = _find_affected_files(index, store, owner, name, sym_file, sym_name, depth)
 
+    # A re-export chain is followed to its end whatever ``depth`` is: a file
+    # left out of the edits is a broken import with no word about it.
+    read = _reader(store, owner, name)
+    reach = rename_reach(index, sym, read)
+    seen = {sym_file, *affected}
+    for fpath in reach.files:
+        if fpath not in seen and _name_in_content(read(fpath) or "", sym_name):
+            seen.add(fpath)
+            affected.append(fpath)
+    unresolvable = unresolvable or reach.unfollowed
+    only_lines = _go_uses(index, sym, read)
+    affected.extend(f for f in only_lines if f not in seen)
+
     # Always include the definition file
     all_files = [sym_file] + [f for f in affected if f != sym_file]
 
@@ -2141,7 +2187,7 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
         if not content:
             continue
         lang = index.file_languages.get(fpath, "python")
-        blocks = _generate_rename_blocks(content, sym_name, new_name, lang)
+        blocks = _generate_rename_blocks(content, sym_name, new_name, lang, only_lines.get(fpath))
         if blocks:
             edits.append({"file": fpath, "blocks": blocks})
 
@@ -2166,14 +2212,36 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
     return result
 
 
-def _generate_rename_blocks(content, old_name, new_name, language):
-    """Generate {old_text, new_text, category} blocks for all matches in a file."""
+def _go_uses(index, sym, read) -> dict[str, set[int]]:
+    """Go: the other files of the package that use the symbol, and the lines that do.
+
+    They import nothing, so no importer walk finds them. Only the lines whose
+    syntax can mean this symbol are taken: `cfg.Order` is not the function
+    `Order`.
+    """
+    from ._name_nodes import BARE, MEMBER, occurrences  # noqa: PLC0415
+
+    wanted = MEMBER if sym.get("kind") in MEMBER_KINDS else BARE
+    out: dict[str, set[int]] = {}
+    for fpath in go_package_files(index, sym["file"], read):
+        found = occurrences(read(fpath) or "", "go", sym["name"])
+        lines = {occ.line for occ in found if occ.kind == wanted or not occ.certain}
+        if lines:
+            out[fpath] = lines
+    return out
+
+
+def _generate_rename_blocks(content, old_name, new_name, language, only_lines=None):
+    """Generate {old_text, new_text, category} blocks for all matches in a file.
+
+    ``only_lines``: 1-based lines to edit, every matching line when None.
+    """
     lines = content.splitlines()
     pattern = re.compile(word_pattern(old_name))
     blocks = []
 
     for i, line in enumerate(lines):
-        if not pattern.search(line):
+        if not pattern.search(line) or (only_lines is not None and i + 1 not in only_lines):
             continue
         category = _classify_line(line, old_name, language)
         if category == "string":
@@ -2256,10 +2324,18 @@ def name_in_use(index, store, owner: str, name: str, files, new_name: str, sym: 
 
     A method, property or field meets it only as a member of its own class
     (``self``, ``this``, the class's name, Go's receiver, Ruby's ``@name``) or
-    as a name bound directly in the class body, in the defining file.
+    as a name bound directly in the class body, in the defining file. A Ruby
+    method is also met bare: `helper` with no receiver is a call, so a local or
+    a parameter called ``new_name`` beside it is what the renamed call would
+    read, and a bare ``new_name`` that no local explains is a call the renamed
+    method would answer. Only the defining file is read, so a subclass in
+    another file is not asked.
+
+    A Go name is also met by an import: `import "sort"` binds `sort` in its
+    file, and Go refuses a package-level `sort` in any file of the package.
     ``{"reason": "name_in_use", "file", "line", "text", "note"}`` or None.
     """
-    from ._name_nodes import occurrences, star_import  # noqa: PLC0415
+    from ._name_nodes import BARE, Occurrence, go_package_use, occurrences, star_import  # noqa: PLC0415
 
     unparsed = _named_in_unparsed(index, store, owner, name, files, new_name)
     if unparsed is not None:
@@ -2283,11 +2359,23 @@ def name_in_use(index, store, owner: str, name: str, files, new_name: str, sym: 
             continue
         lang = language if fpath == sym.get("file") else languages.get(fpath, "")
         found = occurrences(content, lang, new_name)
+        if lang == "go" and not member:
+            line = go_package_use(content, new_name)
+            if line is not None:
+                found.append(Occurrence(line, BARE, certain=False))
         if not found:
             continue
         symbols = by_file.get(fpath, [])
         if member:
             hit = _member_hit(found, index, sym)
+            if hit is None and lang == "ruby":
+                old = occurrences(content, lang, sym.get("name") or "")
+                hit = _ruby_hit(
+                    found,
+                    [sp for sp in map(_line_span, symbols) if sp],
+                    _uses_of_old_name(old, sym, fpath),
+                    index.get_symbol(sym["parent"]) if sym.get("parent") else None,
+                )
         else:
             old = occurrences(content, lang, sym.get("name") or "")
             hit = _bare_hit(
@@ -2396,6 +2484,17 @@ def _bare_hit(found: list, spans: list, uses: list[int], bound: bool = True):
     return None
 
 
+def _ruby_hit(found: list, spans: list, uses: list[int], parent: Optional[dict]):
+    """The first bare use of the new name that a renamed Ruby method would meet."""
+    owner = _line_span(parent) if parent else None
+    for occ in found:
+        if occ.ruby is None or (owner and not owner[0] <= occ.line <= owner[1]):
+            continue
+        if occ.ruby == "call":
+            return occ
+    return _bare_hit([occ for occ in found if occ.ruby == "local"], spans, uses, bound=False)
+
+
 def _member_hit(found: list, index, sym: dict):
     """The first use of the new name that a renamed member would meet."""
     from ._name_nodes import MEMBER, UNNAMED  # noqa: PLC0415
@@ -2424,10 +2523,18 @@ def _check_collision(index, new_name, sym_file, store, owner, name, depth, sym=N
     claim about files nobody looked at."""
     importer_files, unresolvable = importers_with_verdict(index, sym_file, depth)
     files_to_check = {sym_file} | set(importer_files)
+    further: frozenset = frozenset()
+    if sym is not None:
+        met, unfollowed = files_that_meet(index, store, owner, name, sym)
+        further = met - files_to_check
+        files_to_check |= further
+        unresolvable = unresolvable or unfollowed
 
     conflicts = []
     for s in index.symbols:
         if s.get("file") in files_to_check and s.get("name", "").lower() == new_name.lower():
+            if s["file"] in further and not takes_the_name(s, new_name):
+                continue
             conflicts.append({"file": s["file"], "symbol_id": s["id"], "kind": s.get("kind")})
 
     if conflicts:
