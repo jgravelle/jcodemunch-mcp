@@ -1492,8 +1492,10 @@ def search_symbols(
     from ..retrieval.verdict import build_verdict as _build_verdict
     from ..retrieval.verdict import index_changed_since_load as _index_changed_since_load
     from ..retrieval.verdict import index_coverage_meta as _index_coverage_meta
+    from ..retrieval.verdict import nothing_in_scope as _nothing_in_scope
     _vres = _build_verdict(
         result_count=len(scored_results),
+        incomplete=None if scored_results else _nothing_in_scope(index, file_pattern),
         matches_before_packing=heap_count,
         scanned_symbols=candidates_scored if candidates_scored > 0 else len(index.symbols),
         scanned_files=len(seen_files) if seen_files else len(index.source_files),

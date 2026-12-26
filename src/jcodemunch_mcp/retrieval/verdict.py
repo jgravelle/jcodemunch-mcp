@@ -879,6 +879,26 @@ def build_verdict(
     return {"verdict": verdict, "negative_evidence": negative_evidence}
 
 
+def nothing_in_scope(index, pattern: Optional[str]) -> Optional[dict]:
+    """The `incomplete` block for a scan whose *pattern* matches no indexed file, or None.
+
+    Such a scan read nothing, so its empty answer proves nothing (#377 item 9,
+    #1807).
+    """
+    from ..path_glob import any_match
+
+    if not pattern or any_match(getattr(index, "source_files", None) or [], pattern):
+        return None
+    return {
+        "reason": "empty_scope",
+        "files_eligible": 0,
+        "note": (
+            "No indexed file matched this scope, so nothing was scanned. "
+            "An empty eligible set proves nothing about the corpus."
+        ),
+    }
+
+
 def retrieval_verdict_for_index(
     index,
     *,

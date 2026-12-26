@@ -94,14 +94,16 @@ def test_optional_dep_modules_still_collect_their_tests():
         "test_runtime_phase6.py": 12,
         "test_v1_108_95.py": 10,
     }
+    # One process for all of them: starting pytest is most of the cost, and each
+    # file is still counted by its own name.
+    out = subprocess.run(
+        [sys.executable, "-m", "pytest", *(f"tests/{name}" for name in floors),
+         "--collect-only", "-q", "-p", "no:cacheprovider"],
+        cwd=root, capture_output=True, text=True, timeout=300,
+        env={**os.environ, "PYTHONPATH": "src"},
+    )
     for name, floor in floors.items():
-        out = subprocess.run(
-            [sys.executable, "-m", "pytest", f"tests/{name}",
-             "--collect-only", "-q", "-p", "no:cacheprovider"],
-            cwd=root, capture_output=True, text=True, timeout=300,
-            env={**os.environ, "PYTHONPATH": "src"},
-        )
-        collected = out.stdout.count("::")
+        collected = out.stdout.count(f"tests/{name}::")
         assert collected >= floor, (
             f"{name} collected {collected} items, expected at least {floor}. "
             "A module whose tests vanish at import reports as one skip and "

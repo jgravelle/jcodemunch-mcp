@@ -345,13 +345,14 @@ def _in_scope(path: str, scope: Optional[str]) -> bool:
 
     No scope means the whole repository, so everything is in it. A glob is
     matched the way the tools match one (`path_glob`): a pattern with `/` from
-    the root, a bare one such as ``*.py`` at any depth.
+    the root, a bare one such as ``*.py`` at any depth. A folder's name covers
+    what is under it, as it does for a tool's `scope` (`path_glob.in_scope`).
     """
     if not scope:
         return True
     from .. import path_glob
 
-    return path_glob.matches(path, scope)
+    return path_glob.in_scope(path, scope)
 
 
 def working_tree_state(

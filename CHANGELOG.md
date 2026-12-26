@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [1.108.567] - 2026-12-26 - a file path written with ./, .., a backslash or in full finds the indexed file
+
+### Fixed - a file path written another way finds the file (#1807)
+
+Most tools that take a path compared its text exactly with the index. `./pkg/gen.py`, `pkg/common/../gen.py`, `pkg\gen.py` and the full path all missed the indexed `pkg/gen.py`. Three tools hid that: `get_file_outline` answered with an empty list, `get_runtime_coverage` with zeros, and `find_importers` with `importer_count: 0`, which reads as "nobody uses this file". Reported by @MariusAdrian88 with a tested patch, which this fix started from.
+
+Now one step reads a path in any of these spellings before a tool sees it. A test reads every tool's parameters and fails on a new path parameter that nobody has decided about. A path that names an indexed file today is used as you wrote it. One case still needs the plain form: a `file_pattern` or `scope` that points at a file at the top of the project. Written as the full path or as `pkg/../gen.py`, it is reported in `path_not_found`, because reading it as `gen.py` would match that name in every folder.
+
+**What answers differently:**
+
+- **A file that is not in the index is an error** in `get_file_outline`, `find_importers` and `get_runtime_coverage`, where the answer was an empty list or zero.
+- **A folder or a pattern that matches no indexed file is named** in `path_not_found`; `search_text` names it in its `note`. `search_symbols` and `get_ranked_context` no longer call something absent when they searched no file.
+- **`get_ranked_context` with a folder as `scope` reads that folder.** Until now `scope="src"` matched no file, so it answered that nothing exists there. With `fusion=true` it now also answers "No implementation found" when a name is really not in the folder, as the default mode does.
+- `find_similar_symbols` finds candidates for a scope such as `**/sub`.
+- `.` as the folder means the whole project in `find_similar_symbols`, `get_decorator_census`, `get_file_tree`, `get_parity_map` and `get_ranked_context`, where it matched nothing or only names that start with a dot.
+- **Brackets in a `file_pattern` or `scope` are read as a name too.** `app/[id]/page.ts` finds that file in a Next.js project, where it matched nothing. As a pattern, `[id]` still stands for one character, `i` or `d`. A search there that finds nothing now says so as proven, because the file is really read.
+
+We ran 776 different calls on 1.108.565 and on this version. No call with an ordinary path lost a result, and no delete, edit, rename or unused-code answer became more confident.
+
+### Documentation
+
+AGENT_HINTS.md said that `JCODEMUNCH_DEFAULT_FORMAT=json` turns compact replies off. It is read only when `config.jsonc` does not set `server_output`. `"server_output": "raw"` in that file does it for every call that does not ask for a format itself. SPEC_MUNCH.md now says the same. Found by @MariusAdrian88 (#1808).
+
+## [1.108.566] - 2026-12-26 - a web page can no longer use an HTTP server that has no token, and a slow search pattern stops at its time limit
+
 ### Security - a web page can no longer use an HTTP server that has no token
 
 **This concerns you only if you run `jcodemunch-mcp serve` over HTTP (`streamable-http` or `sse`) without `JCODEMUNCH_HTTP_TOKEN`.** The default stdio setup opens no port, and a server with a token already refused these requests.

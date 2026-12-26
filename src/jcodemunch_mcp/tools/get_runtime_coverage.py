@@ -31,7 +31,8 @@ import sqlite3
 import time
 from typing import Optional
 
-from ._utils import index_status_to_tool_error, resolve_repo
+from ._utils import index_status_to_tool_error, load_repo_index_or_error, resolve_repo
+from ..retrieval.verdict import withheld_file_info
 from ..storage import IndexStore
 from ..storage.generation import connect_readonly
 
@@ -174,6 +175,13 @@ def get_runtime_coverage(
                 (unmapped_limit,),
             ).fetchall()
         response["unmapped_runtime"] = [dict(r) for r in unmapped_rows]
+        # Zeroes for a file the index does not hold read as "never ran" (#1807).
+        if file_path and not total and not unmapped_rows and conn.execute(
+            "SELECT 1 FROM files WHERE path = ?", (file_path,)
+        ).fetchone() is None:
+            out = {"error": f"File not found in index: {file_path}", "repo": response["repo"], "scope": scope}
+            withheld = withheld_file_info(load_repo_index_or_error(repo, storage_path)[0], file_path)
+            return {**out, "withheld": withheld} if withheld else out
     finally:
         conn.close()
 

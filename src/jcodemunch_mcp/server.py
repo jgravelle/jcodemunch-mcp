@@ -27,6 +27,7 @@ from mcp.types import Tool, ToolAnnotations, TextContent, Resource, Prompt, Prom
 from .cli._stdio import _force_utf8_stdio
 from . import __version__
 from . import config as config_module
+from . import path_arguments as _path_arguments
 from .embeddings.advice import PROVIDER_HINT as _PROVIDER_HINT
 from . import runtime_identity
 from .tools import _arg_contract
@@ -1235,6 +1236,13 @@ async def _emit_tools_list_changed() -> None:
             await maybe_awaitable
     except (RuntimeError, TypeError, AttributeError) as exc:
         logger.warning("tools/list_changed notification failed: %s", exc, exc_info=True)
+
+
+def _index_or_none(repo: str, storage_path: str | None) -> Any | None:
+    """The project's index, or None when it will not load: the tool says why."""
+    from .tools._utils import load_repo_index_or_error
+
+    return load_repo_index_or_error(repo, storage_path)[0]
 
 
 def _get_mcp_session(mcp_server: Server | None = None) -> Any | None:
@@ -6667,6 +6675,17 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("Auto-watch check failed", exc_info=True)
 
+        # Each path argument becomes the path the index holds (#1807). Here,
+        # for every tool at once, and after the refresh and the auto-watch,
+        # which may add the file. What reads `arguments` below (the tool, the
+        # journal, the key masking) sees the same final path.
+        try:
+            arguments = await asyncio.to_thread(
+                _path_arguments.respell, name, arguments, functools.partial(_index_or_none, storage_path=storage_path)
+            )
+        except Exception:
+            logger.debug("Path arguments left as written", exc_info=True)
+
         # Progress notifications for long-running tools
         _progress_cb = None
         if name in ("index_repo", "index_folder", "index_file", "embed_repo"):
@@ -8355,7 +8374,19 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
                 "so every long run of characters that looks like key text is masked."
             )}
             _requested_format = "json"
-        if _index_refresh and isinstance(result, dict) and "error" not in result:
+        # An empty answer about a folder the index does not hold reads as "nothing there".
+        if isinstance(result, dict) and "error" not in result:
+            try:
+                _no_folder = await asyncio.to_thread(
+                    _path_arguments.folders_not_found,
+                    name, arguments, functools.partial(_index_or_none, storage_path=storage_path),
+                )
+                if _no_folder:
+                    result = {**result, "path_not_found": " ".join(_no_folder)}
+            except Exception:
+                logger.debug("Folder check failed", exc_info=True)
+        # With an error too: "File not found" may be about a file the refresh did not take in.
+        if _index_refresh and isinstance(result, dict):
             result = {**result, "index_refresh": _index_refresh}
 
         # (2026-10-28, jjg option B) The license notice, once per machine, on

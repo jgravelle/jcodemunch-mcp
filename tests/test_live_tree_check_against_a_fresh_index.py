@@ -25,6 +25,8 @@ from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
 from jcodemunch_mcp.tools.index_folder import index_folder
 from tests import macos_paths
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 STEPS = 24
 # Each of these failed before the check it found: 20 a git ignore rule that
 # matches in any letter case, 1059 two spellings of one file, 1050 a file

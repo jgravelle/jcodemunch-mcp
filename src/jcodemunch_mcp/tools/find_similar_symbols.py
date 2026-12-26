@@ -22,7 +22,7 @@ import logging
 import math
 import re
 import time
-from ..path_glob import matches as _glob_match
+from ..path_glob import in_scope
 from typing import Optional
 
 from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
@@ -309,7 +309,7 @@ def find_similar_symbols(
             continue
         if _looks_generated(f):
             continue
-        if scope and not (_glob_match(f, scope) or f.startswith(scope.rstrip("/") + "/")):
+        if scope and not in_scope(f, scope):
             continue
         candidates.append(sym)
 

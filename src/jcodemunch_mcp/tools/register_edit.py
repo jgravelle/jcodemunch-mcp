@@ -4,6 +4,7 @@ import time
 import logging
 from typing import Optional
 
+from ..path_arguments import in_project
 from ..storage import IndexStore
 from ._utils import index_status_to_tool_error, resolve_repo
 
@@ -73,7 +74,9 @@ def register_edit(
         journal.record_edit(fp)
 
     # Invalidate symbol tokens for edited files
-    edited_set = set(file_paths)
+    # An editor sends full paths; the index holds each file's path in the project.
+    root = getattr(index, "source_root", "") or ""
+    edited_set = set(file_paths) | {in_project(fp, root) for fp in file_paths if not index.has_source_file(fp)}
     invalidated_symbols = 0
     for sym in index.symbols:
         if sym.get("file") in edited_set:
