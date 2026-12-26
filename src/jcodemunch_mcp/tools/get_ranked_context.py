@@ -391,7 +391,7 @@ def get_ranked_context(
     exact_ids = {s["id"] for s in seeded}
 
     if not raw_scores and not seeded:
-        if scope and not any(in_scope(f, scope) for f in index.source_files):
+        if scope and not any(in_scope(f, scope) for f in {s.get("file", "") for s in index.symbols}):
             return _empty_scope_answer(index, query_terms, token_budget, scope, start, _state_before)
         elapsed = (time.perf_counter() - start) * 1000
         # Negative evidence: signal that nothing matched

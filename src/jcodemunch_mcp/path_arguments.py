@@ -115,7 +115,7 @@ def respell(tool: str, arguments: dict, index_of: Callable[[str], Any]) -> dict:
         return arguments
     changed: dict[tuple[str, str], str] = {}
     for key, path in _written(arguments):
-        if in_project(path) == (path.rstrip("/") if key in FOLDERS else path):
+        if in_project(path) == (path.removesuffix("/") if key in FOLDERS else path):
             continue
         repo = arguments.get(_REPO_OF.get(key, "repo"))
         index = index_of(repo) if isinstance(repo, str) and repo else None
@@ -127,13 +127,17 @@ def respell(tool: str, arguments: dict, index_of: Callable[[str], Any]) -> dict:
         if key in PATTERNS:
             # Nothing under the project matches a full path or a `..`, so the
             # other form is right whether or not it matches a file.
-            if not form or _answers(index.source_files, key, path):
+            # ⚠ Not a name alone: `path_glob` reads `gen.py` as "in any folder",
+            # and the caller named the one at the top.
+            if "/" not in form:
                 continue
         elif key in FOLDERS:
             # `.` is the project folder, also where a file's name starts with a dot.
             files = index.source_files
             if form and (_answers(files, key, path) or not _answers(files, key, form)):
                 continue
+            if key == "scope" and form and "/" not in form and not _answers(files, "scope_path", form):
+                continue  # a file at the top, as for a pattern
             if form and path[-1] in "/\\":
                 form += "/"  # `pkg/` is not `pkg2/`, and `get_file_tree` reads only the start
         elif _holds(index, path) or not form or not (key in NEW_FILES or _holds(index, form)):
@@ -161,5 +165,8 @@ def folders_not_found(tool: str, arguments: dict, index_of: Callable[[str], Any]
         repo = arguments.get(_REPO_OF.get(key, "repo"))
         index = index_of(repo) if isinstance(repo, str) and repo else None
         if index is not None and index.source_files and not _answers(index.source_files, key, path):
-            out.append(f"No indexed file {'matches' if key in PATTERNS else 'is under'} {key} {path!r}.")
+            said = f"No indexed file {'matches' if key in PATTERNS else 'is under'} {key} {path!r}."
+            if key in (*PATTERNS, "scope") and in_project(path) != path.removesuffix("/"):
+                said += " Write it relative to the project."
+            out.append(said)
     return sorted(out)

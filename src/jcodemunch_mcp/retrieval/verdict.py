@@ -876,18 +876,15 @@ def build_verdict(
     return {"verdict": verdict, "negative_evidence": negative_evidence}
 
 
-def nothing_in_scope(index, scope: Optional[str], *, folders: bool = False) -> Optional[dict]:
-    """The `incomplete` block for a scan whose *scope* holds no indexed file, or None.
+def nothing_in_scope(index, pattern: Optional[str]) -> Optional[dict]:
+    """The `incomplete` block for a scan whose *pattern* matches no indexed file, or None.
 
     Such a scan read nothing, so its empty answer proves nothing (#377 item 9,
-    #1807). *folders*: the scope may also name a folder.
+    #1807).
     """
-    from ..path_glob import any_match, in_scope
+    from ..path_glob import any_match
 
-    if not scope:
-        return None
-    files = getattr(index, "source_files", None) or []
-    if any(in_scope(f, scope) for f in files) if folders else any_match(files, scope):
+    if not pattern or any_match(getattr(index, "source_files", None) or [], pattern):
         return None
     return {
         "reason": "empty_scope",

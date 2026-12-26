@@ -47,19 +47,20 @@ def test_unfiltered_the_symbol_is_found(repo):
     assert r["results"][0]["name"] == "alpha_beta"
 
 
-def test_an_empty_filtered_scan_is_not_a_citable_absence(repo):
+@pytest.mark.parametrize("language", ["go", "rust"])  # one file without the name; no file at all
+def test_an_empty_filtered_scan_is_not_a_citable_absence(repo, language):
     repo_id, store = repo
     r = search_symbols(
-        repo=repo_id, query="alpha_beta", language="go", storage_path=store
+        repo=repo_id, query="alpha_beta", language=language, storage_path=store
     )
     assert r["results"] == []
     v = r["_meta"]["verdict"]
     assert v["state"] != "absent" and v.get("absence_refused") is True
-    assert v["filters"] == {"language": "go"}
-    assert "language=go" in v["note"] and "1 symbol(s) named 'alpha_beta'" in v["note"]
+    assert v["filters"] == {"language": language}
+    assert f"language={language}" in v["note"] and "1 symbol(s) named 'alpha_beta'" in v["note"]
     warning = r["⚠ warning"]
     assert (
-        "within language=go" in warning
+        f"within language={language}" in warning
         and "Do not claim this feature exists" not in warning
     )
     assert r["negative_evidence"]["exact_outside_filters"] == 1
@@ -125,7 +126,7 @@ def test_a_name_inside_and_outside_the_filter_claims_no_outside_count(
     assert "outside this filter" not in out["_meta"]["verdict"].get("note", "")
 
 
-@pytest.mark.parametrize("language", ["go", "javascript"])
+@pytest.mark.parametrize("language", ["go", "javascript", "rust"])
 def test_the_fusion_exits_name_their_filters(repo, language):
     repo_id, store = repo
     r = search_symbols(

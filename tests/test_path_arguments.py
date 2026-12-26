@@ -66,7 +66,13 @@ def project(tmp_path_factory):
     (root / "main.py").write_text("from pkg.gen import send\n\nsend()\n", encoding="utf-8")
     # A name that starts the same way, and a name that starts with the `.` that means "here".
     (root / "pkg2").mkdir()
-    (root / "pkg2" / "two.py").write_text("def two():\n    return 2\n", encoding="utf-8")
+    (root / "pkg2" / "two.py").write_text("def make_two():\n    return 2\n", encoding="utf-8")
+    # The same file name at the top and in a folder, and a folder with a glob's letters.
+    (root / "gen.py").write_text("def top():\n    return 4\n", encoding="utf-8")
+    (root / "app" / "[id]").mkdir(parents=True)
+    (root / "app" / "[id]" / "page.py").write_text("def page():\n    return 5\n", encoding="utf-8")
+    (root / "empty").mkdir()
+    (root / "empty" / "blank.py").write_text("# nothing here\n", encoding="utf-8")
     (root / ".tool").mkdir()
     (root / ".tool" / "hook.py").write_text("def hook():\n    return 3\n", encoding="utf-8")
     _commit(root)
@@ -262,10 +268,52 @@ def test_a_pattern_in_any_spelling_and_one_that_matches_no_file(project, ask, to
     assert "path_not_found" not in expected and re.search(r"(gen|other)\.py", json.dumps(expected)), expected
     for form in ("./pkg/**", "pkg\\**", "main/../pkg/**", str(project[2] / "pkg" / "**")):
         assert answer(form) == expected, form
-    for missing in ("nope/**", "../pkg/**"):
+    top = str(project[2] / "gen.py")
+    for missing in ("nope/**", "../pkg/**", top, "pkg/../gen.py"):  # the last two: never `pkg/gen.py`
         got = ask(tool, file_pattern=missing, **more)
         said = got["note"] if tool == "search_text" else got["path_not_found"]
         assert repr(missing) in said, got
+
+
+def test_a_message_says_what_a_pattern_is_relative_to(project, ask):
+    said = ask("search_symbols", query="send", file_pattern=str(project[2] / "gen.py"))["path_not_found"]
+    assert said.endswith("Write it relative to the project.")
+    assert "relative" not in ask("search_symbols", query="send", file_pattern="nope/**")["path_not_found"]
+    assert "path_not_found" not in ask("search_text", query="send", file_pattern="{pkg,nope}/*.py")
+
+
+def test_ranked_context_keeps_an_exact_name_from_outside_the_scope_out(ask):
+    assert ask("get_ranked_context", query="make_two", scope="pkg2")["context_items"]
+    assert "make_two" not in json.dumps(ask("get_ranked_context", query="make_two send", scope="pkg")["context_items"])
+
+
+def test_an_absence_is_proven_only_by_a_scope_that_holds_symbols(ask, monkeypatch):
+    from jcodemunch_mcp import config
+
+    monkeypatch.setitem(config._GLOBAL_CONFIG, "meta_fields", None)
+    read = ask("get_ranked_context", query="zzqqxx", scope="pkg")["_meta"]["verdict"]
+    assert read["state"] == "absent" and "incomplete" not in read, read
+    blank = ask("get_ranked_context", query="send", scope="empty")
+    assert blank["_meta"]["verdict"]["incomplete"]["reason"] == "empty_scope" and "negative_evidence" not in blank
+
+
+@pytest.mark.parametrize(
+    "path, scope, inside",
+    [
+        ("app/[id]/page.py", "app/[id]", True),
+        ("app/i/page.py", "app/[id]/*", True),
+        ("pkg/a.py", "pkg", True),
+        ("pkg2/a.py", "pkg", False),
+        ("x/pkg/a.py", "**/pkg", True),
+        ("pkg/a.py", "*.py", True),
+    ],
+)
+def test_one_rule_for_every_scope(path, scope, inside):
+    from jcodemunch_mcp.path_glob import in_scope
+    from jcodemunch_mcp.retrieval.subject_state import _in_scope
+
+    assert in_scope(path, scope) is inside
+    assert _in_scope(path, scope) is inside, "an uncommitted edit there counts for a scan of that scope"
 
 
 @pytest.mark.parametrize("fusion", [False, True])
@@ -324,6 +372,10 @@ class _Index:
         ("file_pattern", "/home/me/p/a/*.py", "a/*.py"),
         ("file_pattern", "/home/me/p/none/*.py", "none/*.py"),
         ("file_pattern", "/home/me/p", "/home/me/p"),
+        ("file_pattern", "/home/me/p/b.py", "/home/me/p/b.py"),
+        ("scope", "/home/me/p/b.py", "/home/me/p/b.py"),
+        ("scope", "/home/me/p/a", "a"),
+        ("path_prefix", "a//", "a/"),
         ("new_file", "./new/e.py", "new/e.py"),
         ("new_file", "new\\e.py", "new/e.py"),
         ("new_file", "../e.py", "../e.py"),
@@ -454,3 +506,25 @@ def test_a_missing_file_keeps_what_the_refresh_said(tmp_path, monkeypatch):
         done = asyncio.run(server.call_tool(tool, {"repo": repo, "format": "json", "file_path": "nope.py"}))
         got = json.loads((done if isinstance(done, list) else done.content)[0].text)
         assert "error" in got and got["index_refresh"]["reason"] == "busy", got
+
+
+def test_what_ran_in_a_file_the_index_does_not_hold_is_still_told(project, ask, monkeypatch):
+    import importlib
+    import sqlite3
+
+    tool = importlib.import_module("jcodemunch_mcp.tools.get_runtime_coverage")
+    repo, store, _root = project
+    from jcodemunch_mcp.storage import IndexStore
+
+    db = IndexStore(base_path=store)._sqlite._db_path(*repo.split("/", 1))
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO runtime_unmapped (file_path, line_no, function_name, source, count, last_seen) "
+        "VALUES ('gone.py', 1, 'f', 'otel', 3, '2026-01-01')"
+    )
+    conn.commit()
+    conn.close()
+    assert tool.get_runtime_coverage(repo, file_path="gone.py", storage_path=store)["unmapped_runtime"]
+    monkeypatch.setattr(tool, "withheld_file_info", lambda index, path: {"reason": "too_large"})
+    got = tool.get_runtime_coverage(repo, file_path="big.py", storage_path=store)
+    assert "error" in got and got["withheld"] == {"reason": "too_large"}
