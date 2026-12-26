@@ -37,21 +37,18 @@ def _bytes_of(path: Path, room: int) -> Optional[bytes]:
     """The bytes of *path*, or None when it is over *room* or cannot be read.
 
     Raises FileNotFoundError when it is gone.
-
-    NUL bytes are dropped, which leaves the ASCII names of a UTF-16 file readable.
     """
     try:
         with open(path, "rb") as fh:
             # Asked first: `read(limit)` sets the whole limit aside for each file.
             if os.fstat(fh.fileno()).st_size > room:
                 return None
-            raw = fh.read()
+            return fh.read()
     except FileNotFoundError:
         raise
     except OSError:
         logger.debug("left-out file %s could not be read", path, exc_info=True)
         return None
-    return raw.replace(b"\0", b"") if b"\0" in raw else raw
 
 
 def _line_of(raw: bytes, word: str) -> Optional[int]:
@@ -154,6 +151,8 @@ def named_in_left_out_files(index, names: Iterable[str]) -> Optional[dict]:
             not_read.append(rel)
             continue
         room -= len(raw)
+        # Without its NUL bytes the ASCII names of a UTF-16 file are readable.
+        raw = raw.replace(b"\0", b"")
         for name, word in words:
             line = _line_of(raw, word)
             if line is not None:

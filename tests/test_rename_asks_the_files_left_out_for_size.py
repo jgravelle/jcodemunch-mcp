@@ -179,10 +179,11 @@ def test_a_file_that_is_a_folder_now_cannot_be_read_and_is_undecided(tmp_path):
     assert why["reason"] == UNREAD and why["not_read"] == ["a.py"]
 
 
-def test_the_files_of_one_call_share_one_limit(tmp_path, monkeypatch):
+@pytest.mark.parametrize("body", [b"helperX " * 12 + b"1234", b"\0" * 100], ids=["text", "zeros"])
+def test_the_files_of_one_call_share_one_limit(tmp_path, monkeypatch, body):
     monkeypatch.setattr(_left_out, "SEARCH_MAX_BYTES", 250)
     for n in "abc":
-        (tmp_path / f"{n}.py").write_bytes(b"helperX " * 12 + b"\0" * 4)
+        (tmp_path / f"{n}.py").write_bytes(body)
     why = _left_out.named_in_left_out_files(_index(tmp_path, **_listed("a.py", "b.py", "c.py")), ["helper"])
     assert why["reason"] == UNREAD and why["not_read"] == ["c.py"]
 
