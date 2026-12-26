@@ -139,9 +139,10 @@ def check_rename_safe(
 
     # A file that takes the name through a re-export, or from its own Go
     # package, imports nothing from sym_file and was never opened.
-    from .plan_refactoring import files_that_meet, takes_the_name  # noqa: PLC0415
+    from .plan_refactoring import FileReader, files_that_meet, takes_the_name  # noqa: PLC0415
 
-    met, unfollowed = files_that_meet(index, store, owner, name, sym)
+    read = FileReader(index, store, owner, name)
+    met, unfollowed = files_that_meet(index, read, sym)
     further = met - files_to_check
     files_to_check |= further
     if unresolvable is None:
@@ -158,7 +159,7 @@ def check_rename_safe(
     for f in files_to_check:
         for s in name_by_file.get(f, []):
             if s.get("name", "").lower() == new_name_lower and s["id"] != sym["id"]:
-                if f in further and not takes_the_name(s, new_name):
+                if f in further and not takes_the_name(s, new_name, sym, read):
                     continue
                 conflicts.append({
                     "file": f,
@@ -173,7 +174,7 @@ def check_rename_safe(
         # `compute = 7`): read the files for it before answering safe.
         from .plan_refactoring import name_in_use  # noqa: PLC0415
 
-        unresolvable = name_in_use(index, store, owner, name, files_to_check, new_name, sym)
+        unresolvable = name_in_use(index, store, owner, name, files_to_check, new_name, sym, read)
 
     timing_ms = round((time.monotonic() - t0) * 1000, 1)
     safe = False if conflicts else (None if unresolvable else True)

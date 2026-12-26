@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from bisect import bisect_right
 from collections import deque
 from typing import Callable, NamedTuple, Optional
 
@@ -33,9 +34,18 @@ from ..word_rule import word_left, word_pattern, word_right
 _FOLLOWED = frozenset({"python", "javascript", "typescript", "tsx", "jsx"})
 
 #: Text that hands names out in a way the import records do not hold.
-_PY_HIDDEN = re.compile(r"^def\s+__getattr__\s*\(|^globals\(\)|^\s*import_module\(|setattr\(", re.M)
+_PY_HIDDEN = re.compile(r"^def\s+__getattr__\s*\(|^globals\(\)|^[ \t]*import_module\(|setattr\(", re.M)
 #: A default or whole-object export: the importer picks the name.
 _JS_ANY_NAME = re.compile(r"\bexport\s+default\b|\bmodule\.exports\s*=|\bas\s+default\b")
+#: What holds a whole module under a name, and a word every such line has.
+#: ⚠ Every pattern here reads files of a project nobody vouches for: each starts
+#: at the start of a word or a line, and none looks ahead without a bound.
+_JS_HOLDS = (
+    ("from", re.compile(r"""\*\s*as\s+([\w$]+)\s+from\s*['"]([^'"\n]+)['"]""")),
+    ("from", re.compile(r"""\bimport\s+([\w$]+)\s*(?:,[^;'"]{0,2000})?from\s*['"]([^'"\n]+)['"]""")),
+    ("require", re.compile(r"""(?<![\w$])([\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]+)['"]\s*\)""")),
+    ("import(", re.compile(r"""(?<![\w$])([\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]+)['"]\s*\)""")),
+)
 _GO_PACKAGE = re.compile(r"^package[ \t]+(\w+)", re.M)
 
 UNFOLLOWED = "reexport_not_followed"
@@ -51,6 +61,9 @@ class Reach(NamedTuple):
 
 def rename_reach(index, sym: dict, read: Callable[[str], Optional[str]]) -> Reach:
     """The files a rename of top-level *sym* (or of the class that holds it) meets."""
+    parent = index.get_symbol(sym["parent"]) if sym.get("parent") else None
+    if parent is not None and parent.get("kind") in ("function", "method"):
+        return Reach([], None)  # written inside a function: no other file can name it
     owner = _top_level(index, sym)
     language = sym.get("language") or _languages(index).get(sym.get("file"))
     if language not in _FOLLOWED or not getattr(index, "imports", None):
@@ -86,6 +99,7 @@ class _Walk:
         self.imports = index.imports
         self._read = read
         self._texts: dict[str, Optional[str]] = {}
+        self._held_in: dict[str, dict[str, set[str]]] = {}
         #: Files with a definition of their own under the name.
         self.defined = {
             s.get("file") for s in index.symbols if s.get("name") == name and not s.get("parent")
@@ -208,14 +222,19 @@ class _Walk:
                 for m in re.finditer(rf"^[ \t]*import\b.*?(?<![\w.]){re.escape(spec)}(?![\w.])(?:\s+as\s+(\w+))?", body, re.M):
                     out.add(m.group(1) or spec)
         else:
-            quoted = rf"""['"]{re.escape(spec)}['"]"""
-            for pattern in (
-                rf"\*\s*as\s+([\w$]+)\s+from\s*{quoted}",
-                rf"([\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*{quoted}\s*\)",
-                rf"\bimport\s+([\w$]+)\s*(?:,[^;'\"]*)?from\s*{quoted}",
-            ):
-                out |= set(re.findall(pattern, body))
+            out |= self._held(src).get(spec, set())
         return out - {""}
+
+    def _held(self, src: str) -> dict[str, set[str]]:
+        """JS: specifier -> the names the file holds that whole module under."""
+        if src not in self._held_in:
+            body, held = self.text(src) or "", {}
+            for word, pattern in _JS_HOLDS:
+                if word in body:
+                    for m in pattern.finditer(body):
+                        held.setdefault(m.group(2), set()).add(m.group(1))
+            self._held_in[src] = held
+        return self._held_in[src]
 
     def _writes(self, body: Optional[str], holders: set[str], target: str) -> bool:
         """`ns.NAME`, or `ns.core.NAME` when the held module hands `core` out."""
@@ -237,11 +256,15 @@ class _Walk:
         return self._writes_after(body, taken, rf"(?:\s*\??\.\s*{every})*" if every else "")
 
     def _writes_after(self, body: str, holders: set[str], middle: str) -> bool:
+        if self.name not in body:
+            return False
         held = _any_of(holders)
         if re.search(rf"(?<!\.){held}{middle}\s*\??\.\s*{word_pattern(self.name)}", body):
             return True
         # `const { NAME } = ns`
-        return re.search(rf"\{{[^{{}}]*{word_pattern(self.name)}[^{{}}]*\}}\s*=\s*{held}", body) is not None
+        return any(
+            self.word.search(m.group(1)) for m in re.finditer(rf"\{{([^{{}}]*)\}}\s*=\s*{held}", body)
+        )
 
     def unfollowed(self) -> Optional[dict]:
         """The first file that takes the name from one whose supply of it is unknown."""
@@ -305,17 +328,138 @@ def _any_of(names) -> str:
 
 def _hands_over(body: str, holders, specifier: str) -> bool:
     """JS: does the file export everything the module (or a name holding it) has?"""
+    if "export" not in body:
+        return False
     one = rf"""require\s*\(\s*['"]{re.escape(specifier)}['"]\s*\)"""
     if holders:
         one += rf"|{_any_of(holders)}(?!\s*[.(])"
     return re.search(
         rf"module\.exports\s*=\s*(?:{one})(?!\s*\.)"
         rf"|\.\.\.\s*(?:{one})"
-        rf"|Object\.assign\(\s*(?:module\.)?exports\s*,[^;]*(?:{one})"
+        rf"|Object\.assign\(\s*(?:module\.)?exports\s*,[^;]{{0,2000}}(?:{one})"
         rf"|__exportStar\(\s*(?:{one})"
         rf"|\bexport\s+default\s+(?:{one})",
         body,
     ) is not None
+
+
+_RUBY_CLASS = re.compile(r"^[ \t]*class\s+([\w:]+)[ \t]*<[ \t]*([\w:]+)", re.M)
+_RUBY_MIXES = re.compile(r"^[ \t]*(?:([\w:]+)\.)?(?:send\s*\(?\s*:)?(?:include|extend|prepend)\b[ \t,(]*((?:::)?[A-Z][\w:]*(?:\s*,\s*(?:::)?[A-Z][\w:]*)*)", re.M)
+
+
+def ruby_class_spans(
+    index, sym: dict, read: Callable[[str], Optional[str]], sure: bool = False
+) -> dict[str, list[tuple[int, int]]]:
+    """Where a bare call can reach the Ruby method *sym*.
+
+    ``{file: [(first line, last line)]}`` of each class or module that defines
+    it, inherits from, mixes in or reopens the one that does, however many
+    steps away. An autoloading project writes no `require`, so no import record
+    holds this. A class with a method of that name itself is left out, and what
+    inherits from it too: its own is called there.
+
+    A class name is resolved as Ruby does it, from the innermost module out.
+    One that resolves to nothing stands for every class whose name ends in it;
+    with ``sure``, only when there is one such class.
+    """
+    parent = index.get_symbol(sym["parent"]) if sym.get("parent") else None
+    if parent is None:
+        return {}
+    languages = _languages(index)
+    held: dict[str, list[dict]] = {}
+    for s in index.symbols:
+        if languages.get(s.get("file")) == "ruby" and s.get("kind") not in ("method", "function", "constant") and s.get("line"):
+            held.setdefault(s["file"], []).append(s)
+    for classes in held.values():
+        classes.sort(key=lambda s: s["line"])
+    known = {_ruby_name(s) for classes in held.values() for s in classes}
+    by_id = {s["id"]: s for classes in held.values() for s in classes}
+    start = _ruby_name(parent)
+    own = {
+        _ruby_name(by_id[s["parent"]]) for s in index.symbols
+        if s.get("name") == sym.get("name") and s.get("parent") in by_id
+    } - {start}
+
+    def resolve(ref: str, inside: str) -> set[str]:
+        path = ref.strip(":").replace("::", ".")
+        if not ref.startswith("::"):
+            scope = inside
+            while scope:
+                if f"{scope}.{path}" in known:
+                    return {f"{scope}.{path}"}
+                scope = scope.rpartition(".")[0]
+        if path in known:
+            return {path}
+        ends = {k for k in known if k.endswith("." + path)}
+        return ends if len(ends) == 1 or not sure else set()
+
+    memo = getattr(read, "memo", {})
+    if "ruby" not in memo:
+        memo["ruby"] = _ruby_relations((f for f in index.source_files if languages.get(f) == "ruby"), read)
+    takes: dict[str, set[str]] = {}
+    for path, line, who, whose, mixed in memo["ruby"]:
+        here = _innermost(held.get(path, []), line)
+        inside = _ruby_name(here) if here else ""
+        takers = resolve(who, inside) if who else {inside} - {""}
+        # A superclass is looked up from outside the class that names it.
+        scope = inside if mixed else inside.rpartition(".")[0]
+        for given in resolve(whose, scope):
+            takes.setdefault(given, set()).update(takers)
+    related, queue = {start}, deque([start])
+    while queue:
+        for taker in takes.get(queue.popleft(), set()) - related - own:
+            related.add(taker)
+            queue.append(taker)
+    out: dict[str, list[tuple[int, int]]] = {}
+    for path, classes in held.items():
+        spans = [
+            part for s in classes if _ruby_name(s) in related for part in _without_nested(s, classes)
+        ]
+        if spans:
+            out[path] = spans
+    return out
+
+
+def _ruby_relations(files, read) -> list[tuple[str, int, str, str, bool]]:
+    """``(file, line, taker or "" for the class around it, given, mixed in?)``."""
+    out = []
+    for path in sorted(files):
+        body = read(path) or ""
+        for m in _RUBY_CLASS.finditer(body):
+            out.append((path, body.count("\n", 0, m.start(1)) + 1, "", m.group(2), False))
+        for m in _RUBY_MIXES.finditer(body):
+            line, who = body.count("\n", 0, m.start(2)) + 1, m.group(1) or ""
+            for ref in m.group(2).split(","):
+                out.append((path, line, "" if who == "self" else who, ref.strip(), True))
+    return out
+
+
+def _ruby_name(symbol: dict) -> str:
+    return (symbol.get("qualified_name") or symbol.get("name") or "").replace("::", ".")
+
+
+def _innermost(classes: list[dict], line: int) -> Optional[dict]:
+    around = [s for s in classes if s.get("line") and s["line"] <= line <= _end(s)]
+    return max(around, key=lambda s: (s["line"], -_end(s)), default=None)
+
+
+def _end(symbol: dict) -> int:
+    return symbol.get("end_line") or symbol["line"]
+
+
+def _without_nested(symbol: dict, classes: list[dict]) -> list[tuple[int, int]]:
+    """The class's lines, less those of the classes written inside it.
+
+    ``classes``: every class of the file, in line order.
+    """
+    at, last, out = symbol["line"], _end(symbol), []
+    for s in classes[bisect_right(classes, at, key=lambda s: s["line"]):]:
+        if s["line"] > last:
+            break
+        if _end(s) < last and s["line"] >= at:
+            out.append((at, s["line"] - 1))
+            at = _end(s) + 1
+    return [(lo, hi) for lo, hi in (*out, (at, last)) if lo <= hi]
 
 
 def go_package_files(index, sym_file: str, read: Callable[[str], Optional[str]]) -> list[str]:

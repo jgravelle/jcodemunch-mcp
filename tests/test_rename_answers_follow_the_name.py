@@ -139,6 +139,29 @@ def test_a_module_held_by_name_carries_the_name(ask):
         assert "app.py" in got.edited, (init, use, got.edited)
 
 
+def test_a_name_beside_a_qualified_use_is_no_clash(ask):
+    chain = {"a/b/index.js": "export { helper } from './c.js';\n", "a/b/c.js": JS}
+    app = "import * as b from './b/index.js';\n\nexport function compute() { return b.helper(); }\n"
+    got = ask({**chain, "a/app.js": app})
+    # The plan counts every name in an importer two hops away, and did before.
+    assert got.safe is True, got.check
+    assert "a/app.js" in got.edited
+    star = "export * from './b/index.js';\n\nexport function compute() { return 1; }\n"
+    got = ask({**chain, "a/b/index.js": "export * from './c.js';\n", "a/app.js": star,
+               "main.js": "import { helper } from './a/app.js';\n\nhelper();\n"})
+    assert got.safe is False and got.plan_safe is False, got.check
+
+
+def test_a_function_inside_a_method_is_met_nowhere_else(ask):
+    got = ask({
+        "pkg/__init__.py": "from .sub import A\n",
+        "pkg/sub/__init__.py": "from .core import A\n",
+        "pkg/sub/core.py": "class A:\n    def run(self):\n        def helper():\n            return 1\n        return helper()\n",
+        "app.py": "from pkg import A\n\n\ndef compute():\n    return A().run()\n",
+    })
+    assert got.safe is True and got.edited == {"pkg/sub/core.py"}, got.check
+
+
 def test_a_javascript_namespace_carries_the_name(ask):
     got = ask({
         "a/index.js": "export * as ns from './b/index.js';\n",
@@ -280,6 +303,101 @@ def test_a_ruby_name_the_call_does_not_meet_stays_safe(ask, run):
     assert got.safe is True and got.plan_safe is True, got.check
 
 
+M = "module M\n  def helper\n    1\n  end\nend\n"
+CLASH = "  def run\n    compute = 5\n    helper + compute\n  end\n"
+FREE = "  def run\n    helper\n    self.helper\n    helper(1)\n  end\n"
+TAKERS = {
+    "include": {"b.rb": "class B\n  include M\n\n{run}end\n"},
+    "extend, two at once": {"b.rb": "class B\n  extend Other, M\n\n{run}end\n"},
+    "prepend with brackets": {"b.rb": "class B\n  prepend(M)\n\n{run}end\n"},
+    "a full name": {"b.rb": "class B\n  include ::M\n\n{run}end\n"},
+    "beside it in the same module": {
+        "m.rb": f"module Deep\n{M}end\n", "b.rb": "module Deep\n  class B\n    include M\n{run}  end\nend\n"},
+    "from outside": {"b.rb": "class B\n{run}end\n", "c.rb": "B.include M\n"},
+    "sent": {"b.rb": "class B\n{run}end\n", "c.rb": "B.send(:include, M)\n"},
+    "a subclass of a taker": {"c.rb": "class C\n  include M\nend\n", "b.rb": "class B < C\n{run}end\n"},
+    "opened again": {"b.rb": "module M\n{run}end\n"},
+}
+
+
+@pytest.mark.parametrize("how", TAKERS)
+def test_a_ruby_method_is_met_in_every_class_that_has_it(ask, how):
+    for run, safe in ((CLASH, None), (FREE, True)):
+        got = ask({"m.rb": M, **{f: t.replace("{run}", run) for f, t in TAKERS[how].items()}})
+        assert (got.safe, got.plan_safe) == (safe, safe), (run, got.check)
+        assert got.edited == {"m.rb", "b.rb"}, (run, got.edited)
+        if safe is None:
+            assert (got.why, got.check["unresolvable"]["file"]) == ("name_in_use", "b.rb")
+    text = FREE
+    for block in next(e["blocks"] for e in got.plan["edits"] if e["file"] == "b.rb"):
+        old, new = (block[k].replace("\r\n", "\n") for k in ("old_text", "new_text"))
+        assert old in text, (block, text)
+        text = text.replace(old, new, 1)
+    assert text == FREE.replace("helper", "compute")
+
+
+@pytest.mark.parametrize("b", [
+    "class B\n{run}end\n",
+    "class B\n  include Other\n\n{run}end\n",
+    "class B\n  include M\n\n  def helper\n    2\n  end\n\n{run}end\n",
+    "class C\n  include M\nend\n\nclass B\n{run}end\n",
+    "module X\n  module M\n  end\n\n  class B\n    include M\n{run}  end\nend\n",
+    "class C\n  include M\n\n  def helper\n    2\n  end\nend\n\nclass B < C\n{run}end\n",
+    "class C\n  include M\n\n  class B\n{run}  end\nend\n",
+], ids=["no relation", "another module", "a method of its own", "the class beside it", "a nearer module of that name",
+        "the parent's own", "a class inside the taker"])
+def test_a_ruby_class_without_the_method_is_not_asked(ask, b):
+    got = ask({"m.rb": M, "b.rb": b.replace("{run}", CLASH)}, "m.rb::M.helper#method")
+    assert got.safe is True and got.plan_safe is True, got.check
+    assert got.edited == {"m.rb"}
+
+
+def test_a_ruby_call_on_something_else_is_not_edited(ask):
+    b = "class B\n  include M\n\n  def run(x)\n    x.helper\n    helper?\n    self.helper?\n    helper\n  end\nend\n"
+    got = ask({"m.rb": M, "b.rb": b}, "m.rb::M.helper#method")
+    blocks = next(e["blocks"] for e in got.plan["edits"] if e["file"] == "b.rb")
+    assert len(blocks) == 1 and blocks[0]["new_text"].splitlines()[-1].strip() in ("compute", "end"), blocks
+
+
+def test_a_subclass_in_the_same_file_is_asked_too(ask):
+    got = ask({"a.rb": f"class A\n  def helper\n    1\n  end\nend\n\nclass B < A\n{CLASH}end\n"})
+    assert (got.safe, got.why, got.plan_safe) == (None, "name_in_use", None)
+
+
+def test_a_go_method_used_in_another_file_is_named_not_edited(ask):
+    files = {"a.go": "package main\n\ntype T struct{}\n\nfunc (t T) Order() {}\n",
+             "b.go": "package main\n\nfunc f(t T, o Other) {\n\tt.Order()\n\to.Order()\n}\n",
+             "c.go": "package main\n\nfunc g() {}\n"}
+    got = _go(ask, files, "Rank", "a.go::T.Order#method")
+    assert got.edited == {"a.go"}
+    named = [w for w in got.plan["warnings"] if w["reason"] == "method_uses_not_followed"]
+    assert [(w["files"], w["files_total"]) for w in named] == [(["b.go"], 1)]
+
+
+def test_each_go_file_keeps_its_own_init(ask):
+    init = "package main\n\nfunc init() {}\n"
+    assert _go(ask, {"a.go": init, "b.go": init}, "setup", "a.go::init#function").edited == {"a.go"}
+
+
+# ── The signature plan lists calls from the same files ─────────────────────
+
+@pytest.mark.parametrize("files, signature, wanted", [
+    ({**CHAINS["py four"][0], "app.py": PY_APP.format(taken="")}, "helper(a)", {"app.py"}),
+    ({"go.mod": "module m\n", "a.go": "package main\n\nfunc helper() {}\n",
+      "b.go": 'package main\n\nimport "m/cfg"\n\nfunc main() {\n\tcfg.helper()\n\thelper()\n}\n'},
+     "func helper(a int)", {"b.go"}),
+    ({"m.rb": M, "b.rb": "class B\n  include M\n\n  def run\n    helper(1)\n  end\nend\n"}, "helper(a)", {"b.rb"}),
+], ids=["re-exports", "go package", "ruby module"])
+def test_a_signature_plan_lists_the_calls_no_import_leads_to(tmp_path, files, signature, wanted):
+    root, store = tmp_path / "p", str(tmp_path / "s")
+    for name, body in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(body, encoding="utf-8")
+    repo = index_folder(str(root), use_ai_summaries=False, storage_path=store)["repo"]
+    plan = plan_refactoring(repo, "helper", "signature", new_signature=signature, storage_path=store)
+    assert [c["file"] for c in plan["call_sites"]] == sorted(wanted), plan
+
+
 # ── Speed, with the answers unchanged ──────────────────────────────────────
 
 def _by_children(node):
@@ -309,6 +427,50 @@ def test_the_field_of_a_node_is_what_a_walk_over_its_siblings_says(language, tex
         assert _name_nodes._field_of(node) == _by_children(node), (node.type, node.text)
         asked += 1
     assert asked > 20
+
+
+N = 60_000
+HOSTILE = {
+    "one long word": ("js", "a" * 5 * N + "\nrequire import("),
+    "imports with no end": ("js", "import a, " * N + "from"),
+    "names with no end": ("js", "import * as ns from './c.js';\n{" + "helper, " * N + "ns.helper"),
+    "assigns with no end": ("js", "Object.assign(exports, " * N),
+    "blank lines": ("py", "from core import *\n" + "\n" * 5 * N + "helper"),
+    "blank lines in go": ("go", "package main\n" + "\n" * 5 * N + "func main() { helper(); compute.X() }\n"),
+    "ruby mix-ins": ("rb", "class B\n" + "  include M\n" * (N // 4) + "end\n"),
+    "ruby classes": ("rb", "class B < M\nend\n" * (N // 20)),
+}
+
+
+@pytest.mark.parametrize("shape", HOSTILE)
+def test_no_file_can_make_the_walk_slow(shape):
+    from types import SimpleNamespace
+
+    from jcodemunch_mcp.tools import _rename_reach as reach
+
+    ext, text = HOSTILE[shape]
+    language = {"js": "javascript", "py": "python", "go": "go", "rb": "ruby"}[ext]
+    home, other = f"c.{ext}" if ext == "js" else f"core.{ext}", f"b.{ext}"
+    files = {home: "package main\n", other: text}
+    cls = [{"id": "m", "name": "M", "kind": "class", "file": home, "line": 1, "end_line": 3}]
+    if ext == "rb":
+        cls += [{"id": str(n), "name": "B", "kind": "class", "file": other, "line": n, "end_line": n + 1}
+                for n in range(1, text.count("class B") * 2, 2)]
+    sym = {"id": "h", "name": "helper", "kind": "function", "file": home, "language": language}
+    if ext == "rb":
+        sym.update(kind="method", parent="m")
+    specifier = "./c.js" if ext == "js" else "core"
+    index = SimpleNamespace(
+        source_files=list(files), file_languages=dict.fromkeys(files, language), symbols=[sym, *cls],
+        imports={other: [{"specifier": specifier, "names": []}]}, alias_map={}, psr4_map=None,
+        get_symbol={s["id"]: s for s in (sym, *cls)}.get,
+    )
+    began = time.perf_counter()
+    reach.rename_reach(index, sym, files.get)
+    reach.ruby_class_spans(index, sym, files.get)
+    if ext == "go":
+        _name_nodes.go_package_use(text, "compute")
+    assert time.perf_counter() - began < 5
 
 
 def test_a_long_list_of_one_name_is_not_quadratic():

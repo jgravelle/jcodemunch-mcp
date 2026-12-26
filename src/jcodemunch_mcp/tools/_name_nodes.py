@@ -76,6 +76,8 @@ class Occurrence(NamedTuple):
     #: parameter), ``call`` where nothing does, so the bare word is a method call.
     #: None for anything that is not a plain word (`:count`).
     ruby: Optional[str] = None
+    #: MEMBER only: read on `self` (`this`), so it is this class's own.
+    on_self: bool = False
     #: False when no node could be read: no tree, or an ERROR node.
     certain: bool = True
 
@@ -107,7 +109,7 @@ def occurrences(text: str, language: str, name: str) -> list[Occurrence]:
         for (i, _node), found in zip(bare, _python_scopes([node for _i, node in bare])):
             out[i] = out[i]._replace(module_name=found[0], binds_module=found[1])
     if language == "ruby":
-        for (i, _node), found in zip(bare, _ruby_roles([node for _i, node in bare])):
+        for (i, _node), found in zip(bare, _ruby_roles([node for _i, node in bare], name)):
             out[i] = out[i]._replace(ruby=found)
     return out
 
@@ -184,7 +186,10 @@ def _classify(root, lo: int, hi: int, language: str, line: int) -> Optional[Occu
         return Occurrence(line, MEMBER, owner=_enclosing_class(node, language))
     receiver = _receiver(node, field, language)
     if receiver is not None:
-        return Occurrence(line, MEMBER, owner=_receiver_owner(node, receiver, language))
+        return Occurrence(
+            line, MEMBER, owner=_receiver_owner(node, receiver, language),
+            on_self=_text(receiver) in _SELF_WORDS and (node.start_byte, node.end_byte) == (lo, hi),
+        )
     if kind in ("property_identifier", "private_property_identifier", "field_identifier"):
         # A field or method name where it is declared, or a key.
         return Occurrence(line, MEMBER, owner=_enclosing_class(node, language))
@@ -244,7 +249,7 @@ def go_package_use(text: str, name: str) -> Optional[int]:
     root = _parse(text, "go")
     if root is None or not re.search(word_pattern(name) + r"\s*\.", text):
         return None
-    if not re.search(r"^\s*import\b", text, re.M):
+    if not re.search(r"^[ \t]*import\b", text, re.M):
         return None
     raw = text.encode("utf-8", "replace")
     nodes = []
@@ -446,12 +451,12 @@ _RUBY_BINDERS = frozenset({
 })
 
 
-def _ruby_roles(nodes: list) -> list[Optional[str]]:
+def _ruby_roles(nodes: list, name: str) -> list[Optional[str]]:
     """``local``, ``call`` or None for each bare occurrence of ONE name.
 
     Ruby reads a bare word as the local when the method assigned it earlier and
     as a method call otherwise. The order is not asked: a word that is a local
-    anywhere in the method is `local` there.
+    anywhere in the method is `local` there. `name?` is another method's name.
     """
     placed = []
     bound = set()
@@ -470,7 +475,7 @@ def _ruby_roles(nodes: list) -> list[Optional[str]]:
         ):
             bound.add(key)
     return [
-        None if node.type != "identifier" else "local" if key in bound else "call"
+        None if node.type != "identifier" or _text(node) != name else "local" if key in bound else "call"
         for node, key in placed
     ]
 
