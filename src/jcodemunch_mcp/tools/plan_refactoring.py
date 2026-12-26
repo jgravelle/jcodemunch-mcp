@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import logging
 import re
+from bisect import bisect_left, bisect_right
+from heapq import heappop, heappush
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
@@ -28,7 +30,10 @@ from ..storage import record_savings
 from ..parser.symbols import MEMBER_KINDS
 from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ._corpus_adequacy import NO_STORED_TEXT, partial_index, text_blockers
+from ._left_out import named_in_left_out_files
 from ._identifier_rules import check_identifier
+from ._rename_reach import go_dot_importers, go_package_files, rename_reach, uses_of
+from ._ruby_reach import NOWHERE, RubyReach, full_name, inside, merged, ruby_reach
 
 logger = logging.getLogger(__name__)
 
@@ -881,6 +886,64 @@ def _find_affected_files(index, store, owner, name, sym_file, sym_name, depth):
         if content and _name_in_content(content, sym_name):
             confirmed.append(imp_file)
     return confirmed, unresolvable
+
+
+def files_that_meet(index, read, sym) -> tuple[frozenset, Optional[dict]]:
+    """``(files, unfollowed)``: what a rename of *sym* itself meets.
+
+    ``files``: every file that takes the name through imports, whatever the hop
+    count, and the rest of a Go package. ``unfollowed``: why an empty answer is
+    not "no other file". A member is met through its object, never by its bare
+    name, so neither applies to one.
+    """
+    if sym.get("kind") in MEMBER_KINDS:
+        return frozenset(), None
+    reach = _reach(index, sym, read)
+    return frozenset(reach.files) | set(go_package_files(index, sym["file"], read)), reach.unfollowed
+
+
+class FileReader:
+    """The stored text of each file, read once however often a call asks for it."""
+
+    def __init__(self, index, store, owner: str, name: str):
+        self._index = index
+        self._where = (store, owner, name)
+        self._texts: dict[str, Optional[str]] = {}
+        #: What was worked out from the texts, for the steps of one call to share.
+        self.memo: dict = {}
+
+    def __call__(self, path: str) -> Optional[str]:
+        if path not in self._texts:
+            content, error = _get_file_content_safe(*self._where, path, self._index)
+            self._texts[path] = None if error else content
+        return self._texts[path]
+
+
+def _reach(index, sym: dict, read: FileReader):
+    if ("reach", sym["id"]) not in read.memo:
+        read.memo["reach", sym["id"]] = rename_reach(index, sym, read)
+    return read.memo["reach", sym["id"]]
+
+
+def takes_the_name(symbol: dict, new_name: str, sym: dict, read: FileReader) -> bool:
+    """Does *symbol*, in a file no direct import leads to, clash with *sym* called *new_name*?
+
+    Only a top-level name does, and case counts: a method `Len` is no clash for
+    a function `Len`, nor is `Order` for `order`. Nor does one in a file that
+    writes the old name only behind a module (`core.helper`). A file that never
+    writes it (`export * from`) hands it on bare.
+    """
+    if symbol.get("name") != new_name or symbol.get("parent") or symbol.get("kind") in MEMBER_KINDS:
+        return False
+    fpath = symbol["file"]
+    if fpath.endswith(".go"):
+        return True  # one package, one set of names
+    if ("bare", fpath) not in read.memo:
+        from ._name_nodes import BARE, occurrences  # noqa: PLC0415
+
+        old = occurrences(read(fpath) or "", symbol.get("language") or "", sym["name"])
+        read.memo["bare", fpath] = not old or any(occ.kind == BARE or not occ.certain for occ in old)
+    return read.memo["bare", fpath]
 
 
 def _apply_word_replacement(text: str, old_name: str, new_name: str) -> str:
@@ -1908,6 +1971,12 @@ def _count_symbol_occurrences(content: str, symbol_name: str) -> int:
     return len(pattern.findall(content))
 
 
+def _is_repeated(content: str, text: str) -> bool:
+    """``content.count(text) > 1``, without reading on once a second one is found."""
+    first = content.find(text)
+    return first >= 0 and content.find(text, first + max(len(text), 1)) >= 0
+
+
 def _ensure_unique_context_smart(
     content: str, 
     lines: list[str], 
@@ -1915,9 +1984,15 @@ def _ensure_unique_context_smart(
     old_text: str, 
     new_text: str,
     symbol_name: str,
-    new_name: str
+    new_name: str,
+    new_line: Optional[str] = None,
+    symbol_count: Optional[int] = None,
 ) -> Tuple[str, str]:
     """Expand old_text/new_text only when necessary for uniqueness.
+
+    ``new_line``: the match line as it is to be; every match on it replaced
+    when None. ``symbol_count``: how often the name is in the file, when the
+    caller counted.
     
     Fix C: This is smarter than the original - it tracks symbol occurrences.
     - If symbol name appears only once, no expansion needed (symbol is unique)
@@ -1926,19 +2001,20 @@ def _ensure_unique_context_smart(
     """
     # Fix C: If symbol name is unique in the file, no expansion needed
     # (even if the line text is duplicated, the edit will still work correctly)
-    symbol_count = _count_symbol_occurrences(content, symbol_name)
+    if symbol_count is None:
+        symbol_count = _count_symbol_occurrences(content, symbol_name)
     if symbol_count <= 1:
         return old_text, new_text
     
     # If old_text is already unique, no expansion needed
-    if content.count(old_text) == 1:
+    if not _is_repeated(content, old_text):
         return old_text, new_text
     
     # Need to expand - do it smartly by including context that makes it unique
     line_sep = _detect_line_sep(content)
     above, below = 0, 0
     max_expand = 5
-    while content.count(old_text) > 1 and (above + below) < max_expand:
+    while _is_repeated(content, old_text) and (above + below) < max_expand:
         # Fix 4: Prefer direction with more available content to avoid wasting budget
         above_room = match_line_idx - above - 1
         below_room = len(lines) - (match_line_idx + below + 1)
@@ -1959,7 +2035,10 @@ def _ensure_unique_context_smart(
         new_lines = list(expanded_lines)
         # The original match line is at index `above` within the expanded slice
         # Apply word replacement to the line containing the symbol
-        new_lines[above] = _apply_word_replacement(expanded_lines[above], symbol_name, new_name)
+        new_lines[above] = (
+            new_line if new_line is not None
+            else _apply_word_replacement(expanded_lines[above], symbol_name, new_name)
+        )
         new_text = line_sep.join(new_lines)
 
     return old_text, new_text
@@ -2097,15 +2176,18 @@ def _check_symbol_in_template_interp(content: str, symbol_name: str) -> bool:
 # Fix F: Safe file content retrieval with error detection
 # ---------------------------------------------------------------------------
 
-def _get_file_content_safe(store, owner: str, name: str, fpath: str) -> Tuple[str, Optional[str]]:
+def _get_file_content_safe(store, owner: str, name: str, fpath: str, index=None) -> Tuple[str, Optional[str]]:
     """Get file content with error detection.
     
     Fix F: Returns (content, error) tuple:
     - (content, None) if file was read successfully (content may be empty string)
     - ("", error_message) if file could not be read
+
+    ``index``: the loaded index, or the store opens its database to ask whether
+    it holds the file, once for every file.
     """
     try:
-        content = store.get_file_content(owner, name, fpath)
+        content = store.get_file_content(owner, name, fpath, *([index] if index is not None else []))
         if content is None:
             return "", f"File not found or not indexed: {fpath}"
         return content, None
@@ -2123,10 +2205,17 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
     sym_file = sym["file"]
 
     # Collision check
-    collision = _check_collision(index, new_name, sym_file, store, owner, name, depth, sym)
+    read = FileReader(index, store, owner, name)
+    collision = _check_collision(index, new_name, sym_file, store, owner, name, depth, sym, read)
+    left_out = named_in_left_out_files(index, (sym_name, new_name)) if new_name != sym_name else None
+    if left_out and collision["safe"] is True:
+        collision = {"safe": None, "conflicts": [], "unresolvable": left_out}
 
     # Find affected files (importers that reference the name)
     affected, unresolvable = _find_affected_files(index, store, owner, name, sym_file, sym_name, depth)
+
+    only, unsure, unfollowed = _add_files_that_meet(index, read, sym, affected)
+    unresolvable = unresolvable or unfollowed
 
     # Always include the definition file
     all_files = [sym_file] + [f for f in affected if f != sym_file]
@@ -2141,12 +2230,16 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
         if not content:
             continue
         lang = index.file_languages.get(fpath, "python")
-        blocks = _generate_rename_blocks(content, sym_name, new_name, lang)
+        blocks = _generate_rename_blocks(content, sym_name, new_name, lang, only.get(fpath))
         if blocks:
             edits.append({"file": fpath, "blocks": blocks})
 
-    warnings = _scan_non_code_files(store, owner, name, index, sym_name)
-    
+    # Only the old name in a file left out makes the list of edits short.
+    unresolvable = unresolvable or (named_in_left_out_files(index, (sym_name,)) if left_out else None)
+    warnings = unsure + _scan_non_code_files(store, owner, name, index, sym_name)
+    if left_out:
+        warnings.append(left_out)
+
     # Fix F: Combine all warnings
     all_warnings = warnings + file_read_warnings
 
@@ -2166,29 +2259,218 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
     return result
 
 
-def _generate_rename_blocks(content, old_name, new_name, language):
-    """Generate {old_text, new_text, category} blocks for all matches in a file."""
+def _add_files_that_meet(index, read, sym, affected: list) -> tuple[dict, list, Optional[dict]]:
+    """Add to *affected* the files that use *sym* and that no importer walk found.
+
+    A re-export chain is followed to its end whatever ``depth`` is: a file left
+    out of the plan is a broken use with no word about it. Returns ``(only,
+    warnings, unfollowed)``: for each file added, the places in it to edit; the
+    uses that may be this symbol's and were left alone; and why the list of
+    files may be short.
+    """
+    reach = _reach(index, sym, read)
+    languages = getattr(index, "file_languages", None) or {}
+    seen = {sym["file"], *affected}
+    only: dict[str, dict[int, str]] = {}
+    unsure: dict[str, int] = {f: line for f, line in reach.beside.items() if f not in seen}
+    for fpath in reach.files:
+        content = read(fpath)
+        if fpath in seen or (content is not None and not _name_in_content(content, sym["name"])):
+            continue
+        if content is None:
+            affected.append(fpath)  # the plan says it could not be read
+            continue
+        only[fpath], lines = uses_of(
+            reach.how[fpath], content, languages.get(fpath, ""), sym["name"], sym.get("kind") in MEMBER_KINDS
+        )
+        if lines:
+            unsure[fpath] = lines[0]
+    warnings = []
+    for uses in (_ruby_uses, _go_uses):
+        places, maybe, warned = uses(index, sym, read, seen)
+        only.update(places)
+        unsure.update(maybe)
+        warnings += warned
+    affected.extend(f for f, places in only.items() if places and f not in affected)
+    if unsure:
+        warnings.insert(0, _places_warning(
+            "uses_not_certain", unsure,
+            f"{sym['name']!r} is written here and it may be this symbol or something else of the name, "
+            "so these are not in the plan. Read each one.",
+        ))
+    return {f: places for f, places in only.items() if places}, warnings, reach.unfollowed
+
+
+#: How many places a warning names; ``files_total`` counts every file.
+_WARNED_FILES = 20
+
+
+def _places_warning(reason: str, first_lines: dict[str, int], note: str) -> dict:
+    return {
+        "reason": reason,
+        "places": [f"{f}:{line}" for f, line in sorted(first_lines.items())[:_WARNED_FILES]],
+        "files_total": len(first_lines),
+        "note": note + " One line of each file is given.",
+    }
+
+
+#: What a Ruby call without a receiver can name: a function, a method, an `attr_reader`.
+_RUBY_CALLED_KINDS = (MEMBER_KINDS - {"field"}) | {"function"}
+
+
+def _ruby(index, sym, read) -> RubyReach:
+    """Where the method is met with no receiver; nowhere for what is not a Ruby method."""
+    language = sym.get("language") or (getattr(index, "file_languages", None) or {}).get(sym.get("file"))
+    if language != "ruby" or sym.get("kind") not in _RUBY_CALLED_KINDS:
+        return NOWHERE
+    return ruby_reach(index, sym, read)
+
+
+def _overridden(name: str) -> str:
+    return (
+        f"A class below defines {name!r} itself and keeps that name, so it no longer overrides this "
+        "method, and a `super` in it finds nothing. Rename it too, or read it first."
+    )
+
+
+def _ruby_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
+    """Ruby: the calls with no receiver, or on `self`, in the files no `require` leads to.
+
+    ``(places to edit, first unsure line, warnings)``.
+    """
+    from ._name_nodes import BARE, occurrences  # noqa: PLC0415
+
+    reach, name = _ruby(index, sym, read), sym["name"]
+    places: dict[str, dict[int, str]] = {}
+    unsure: dict[str, int] = {}
+    # A top-level method is every object's; a file with its own is not asked.
+    own = {s.get("file") for s in index.symbols if s.get("name") == name} if not sym.get("parent") else set()
+    for fpath in sorted((set(reach.maybe) | reach.loose) - set(seen) - own):
+        content = read(fpath) or ""
+        if name not in content:
+            continue
+        sure, maybe = reach.sure.get(fpath, {}), reach.maybe.get(fpath, [])
+        for occ in occurrences(content, "ruby", name, sources=True):
+            if occ.defines:
+                continue
+            if occ.unbound or (occ.certain and occ.ruby is None and occ.kind == BARE and occ.owner is None):
+                # Called before the local it shares a name with, or named by a
+                # symbol (`before_action :helper`).
+                if inside(occ.line, maybe):
+                    unsure.setdefault(fpath, occ.line)
+                continue
+            if not (occ.ruby == "call" or occ.on_self or not occ.certain):
+                continue
+            if occ.certain and not occ.maybe_key and occ.origin != "super" and inside(occ.line, sure.get(occ.side or "", [])):
+                places.setdefault(fpath, {})[occ.at] = ""
+            elif fpath in reach.loose or inside(occ.line, maybe):
+                unsure.setdefault(fpath, occ.line)
+    warnings = []
+    if reach.overriding:
+        first: dict[str, int] = {}
+        for s in reach.overriding:
+            first.setdefault(s["file"], s.get("line") or 0)
+        warnings.append(_places_warning(
+            "overridden_method", first, _overridden(name),
+        ))
+    return places, unsure, warnings
+
+
+def _go_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
+    """Go: the other files of the package that use the name.
+
+    ``(places to edit, first unsure line, warnings)``. They import nothing, so
+    no importer walk finds them. Only what syntax says is this symbol is
+    edited: `cfg.Order` is not the function `Order`, and `T{Order: 1}` names a
+    field when `T` is a struct. `init` is each file's own. A method, and a type
+    written as a member (`d.Base`, where `Base` is embedded), hang on what the
+    object is, which is not read.
+    """
+    from ._name_nodes import BARE, MEMBER, occurrences  # noqa: PLC0415
+
+    places: dict[str, dict[int, str]] = {}
+    unsure: dict[str, int] = {}
+    methods: dict[str, int] = {}
+    if sym["name"] == "init":
+        return places, unsure, []
+    member = sym.get("kind") in MEMBER_KINDS
+    is_type = sym.get("kind") in ("type", "class")
+    for fpath in go_package_files(index, sym["file"], read):
+        for occ in occurrences(read(fpath) or "", "go", sym["name"]):
+            if member:
+                if occ.kind == MEMBER or occ.maybe_key:
+                    methods.setdefault(fpath, occ.line)
+            elif occ.kind == BARE and occ.certain and not occ.maybe_key:
+                places.setdefault(fpath, {})[occ.at] = ""
+            elif occ.kind == BARE or is_type:
+                unsure.setdefault(fpath, occ.line)
+    for fpath in () if member else go_dot_importers(index, sym["file"], read):
+        for occ in occurrences(read(fpath) or "", "go", sym["name"]):
+            if occ.kind == BARE:
+                unsure.setdefault(fpath, occ.line)
+    warnings = [_places_warning(
+        "method_uses_not_followed", methods,
+        f"Other files of this Go package use a member called {sym['name']!r}. Which type each one "
+        "is called on was not read, so they are not in the plan. Check them.",
+    )] if methods else []
+    return places, unsure, warnings
+
+
+def _generate_rename_blocks(content, old_name, new_name, language, only=None):
+    """Generate {old_text, new_text, category} blocks for all matches in a file.
+
+    ``only``: the places to edit, as character offsets, each with the text to
+    put in front of the new name, and nothing else on their lines; every match
+    on every line when None.
+    """
     lines = content.splitlines()
     pattern = re.compile(word_pattern(old_name))
     blocks = []
+    here = _by_line(content, only) if only is not None else None
+    count = _count_symbol_occurrences(content, old_name)
 
     for i, line in enumerate(lines):
-        if not pattern.search(line):
+        if not pattern.search(line) or (here is not None and i not in here):
             continue
         category = _classify_line(line, old_name, language)
-        if category == "string":
+        if here is not None:
+            new_line = _replaced_at(line, here[i], old_name, new_name)
+            category = "usage" if category == "string" else category
+        elif category == "string":
             continue  # strings go to warnings, not edits
-
-        new_line = _apply_word_replacement(line, old_name, new_name)
+        else:
+            new_line = _apply_word_replacement(line, old_name, new_name)
         old_text = line.rstrip()
         new_text = new_line.rstrip()
 
         # Fix C: Use smart unique context that tracks symbol occurrences
-        old_text, new_text = _ensure_unique_context_smart(content, lines, i, old_text, new_text, old_name, new_name)
+        old_text, new_text = _ensure_unique_context_smart(
+            content, lines, i, old_text, new_text, old_name, new_name, new_line, count
+        )
 
         blocks.append({"old_text": old_text, "new_text": new_text, "category": category})
 
     return blocks
+
+
+def _by_line(content: str, places: dict[int, str]) -> dict[int, list[tuple[int, str]]]:
+    """``{index in splitlines(): [(offset in the line, text in front)]}`` of offsets in *content*."""
+    starts = [0]
+    for line in content.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    out: dict[int, list[tuple[int, str]]] = {}
+    for at in sorted(places):
+        i = bisect_right(starts, at) - 1
+        out.setdefault(i, []).append((at - starts[i], places[at]))
+    return out
+
+
+def _replaced_at(line: str, places: list[tuple[int, str]], old_name: str, new_name: str) -> str:
+    out, done = [], 0
+    for at, front in places:
+        out += [line[done:at], front, new_name]
+        done = at + len(old_name)
+    return "".join([*out, line[done:]])
 
 
 def _not_live(result: dict, live_tree: dict) -> None:
@@ -2228,7 +2510,9 @@ def _not_certified(result: dict, why: dict) -> None:
 NAME_IN_USE_LANGUAGES = frozenset({"python", "javascript", "typescript", "tsx", "ruby", "go", "rust"})
 
 
-def name_in_use(index, store, owner: str, name: str, files, new_name: str, sym: dict) -> Optional[dict]:
+def name_in_use(
+    index, store, owner: str, name: str, files, new_name: str, sym: dict, read: Optional[FileReader] = None
+) -> Optional[dict]:
     """The first place ``new_name`` could collide though no indexed symbol carries it.
 
     ⚠⚠ The collision checks compare ``new_name`` with indexed SYMBOLS, and a
@@ -2256,10 +2540,18 @@ def name_in_use(index, store, owner: str, name: str, files, new_name: str, sym: 
 
     A method, property or field meets it only as a member of its own class
     (``self``, ``this``, the class's name, Go's receiver, Ruby's ``@name``) or
-    as a name bound directly in the class body, in the defining file.
+    as a name bound directly in the class body, in the defining file. A Ruby
+    method is also met bare: `helper` with no receiver is a call, so a local or
+    a parameter called ``new_name`` beside it is what the renamed call would
+    read, and a bare ``new_name`` that no local explains is a call the renamed
+    method would answer. That is asked of every class that has the method by
+    inheritance or by a mixed-in module, in whichever file it is.
+
+    A Go name is also met by an import: `import "sort"` binds `sort` in its
+    file, and Go refuses a package-level `sort` in any file of the package.
     ``{"reason": "name_in_use", "file", "line", "text", "note"}`` or None.
     """
-    from ._name_nodes import occurrences, star_import  # noqa: PLC0415
+    from ._name_nodes import BARE, Occurrence, go_dot_import, go_package_use, occurrences, star_import  # noqa: PLC0415
 
     unparsed = _named_in_unparsed(index, store, owner, name, files, new_name)
     if unparsed is not None:
@@ -2275,19 +2567,44 @@ def name_in_use(index, store, owner: str, name: str, files, new_name: str, sym: 
     for s in index.symbols:
         if s.get("file") in files:
             by_file.setdefault(s["file"], []).append(s)
-    for fpath in sorted(files):
-        if member and fpath != sym.get("file"):
+    read = read or FileReader(index, store, owner, name)
+    twin = _member_of_the_new_name(index, sym, new_name, read)
+    if twin is not None:
+        return _in_use(new_name, twin["file"], twin.get("line") or 1, read(twin["file"]) or "", True)
+    ruby = _ruby(index, sym, read)
+    elsewhere = set(ruby.maybe) | ruby.loose
+    for s in index.symbols:
+        if s.get("file") in elsewhere and s["file"] not in files:
+            by_file.setdefault(s["file"], []).append(s)
+    for fpath in sorted(set(files) | elsewhere):
+        if member and fpath != sym.get("file") and fpath not in elsewhere:
             continue
-        content, err = _get_file_content_safe(store, owner, name, fpath)
-        if err or not content:
+        content = read(fpath)
+        if not content:
             continue
         lang = language if fpath == sym.get("file") else languages.get(fpath, "")
         found = occurrences(content, lang, new_name)
+        if lang == "go" and not member:
+            line = go_package_use(content, new_name)
+            if line is None and new_name[:1].isupper():
+                line = go_dot_import(content)
+            if line is not None:
+                found.append(Occurrence(line, BARE, certain=False))
         if not found:
             continue
         symbols = by_file.get(fpath, [])
-        if member:
-            hit = _member_hit(found, index, sym)
+        if member or fpath not in files:
+            here = fpath == sym.get("file")
+            hit = _member_hit(found, index, sym) if here else None
+            if hit is None and lang == "ruby":
+                old = occurrences(content, lang, sym.get("name") or "")
+                uses = _uses_of_old_name(old, sym, fpath)
+                spans = [sp for sp in map(_line_span, symbols) if sp]
+                hit = _ruby_hit(found, spans, uses, ruby.maybe.get(fpath, []), content)
+                if hit is None and fpath in ruby.loose and any(
+                    (occ.ruby == "call" and not occ.defines) or occ.on_self or not occ.certain for occ in old
+                ):
+                    hit = _ruby_hit(found, spans, uses, [(1, 1 << 60)], content)
         else:
             old = occurrences(content, lang, sym.get("name") or "")
             hit = _bare_hit(
@@ -2301,22 +2618,81 @@ def name_in_use(index, store, owner: str, name: str, files, new_name: str, sym: 
             )
         if hit is None:
             continue
-        note = (
-            f"{new_name!r} is already a name in {fpath} (line {hit.line}) where the renamed "
-            "symbol would meet it, though no indexed symbol is called that: a "
-            "variable, a parameter, an import alias or an attribute. Read that line first."
-        )
-        if not symbols:
-            note += f" The index holds no symbols for {fpath}, so every use of the name there counts."
-        lines = content.split("\n")
+        return _in_use(new_name, fpath, hit.line, content, bool(symbols))
+    if language == "go" and not member:
+        for fpath in go_dot_importers(index, sym["file"], read):
+            content = read(fpath) or ""
+            if any(occ.kind == BARE for occ in occurrences(content, "go", sym.get("name") or "")):
+                hit = next((occ for occ in occurrences(content, "go", new_name) if occ.kind == BARE), None)
+                if hit is not None:
+                    return _in_use(new_name, fpath, hit.line, content, True)
+    if ruby.overriding:
+        first = ruby.overriding[0]
         return {
-            "reason": "name_in_use",
-            "file": fpath,
-            "line": hit.line,
-            "text": lines[hit.line - 1].strip()[:200],
-            "note": note,
+            "reason": "overridden_method", "file": first["file"], "line": first.get("line") or 1,
+            "note": _overridden(sym.get("name") or ""),
         }
     return None
+
+
+def _in_use(new_name: str, fpath: str, line: int, content: str, has_symbols: bool) -> dict:
+    note = (
+        f"{new_name!r} is already a name in {fpath} (line {line}) where the renamed "
+        "symbol would meet it, though no indexed symbol of the files checked is called that: a "
+        "variable, a parameter, an import alias, an attribute, or a method of a related class. "
+        "Read that line first."
+    )
+    if not has_symbols:
+        note += f" The index holds no symbols for {fpath}, so every use of the name there counts."
+    return {
+        "reason": "name_in_use",
+        "file": fpath,
+        "line": line,
+        "text": "".join(content.split("\n")[line - 1: line]).strip()[:200],
+        "note": note,
+    }
+
+
+def _member_of_the_new_name(index, sym: dict, new_name: str, read) -> Optional[dict]:
+    """A member called *new_name* in another file that the renamed member would clash with.
+
+    Ruby: of a class that has the method, of what such a class takes methods
+    from (the renamed one would answer in its place), or of one below (it would
+    answer in place of the renamed one). Go: of the same type.
+    """
+    if sym.get("kind") not in MEMBER_KINDS:
+        return None
+    named = [
+        s for s in index.symbols
+        if s.get("name") == new_name and s.get("kind") in MEMBER_KINDS and s["file"] != sym["file"]
+    ]
+    if not named:
+        return None
+    if sym["file"].endswith(".go"):
+        owner = _go_owner(sym)
+        package = set(go_package_files(index, sym["file"], read))
+        return next((s for s in named if owner and s["file"] in package and _go_owner(s) == owner), None)
+    family = _ruby(index, sym, read).family
+    for s in named if family else ():
+        parent = index.get_symbol(s["parent"]) if s.get("parent") else None
+        if parent is not None and full_name(parent) in family and _same_side(s, sym, read):
+            return s
+    return None
+
+
+def _go_owner(symbol: dict) -> str:
+    """The type a Go member belongs to; a method in a file without its type has it in the signature only."""
+    m = re.match(r"func\s*\(\s*(?:\w+\s+)?\*?\s*(\w+)", symbol.get("signature") or "")
+    return m.group(1) if m else (symbol.get("qualified_name") or "").rpartition(".")[0]
+
+
+def _same_side(a: dict, b: dict, read) -> bool:
+    """Ruby: can both be methods of the class itself, or both of its objects?"""
+    a_own, b_own = ((s.get("signature") or "").startswith("def self.") for s in (a, b))
+    if a_own == b_own:
+        return True
+    other = b if a_own else a
+    return re.search(r"\bclass[ \t]*<<", read(other["file"]) or "") is not None
 
 
 def _unparsed(index) -> set[str]:
@@ -2380,20 +2756,67 @@ def _bare_hit(found: list, spans: list, uses: list[int], bound: bool = True):
     """
     from ._name_nodes import BARE  # noqa: PLC0415
 
-    for occ in found:
-        if occ.kind != BARE:
-            continue
-        around = [sp for sp in spans if sp[0] <= occ.line <= sp[1]]
-        if not occ.certain or (bound and (not around or occ.module_name)):
+    bare = [occ for occ in found if occ.kind == BARE]
+    around = _innermost(spans, {occ.line for occ in bare}, sorted(uses))
+    for occ in bare:
+        shares = around.get(occ.line)
+        if not occ.certain or (bound and (shares is None or occ.module_name)):
             return occ
-        if not around:
-            continue
-        size = min(hi - lo for lo, hi in around)
-        # Two symbols on one line are equally innermost: either one counts.
-        inner = [sp for sp in around if sp[1] - sp[0] == size]
-        if any(lo <= used <= hi for lo, hi in inner for used in uses):
+        if shares:
             return occ
     return None
+
+
+def _innermost(spans: list, lines: set[int], uses: list[int]) -> dict[int, bool]:
+    """For each of *lines* that is in a span: is one of *uses* in the innermost?
+
+    Two symbols on one line are equally innermost: either one counts.
+    """
+    out: dict[int, bool] = {}
+    # The narrowest on top; of two as wide, one that holds a use.
+    ordered = sorted({(lo, hi, bisect_left(uses, lo) == bisect_right(uses, hi)) for lo, hi in spans})
+    open_: list[tuple[int, bool, int]] = []
+    at = 0
+    for line in sorted(lines):
+        while at < len(ordered) and ordered[at][0] <= line:
+            lo, hi, empty = ordered[at]
+            heappush(open_, (hi - lo, empty, hi))
+            at += 1
+        while open_ and open_[0][2] < line:
+            heappop(open_)
+        if open_:
+            out[line] = not open_[0][1]
+    return out
+
+
+#: What defines a method from the name it is given.
+_RUBY_DEFINERS = re.compile(
+    r"\b(?:define_method|define_singleton_method|alias|alias_method|attr_\w+|attribute|delegate\w*"
+    r"|def_\w*delegator\w*|class_attribute|has_one|has_many|belongs_to|scope|enum)\b"
+)
+
+
+def _ruby_hit(found: list, spans: list, uses: list[int], owners: list, content: str):
+    """The first use of the new name that a renamed Ruby method would meet.
+
+    ``owners``: the lines of the classes that have the method.
+    """
+    found = [occ for occ in found if inside(occ.line, owners)]
+    lines = content.split("\n") if found else []
+    for occ in found:
+        if occ.ruby == "call" or occ.on_self:
+            return occ
+        if occ.ruby is None and occ.kind == "bare" and _RUBY_DEFINERS.search(lines[occ.line - 1]):
+            return occ
+    uses = [line for line in uses if inside(line, owners)]
+    covered = merged(spans)
+    held = [occ for occ in found if occ.ruby == "local"]
+    # A script, or a block of a spec: one run of code no symbol covers.
+    if not all(inside(line, covered) for line in uses):
+        for occ in held:
+            if not inside(occ.line, covered):
+                return occ
+    return _bare_hit(held, spans, uses, bound=False)
 
 
 def _member_hit(found: list, index, sym: dict):
@@ -2415,7 +2838,7 @@ def _member_hit(found: list, index, sym: dict):
     return None
 
 
-def _check_collision(index, new_name, sym_file, store, owner, name, depth, sym=None):
+def _check_collision(index, new_name, sym_file, store, owner, name, depth, sym=None, read=None):
     """Check if new_name collides with existing symbols in affected files.
 
     ``safe`` is tri-state: ``None`` when nothing collided in the files checked
@@ -2424,10 +2847,19 @@ def _check_collision(index, new_name, sym_file, store, owner, name, depth, sym=N
     claim about files nobody looked at."""
     importer_files, unresolvable = importers_with_verdict(index, sym_file, depth)
     files_to_check = {sym_file} | set(importer_files)
+    further: frozenset = frozenset()
+    if sym is not None:
+        read = read or FileReader(index, store, owner, name)
+        met, unfollowed = files_that_meet(index, read, sym)
+        further = met - files_to_check
+        files_to_check |= further
+        unresolvable = unresolvable or unfollowed
 
     conflicts = []
     for s in index.symbols:
         if s.get("file") in files_to_check and s.get("name", "").lower() == new_name.lower():
+            if sym and read and s["file"] in further and not takes_the_name(s, new_name, sym, read):
+                continue
             conflicts.append({"file": s["file"], "symbol_id": s["id"], "kind": s.get("kind")})
 
     if conflicts:
@@ -2435,7 +2867,7 @@ def _check_collision(index, new_name, sym_file, store, owner, name, depth, sym=N
     if unresolvable:
         return {"safe": None, "conflicts": [], "unresolvable": unresolvable}
     in_use = (
-        name_in_use(index, store, owner, name, files_to_check, new_name, sym)
+        name_in_use(index, store, owner, name, files_to_check, new_name, sym, read)
         if sym is not None else None
     )
     if in_use:
@@ -3176,6 +3608,9 @@ def _plan_signature_change(index, store, owner, name, sym, new_signature, depth)
 
     # Find call sites
     affected, unresolvable = _find_affected_files(index, store, owner, name, sym_file, sym_name, depth)
+    read = FileReader(index, store, owner, name)
+    only, unsure, unfollowed = _add_files_that_meet(index, read, sym, affected)
+    unresolvable = unresolvable or unfollowed or named_in_left_out_files(index, (sym_name,))
     # Also scan definition file for internal calls
     all_files = [sym_file] + [f for f in affected if f != sym_file]
 
@@ -3190,13 +3625,14 @@ def _plan_signature_change(index, store, owner, name, sym, new_signature, depth)
             continue
         file_lines = file_content.splitlines()
         pattern = re.compile(word_left(sym_name) + re.escape(sym_name) + r"\s*\(")
+        here = _by_line(file_content, only[fpath]) if fpath in only else None
 
         for i, line in enumerate(file_lines):
             # Skip all lines that are part of the definition signature
             # (handles multi-line signatures for all languages)
             if fpath == sym_file and def_line_idx <= i <= sig_end_idx:
                 continue
-            if not pattern.search(line):
+            if not pattern.search(line) or (here is not None and i not in here):
                 continue
 
             # Extract call expression (handle multi-line)
@@ -3222,8 +3658,8 @@ def _plan_signature_change(index, store, owner, name, sym, new_signature, depth)
     }
     
     # Fix F: Include warnings for file read errors
-    if file_read_warnings:
-        result["warnings"] = file_read_warnings
+    if warned := unsure + file_read_warnings:
+        result["warnings"] = warned
     if unresolvable:
         result["affected_files_unresolvable"] = unresolvable
 

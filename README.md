@@ -213,9 +213,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.570](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.570)** (2026-12-26) — a rename check and a rename plan now follow the name through re-exports and search the files too large to index; some answers that said safe now say not safe or undecided, and answers take longer
 - **[v1.108.569](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.569)** (2026-12-26) — security: lines of an old private key could still show after you changed its file, mostly with the `metadata_only` setting; the changelog says when to replace a key, including one you did not change
 - **[v1.108.568](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.568)** (2026-12-26) — security: a project's own Git settings can no longer start a program, and one line in a `.gitignore` can no longer stop the server; in a partial clone, some history answers now stop and name the two commands that bring the missing data in
-- **[v1.108.567](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.567)** (2026-12-26) — a file path written with `./`, `..`, a backslash or in full finds the indexed file, and a file or folder that is not in the index is reported as missing where the answer used to be empty
 <!-- WHATSNEW:END -->
 
 ---

@@ -14,6 +14,7 @@ from ._identifier_rules import check_identifier
 from ..parser.languages import get_language_for_path
 from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ._corpus_adequacy import partial_index
+from ._left_out import named_in_left_out_files
 
 
 @live_tree_scoped
@@ -41,8 +42,9 @@ def check_rename_safe(
           but the importer graph could not reach the symbol's file, so the
           files that use it were never checked (``unresolvable`` says why,
           #879), or when the source tree could not be shown to match the
-          index (``unresolvable.reason: live_tree_not_current``); False on a
-          collision.
+          index (``unresolvable.reason: live_tree_not_current``), or when a
+          file too large to index writes one of the two names or could not be
+          searched for them; False on a collision.
         - name_validity: ``valid`` when *new_name* is a legal, unreserved
           identifier in the symbol's language; ``not_checked`` for a language
           with no rules, or for a JavaScript or TypeScript member taking a
@@ -137,6 +139,17 @@ def check_rename_safe(
 
         _, unresolvable = blast_verdict(index, frozenset(index.source_files), sym_file, 0)
 
+    # A file that takes the name through a re-export, or from its own Go
+    # package, imports nothing from sym_file and was never opened.
+    from .plan_refactoring import FileReader, files_that_meet, takes_the_name  # noqa: PLC0415
+
+    read = FileReader(index, store, owner, name)
+    met, unfollowed = files_that_meet(index, read, sym)
+    further = met - files_to_check
+    files_to_check |= further
+    if unresolvable is None:
+        unresolvable = unfollowed
+
     # Build a per-file symbol name map for fast lookup
     name_by_file: dict[str, list[dict]] = {}
     for s in index.symbols:
@@ -148,6 +161,8 @@ def check_rename_safe(
     for f in files_to_check:
         for s in name_by_file.get(f, []):
             if s.get("name", "").lower() == new_name_lower and s["id"] != sym["id"]:
+                if f in further and not takes_the_name(s, new_name, sym, read):
+                    continue
                 conflicts.append({
                     "file": f,
                     "existing_symbol_id": s["id"],
@@ -161,7 +176,9 @@ def check_rename_safe(
         # `compute = 7`): read the files for it before answering safe.
         from .plan_refactoring import name_in_use  # noqa: PLC0415
 
-        unresolvable = name_in_use(index, store, owner, name, files_to_check, new_name, sym)
+        unresolvable = name_in_use(
+            index, store, owner, name, files_to_check, new_name, sym, read
+        ) or named_in_left_out_files(index, (sym["name"], new_name))
 
     timing_ms = round((time.monotonic() - t0) * 1000, 1)
     safe = False if conflicts else (None if unresolvable else True)

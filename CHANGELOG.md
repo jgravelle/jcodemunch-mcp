@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [1.108.570] - 2026-12-26 - a rename answer follows the name through re-exports, and searches the files too large to index
+
+### Fixed - a rename could be called safe, and a plan could miss files, when the name reached a file through a re-export
+
+This is about `check_rename_safe` and `plan_refactoring`. You need to do nothing but upgrade. If you applied a rename plan from an earlier version in one of the cases below, check that no file still uses the old name.
+
+What was wrong:
+
+1. **Re-exports.** A file can take a function through another file that passes it on, such as `pkg/__init__.py` or `index.js`. The check did not open that file, so it said "safe" when the file already used the new name for something else. With two or more such files in a row, the plan left the file out and did not say so.
+2. **Go.** A function used in another file of its own package was not edited there. A function that already had the new name there was not reported as a conflict, and neither was an import that already used the new name.
+3. **Ruby.** A method can be called without naming the object. When a local variable or a parameter of the new name stood beside such a call, the check did not see the conflict. That includes a method that comes from a parent class or a module.
+4. **Files too large to index.** A file over `max_file_size` is not in the index, so a use in it was not seen, and the answer was "safe".
+
+Now the check and the plan follow the name to the files that take it, however many re-exports lie between. What may be the function but can't be proved is listed in a warning with its place, and the plan does not edit it. Files left out for their size are searched on your disk for the old and the new name. When one of the names is in such a file, the answer is "undecided" and names the file and the line. A file that can't be read makes the answer "undecided" too.
+
+**What answers differently.** We asked the same 4,184 rename questions on 14 public projects with 1.108.567 and with this version. 97 "safe" answers became "not safe", 27 became "undecided", and 94 plans gained files. No answer changed to "safe". The search in large files comes on top: of 516 "safe" answers in 9 projects, 163 became "undecided". It looks for the word, so a mention in a comment counts, and some of these renames may well be fine. Read the line that the answer names, or raise `max_file_size` and index again. An index made from GitHub knows only how many files were left out for their size, not which, so with even one such file, a large lock file included, a rename answer there that would be "safe" is "undecided". Clone the project and index the clone.
+
+**Slower.** On the same 4,184 questions, a check took 0.08 seconds (median; it was 0.06) and a plan 0.23 seconds (it was 0.14), timed on one Windows laptop in separate runs, so read them as rough. A large Ruby project can take much longer than before: 300 questions on rubocop took 345 seconds, against 65. The search in large files adds less than 0.02 seconds to a typical answer (the median on each of five projects). It reads at most 128 MB per search (a rename plan can search twice), and past that the answer is "undecided".
+
+**What it still does not see:**
+
+- A name inside a string, such as `getattr(pkg, "helper")`, `mock.patch("pkg.helper")` or a name listed in `__all__`.
+- `importlib.import_module("pkg")`, and Ruby's `include(*MODS)`.
+- Large data files, such as lock files, JSON, YAML, TOML and XML: they are not searched, because a small one does not count as a use either.
+- In a large file, a name written with different capitals, in a language where capitals don't matter.
+- Moving a symbol: that plan does not search the files left out for their size.
+- Two ways to write an import: in Python, `from .core \` with the import on the next line, and in Go, a dot import on a line of its own (`import . "m/lib"`) when the name is used in another folder.
+
 ## [1.108.569] - 2026-12-26 - an old private key could still show after you changed its file
 
 ### Security - an old private key could still show after you changed the file
