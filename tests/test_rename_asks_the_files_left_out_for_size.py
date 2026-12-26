@@ -114,7 +114,7 @@ def test_a_changed_signature_is_not_asked_about_another_name(project):
 
 def test_a_file_that_cannot_be_read_is_undecided(project, monkeypatch):
     project.index({"big.py": "x = 1\n"})
-    monkeypatch.setattr(_left_out, "_text_of", lambda path: None)
+    monkeypatch.setattr(_left_out, "_bytes_of", lambda path: None)
     check, plan = project.ask()
     assert check["safe"] is None and check["unresolvable"]["reason"] == UNREAD
     assert check["unresolvable"]["not_read"] == ["big.py"]
@@ -151,6 +151,15 @@ def test_files_the_record_does_not_name_are_undecided(tmp_path):
     assert why["reason"] == UNREAD and why["not_named"] == 2
 
 
+def test_an_accented_name_in_another_encoding_is_not_read_as_absent(tmp_path):
+    (tmp_path / "a.py").write_bytes("prix_réduit = 1\n".encode("latin-1"))
+    index = _index(tmp_path, **_listed("a.py"))
+    assert _left_out.named_in_left_out_files(index, ["réduit"])["not_read"] == ["a.py"]
+    assert _left_out.named_in_left_out_files(index, ["helper"]) is None
+    (tmp_path / "a.py").write_text("réduit = 1\n", encoding="utf-8")
+    assert _left_out.named_in_left_out_files(index, ["réduit"])["files"][0]["line"] == 1
+
+
 def test_a_left_out_file_that_is_gone_uses_nothing(tmp_path):
     assert _left_out.named_in_left_out_files(_index(tmp_path, **_listed("gone.py")), ["helper"]) is None
 
@@ -158,7 +167,7 @@ def test_a_left_out_file_that_is_gone_uses_nothing(tmp_path):
 @pytest.mark.parametrize("name", ["../secret.py", "C:/secret.py", "//host/share/secret.py", "/secret.py"])
 def test_a_recorded_path_outside_the_project_is_not_opened(tmp_path, monkeypatch, name):
     opened = []
-    monkeypatch.setattr(_left_out, "_text_of", lambda path: opened.append(str(path)) or "helper")
+    monkeypatch.setattr(_left_out, "_bytes_of", lambda path: opened.append(str(path)) or b"helper")
     why = _left_out.named_in_left_out_files(_index(tmp_path, **_listed(name)), ["helper"])
     assert all(p.startswith(str(tmp_path.resolve())) for p in opened)
     assert opened or why["not_read"] == [name]

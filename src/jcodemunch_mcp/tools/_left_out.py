@@ -32,23 +32,44 @@ SEARCH_MAX_BYTES = 64 * 1024 * 1024
 _NAMED = 20
 
 
-def _text_of(path: Path) -> Optional[str]:
-    """The text of *path*, or None when it cannot be read. Raises FileNotFoundError when it is gone.
+def _bytes_of(path: Path) -> Optional[bytes]:
+    """The bytes of *path*, or None when it cannot be read. Raises FileNotFoundError when it is gone.
 
-    NUL bytes are dropped, which leaves the ASCII names of a UTF-16 file
-    readable; other bytes that are not UTF-8 cannot hide an ASCII name.
+    NUL bytes are dropped, which leaves the ASCII names of a UTF-16 file readable.
     """
     try:
         with open(path, "rb") as fh:
-            raw = fh.read(SEARCH_MAX_BYTES + 1)
+            # Asked first: `read(limit)` sets the whole limit aside for each file.
+            if os.fstat(fh.fileno()).st_size > SEARCH_MAX_BYTES:
+                return None
+            raw = fh.read()
     except FileNotFoundError:
         raise
     except OSError:
         logger.debug("left-out file %s could not be read", path, exc_info=True)
         return None
-    if len(raw) > SEARCH_MAX_BYTES:
+    return raw.replace(b"\0", b"") if b"\0" in raw else raw
+
+
+def _line_of(raw: bytes, word: str) -> Optional[int]:
+    """The first line of *raw* that writes *word* as a whole name.
+
+    The bytes are asked first: decoding is most of the time, and nearly every
+    file does not hold the name. Bytes that are not UTF-8 cannot hide an ASCII name.
+    """
+    if word.encode() not in raw:
         return None
-    return raw.replace(b"\0", b"").decode("utf-8", "replace")
+    text = raw.decode("utf-8", "replace")
+    match = re.search(word_pattern(word), text)
+    return text.count("\n", 0, match.start()) + 1 if match else None
+
+
+def _is_utf8(raw: bytes) -> bool:
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _spelling(name: str) -> str:
@@ -94,7 +115,6 @@ def named_in_left_out_files(index, names: Iterable[str]) -> Optional[dict]:
         }
 
     words = [(name, _spelling(name)) for name in names]
-    patterns = [(name, word, re.compile(word_pattern(word))) for name, word in words]
     base = Path(root)
     base_resolved = str(base.resolve())
     there = os.path.isdir(base)
@@ -103,21 +123,21 @@ def named_in_left_out_files(index, names: Iterable[str]) -> Optional[dict]:
     for rel in listed:
         path = resolve_within(base, rel, base_resolved=base_resolved) if there else None
         try:
-            text = _text_of(path) if path is not None else None
+            raw = _bytes_of(path) if path is not None else None
         except FileNotFoundError:
             continue
-        if text is None:
+        if raw is None:
             not_read.append(rel)
             continue
-        garbled = "\ufffd" in text
-        for name, word, pattern in patterns:
-            match = pattern.search(text) if word in text else None
-            if match:
-                found.append({"file": rel, "line": text.count("\n", 0, match.start()) + 1, "name": name})
+        for name, word in words:
+            line = _line_of(raw, word)
+            if line is not None:
+                found.append({"file": rel, "line": line, "name": name})
                 break
-            if garbled and not word.isascii():
+        else:
+            # In another encoding a name with an accent is other bytes.
+            if not all(word.isascii() for _, word in words) and not _is_utf8(raw):
                 not_read.append(rel)
-                break
     if not found and not not_read and not not_named:
         return None
 
