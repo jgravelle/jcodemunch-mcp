@@ -4099,3 +4099,9 @@ The 1.108.565 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.566 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.566):** **a web page can no longer use an HTTP server that has no token, and a slow search pattern stops at its time limit**: `http_guard.py` judges a request to a server with no token by its Host and Origin, and a caller's pattern runs only through `bounded_regex.py`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-26, release 1.108.570)
+
+The 1.108.567 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.567):** **a file path written with ./, .., a backslash or in full finds the indexed file** (#1807): one step, `path_arguments.py`, reads every path argument before a tool sees it, and a test fails on a new path parameter that is in no list. Full text: `CHANGELOG.md`.

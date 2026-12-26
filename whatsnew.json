@@ -1,6 +1,12 @@
 {
-  "current": "1.108.569",
+  "current": "1.108.570",
   "entries": [
+    {
+      "version": "1.108.570",
+      "date": "2026-12-26",
+      "title": "a rename answer follows the name through re-exports, and searches the files too large to index",
+      "summary": "check_rename_safe and plan_refactoring now follow a name through re-exports to the files that take it. Before, a file that took a function through a re-export, such as pkg/__init__.py or index.js, could be missed: the check could say safe although the new name was already in use there, and a plan could leave the file out. The same happened in Go inside one package and in Ruby with calls that name no object. Files too large to index are now searched on your disk for the name, and if it is there the answer is undecided and names the file and line. An index made from GitHub can't search them, so an answer that would be safe is undecided when any file was left out; clone the project and index the clone. What can't be proved is listed, not edited. Some answers that said safe now say not safe or undecided. Answers take longer: in our checks a typical plan took 0.23 seconds instead of 0.14, and a large Ruby project much more. The changelog lists what is still not seen, such as names inside strings. You don't need to index again."
+    },
     {
       "version": "1.108.569",
       "date": "2026-12-26",
