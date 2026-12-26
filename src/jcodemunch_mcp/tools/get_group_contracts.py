@@ -159,7 +159,7 @@ def _last_breaking_change(symbol_id: str, owner: str, name: str, storage_path: O
             f"{owner}/{name}", symbol=symbol_id, storage_path=storage_path,
         )
         lineage = out.get("lineage", []) if isinstance(out, dict) else []
-        if isinstance(out, dict) and (is_not_read(out.get("error")) or is_not_read(out.get("history_note"))):
+        if isinstance(out, dict) and (is_not_read(out.get("error")) or out.get("history_note")):
             return {"last_breaking_change_unmeasured": "history_incomplete"}
         for entry in lineage:
             category = (entry.get("category") or "").lower()
