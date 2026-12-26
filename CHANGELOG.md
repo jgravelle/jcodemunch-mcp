@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [1.108.569] - 2026-12-26 - an old private key could still show after you changed its file
+
+### Security - an old private key could still show after you changed the file
+
+**Must you replace a key?** Only if a private key stood in a source file of a project you used with 1.108.565 through 1.108.568, whichever version made the index, and one of these fits:
+
+1. **You changed or removed the key after indexing, and the index kept no current copy of that file.** That is mostly `cache_mode: metadata_only`; in the default mode it needs a stored copy that is missing, or old because the index was first made with `metadata_only`. Lines of the old key could show in replies, and in text sent to a remote summarizer or a remote embedding provider if you had turned one on. So could the text that the session-start hook gives your agent after a compaction. Replace the old key if it is still valid anywhere.
+2. **You use `metadata_only` with a remote summarizer turned on, and added the key to a file that was already indexed.** `summarize_repo` could send lines of it to that summarizer. Replace the key, although it did not change.
+3. **In any mode, the index was saved again between a tool's answer and its masking,** by another process or by the server itself. That is a very short time. Then the same lines could show, also in the source text that `gcm` sends to Groq. We have seen this only in a test that forced a save at that moment, and nothing in a reply shows that it happened. If a private key that is still valid stood in a file you indexed, and you need to be certain, replace it.
+
+If none of these fits, upgrading is all you need to do.
+
+What was wrong: 1.108.565 masks a private key by the text of the file it came from. A signature or a docstring in the index is the file's text as it was indexed. If the file changed since and the index held no copy of the old text, the lines of the old key were not known, and they showed as ordinary text. We found it in `get_symbol_source`, `get_context_bundle`, `get_ranked_context`, `get_related_symbols`, `search_symbols`, `get_file_outline` and `get_repo_map`; any reply that shows a signature or a docstring could do it.
+
+Now a file's text counts as known only if it is the text that was indexed. Otherwise every run of characters that looks like a part of a key is masked: a run of 16 or more that has a capital, a small letter and a digit, any run of 40 or more, and what stands next to one of these. `masking_notice` in the reply says so. Some ordinary long values and names are masked with them. Index the folder again and they show as before.
+
+**What can still show:** in that state, a piece of a key that stands alone and is under 16 characters, or under 40 without a capital, a small letter and a digit in it; and a key line that is itself a name in your code of under 40 characters.
+
+**Correction:** the 1.108.565 entry said a private key is masked "in every tool reply, and in everything this package sends". That was not true in the cases above.
+
+### Corrected - `cache_mode: metadata_only` does store source text
+
+The setting's description said that no copy of your source is written. That was wrong: a full index of a local folder stores a copy of every file's text under `~/.code-index/`, as in the default mode. A later partial run does not update that copy, and removes it only when the file itself is gone. This release corrects the description and does not change the mode. **If your rules forbid a second copy of the source on the disk, do not rely on this setting.**
+
 ## [1.108.568] - 2026-12-26 - a project's own Git settings can no longer start a program, and one ignore line can no longer stop the server
 
 ### Security - a project's own Git settings can no longer start a program
