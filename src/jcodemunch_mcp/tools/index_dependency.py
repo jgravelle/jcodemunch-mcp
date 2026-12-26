@@ -16,22 +16,28 @@ Why snapshot-then-index instead of indexing in place:
   (realpath before copy; a new version is a new snapshot dir → new repo id).
 """
 
+import errno
 import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import stat
+import sys
 import time
 from glob import glob
 from pathlib import Path
 from typing import Optional
 
 from ..parser import LANGUAGE_EXTENSIONS, get_language_for_path
-from ..security import get_max_file_size, is_binary_file, resolve_within, should_exclude_file
+from ..security import (
+    get_max_file_size, is_binary_content, is_binary_file, resolve_within, should_exclude_file,
+)
 from ..storage import IndexStore
 from .index_folder import index_folder
 from ._utils import resolve_repo
+from ..path_prefix import below_on_disk
 
 logger = logging.getLogger(__name__)
 
@@ -450,6 +456,81 @@ def _host_gitignore_root(source_root: Path, installed: Path) -> Optional[Path]:
     return root
 
 
+def _opened_name(fd: int) -> Optional[str]:
+    """The full path of the file that is open as *fd*, or None where the system won't say.
+
+    Asked of the open file and not of the path it was opened by, which can name
+    another file by now.
+    """
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            import msvcrt
+
+            ask = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+            ask.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+            ask.restype = ctypes.c_uint32
+            name = ctypes.create_unicode_buffer(32768)
+            if not 0 < ask(msvcrt.get_osfhandle(fd), name, len(name), 0) < len(name):
+                return None
+            text = name.value
+            if text.startswith("\\\\?\\UNC\\"):
+                return "\\\\" + text[8:]
+            return text.removeprefix("\\\\?\\")
+        if sys.platform == "darwin":
+            import fcntl
+
+            return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except (OSError, AttributeError):
+        logger.debug("no name for an open file", exc_info=True)
+        return None
+
+
+def _copy_checked(src_file: Path, dest_file: Path, src_root: Path, max_size: int) -> bool:
+    """Copy *src_file* from ONE open handle, and only if that handle is a file of the package.
+
+    The checks before this read the path, and a path can name another file by
+    the time it is opened: another program swaps in a link, and the copy brought
+    a file from outside the package into the index. Here the file is opened
+    first, and the open file is asked for its own name, which must lie inside
+    the package. Where the system gives no such name, or gives one outside for
+    a file that has several names, the path is looked up once more and must
+    still lead to the file that was opened.
+    """
+    # Not followed where the system can refuse it, never blocking on a pipe.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with open(os.open(src_file, flags), "rb") as source:
+        opened = os.fstat(source.fileno())
+        named = _opened_name(source.fileno())
+        real = Path(named or os.path.realpath(src_file))
+        if not real.is_relative_to(src_root):
+            # macOS: `src_root` has the letters it was asked with, the open file
+            # those on the disk.
+            below = below_on_disk(str(real), str(src_root))
+            if below is not None:
+                real = src_root / below
+            elif named and opened.st_nlink > 1:
+                # A file with several names, and the system may give any of them:
+                # package managers link one stored copy into every project.
+                real = Path(os.path.realpath(src_file))
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or not real.is_relative_to(src_root)
+            or not os.path.samestat(opened, os.stat(real))
+            # By the name it really has: inside the package, and no secret file.
+            or should_exclude_file(real, src_root, max_file_size=max_size) is not None
+        ):
+            return False
+        # One byte past the limit says the file grew after it was measured.
+        data = source.read(max_size + 1)
+        if len(data) > max_size or is_binary_content(data):
+            return False
+    dest_file.write_bytes(data)
+    os.utime(dest_file, ns=(opened.st_atime_ns, opened.st_mtime_ns))
+    return True
+
+
 def _copy_snapshot(
     src: Path, dest: Path, max_files: int, repo: Optional[str] = None,
     gitignore_root: Optional[Path] = None,
@@ -522,9 +603,14 @@ def _copy_snapshot(
             dest_file = dest / rel
             try:
                 dest_file.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_file, dest_file)
-            except OSError:
+                if not _copy_checked(src_file, dest_file, src_root, max_size):
+                    skipped["changed_during_copy"] = skipped.get("changed_during_copy", 0) + 1
+                    continue
+            except OSError as error:
                 logger.debug("snapshot copy failed for %s", src_file, exc_info=True)
+                # It is a link now, which `O_NOFOLLOW` refuses, or it is gone.
+                if error.errno in (errno.ELOOP, errno.ENOENT) and dest_file.parent.is_dir():
+                    skipped["changed_during_copy"] = skipped.get("changed_during_copy", 0) + 1
                 continue
             files_copied += 1
             if is_code:

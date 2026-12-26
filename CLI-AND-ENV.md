@@ -86,6 +86,7 @@ split and is not resolved by it.
 | `JCODEMUNCH_STALENESS_DAYS` | 7 | Days before get_repo_outline emits a staleness_warning |
 | `JCODEMUNCH_MAX_RESULTS` | 500 | Hard cap on search_columns result count |
 | `JCODEMUNCH_HTTP_TOKEN` | — | Bearer token for HTTP transport auth (opt-in) |
+| `JCODEMUNCH_ALLOWED_HOSTS` | — | Names an HTTP server without `JCODEMUNCH_HTTP_TOKEN` answers to besides localhost and IP addresses, comma-separated (config key `allowed_hosts`) |
 | `JCODEMUNCH_RATE_LIMIT` | 0 | Max requests/minute per client IP in HTTP transport (0 = disabled) |
 | `JCODEMUNCH_REDACT_SOURCE_ROOT` | 0 | Set 1 to replace source_root with display_name in responses |
 | `JCODEMUNCH_SHARE_SAVINGS` | 1 | Set 0 to disable anonymous token savings telemetry |

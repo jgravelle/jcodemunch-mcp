@@ -8975,6 +8975,9 @@ async def run_sse_server(host: str, port: int):
     auth_mw = _make_auth_middleware()
     if auth_mw:
         middleware.append(auth_mw)
+    else:
+        from .http_guard import make_middleware as _make_host_guard
+        middleware.append(_make_host_guard(host))
     rate_mw = _make_rate_limit_middleware()
     if rate_mw:
         middleware.append(rate_mw)
@@ -9183,6 +9186,9 @@ async def run_streamable_http_server(host: str, port: int):
     auth_mw = _make_auth_middleware()
     if auth_mw:
         middleware.append(auth_mw)
+    else:
+        from .http_guard import make_middleware as _make_host_guard
+        middleware.append(_make_host_guard(host))
     rate_mw = _make_rate_limit_middleware()
     if rate_mw:
         middleware.append(rate_mw)
@@ -10004,6 +10010,7 @@ def _run_config(check: bool = False, init: bool = False, upgrade: bool = False) 
         rate = _cfg.get("rate_limit", 0)
         rate_label = f"{rate}/min per IP" if rate != 0 else "disabled"
         row("rate_limit", rate_label, _detect_source("rate_limit", 0))
+        row("allowed_hosts", str(_cfg.get("allowed_hosts", [])), _detect_source("allowed_hosts", []))
     else:
         print(f"  {dim('stdio mode — HTTP transport vars ignored')}")
 

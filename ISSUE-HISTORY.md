@@ -4075,3 +4075,9 @@ The 1.108.561 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.562 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.562):** **on Windows, index writes no longer stall behind a lock that was already released**: a refused delete is retried and its leftover reclaimed by its own process, and register_edit reports a failed reindex (#1794, @MariusAdrian88). Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-26, release 1.108.566)
+
+The 1.108.563 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.563):** **delete, rename and dead-code checks read the files on disk before they answer**: six safety checks compare the index with the disk before every answer and certify nothing they cannot show matches. Full text: `CHANGELOG.md`.

@@ -34,6 +34,7 @@ import time
 from collections import defaultdict
 from typing import Any, Optional
 
+from ..bounded_regex import BoundedRegex
 from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
 from ._utils import symbol_span_bytes
 from ._utils import resolve_repo
@@ -56,6 +57,9 @@ _REGEX_OPS = {"matches"}
 _CONTAINS_OPS = {"contains"}
 
 _RANK_AXES = frozenset({"importance", "complexity", "churn", "name"})
+
+#: Matching time one call's `name matches` patterns may use, all symbols together.
+REGEX_BUDGET_SEC = 2.0
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes]:
@@ -144,14 +148,7 @@ def _match_criterion(
 
     if axis == "name":
         name = sym.get("name", "") or ""
-        if op == "eq":
-            return name == str(value)
-        if op == "matches":
-            try:
-                return re.search(str(value), name) is not None
-            except re.error:
-                return False
-        return False
+        return op == "eq" and name == str(value)
 
     if axis == "file":
         if op != "matches":
@@ -188,6 +185,34 @@ def _match_criterion(
         return _apply_numeric(op, count, value)
 
     return False
+
+
+def _is_name_regex(criterion: dict) -> bool:
+    return criterion.get("axis") == "name" and criterion.get("op") == "matches"
+
+
+def _names_matching(names: list[str], patterns: list[str]) -> tuple[set[str], bool]:
+    """The names every one of *patterns* is found in, and whether time ran out first.
+
+    ⚠ The patterns come from the caller and one match can last for hours on an
+    ordinary name (`^(\\w+)+-`), so they never meet a plain `re.search`.
+    """
+    left = REGEX_BUDGET_SEC
+    for asked, source in enumerate(patterns, 1):
+        began = time.perf_counter()
+        try:
+            regex = BoundedRegex(source, seconds=left)
+        except (re.error, OverflowError, RecursionError):
+            return set(), False
+        try:
+            names = [names[i] for i in regex.matching(names)]
+        finally:
+            regex.close()
+        if regex.cut:
+            # A name the later patterns never saw is not a match of all of them.
+            return (set(names) if asked == len(patterns) else set()), True
+        left -= time.perf_counter() - began
+    return set(names), False
 
 
 def _validate_criteria(criteria: list) -> Optional[str]:
@@ -291,12 +316,15 @@ def winnow_symbols(
         except Exception as exc:
             logger.debug("pagerank failed for %s/%s: %s", owner, name, exc, exc_info=True)
 
-    survivors: list[dict] = []
+    # The name patterns come last: they are asked only about what is still in.
+    name_patterns = [str(c.get("value")) for c in criteria if _is_name_regex(c)]
+    other_criteria = [c for c in criteria if not _is_name_regex(c)]
+    passed: list[dict] = []
     total = 0
     for sym in index.symbols:
         total += 1
         ok = True
-        for c in criteria:
+        for c in other_criteria:
             criterion_churn = (
                 churn_by_window.get(_criterion_churn_window(c), {})
                 if c.get("axis") == "churn" else file_churn
@@ -304,9 +332,16 @@ def winnow_symbols(
             if not _match_criterion(sym, c, criterion_churn):
                 ok = False
                 break
-        if not ok:
-            continue
+        if ok:
+            passed.append(sym)
 
+    timed_out = False
+    if name_patterns:
+        matching, timed_out = _names_matching(sorted({s.get("name") or "" for s in passed}), name_patterns)
+        passed = [s for s in passed if (s.get("name") or "") in matching]
+
+    survivors: list[dict] = []
+    for sym in passed:
         file_norm = (sym.get("file", "") or "").replace("\\", "/")
         churn = file_churn.get(file_norm, 0)
         importance = round(importance_by_file.get(sym.get("file", ""), 0.0), 6)
@@ -352,7 +387,20 @@ def winnow_symbols(
         logger.debug("telemetry failed: %s", exc, exc_info=True)
         tokens_saved, total_saved, cost = 0, 0, {}
 
+    # In the body: `_meta` is stripped on a default install, and a list cut short
+    # must not read as "nothing else matches".
+    cut = {}
+    if timed_out:
+        cut = {
+            "timed_out": True,
+            "note": (
+                f"The name pattern used up its {REGEX_BUDGET_SEC:g} seconds, so this list is not complete and "
+                "an empty one proves nothing. Add another criterion, or use a simpler regex."
+            ),
+        }
+
     return {
+        **cut,
         "repo": f"{owner}/{name}",
         "criteria": criteria,
         "rank_by": rank_by,
