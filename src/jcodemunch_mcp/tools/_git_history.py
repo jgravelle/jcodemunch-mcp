@@ -36,7 +36,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from ..exe_path import resolve_program
+from ..git_read import git_read
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ def _git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str]:
     """Run git, returning (returncode, stdout). Never raises."""
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args, cwd=cwd, capture_output=True, text=True,
+            git_read(cwd, *args), cwd=cwd, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=timeout,
             stdin=subprocess.DEVNULL,
         )
@@ -107,7 +107,7 @@ def _parent_hiding_cuts(cwd: str, commits: list[str]) -> Optional[set[str]]:
         return set()
     try:
         result = subprocess.run(
-            [resolve_program("git"), "cat-file", "--batch"], cwd=cwd,
+            git_read(cwd, "cat-file", "--batch"), cwd=cwd,
             input=("\n".join(commits) + "\n").encode("ascii"),
             capture_output=True, timeout=20,
         )

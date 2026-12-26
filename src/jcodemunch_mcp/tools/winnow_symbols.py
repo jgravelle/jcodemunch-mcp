@@ -42,7 +42,7 @@ from ..path_glob import matches as _glob_match
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from .pagerank import compute_pagerank
 from ._git_history import GitHistoryQueryError, history_query_succeeded
-from ..exe_path import resolve_program
+from ..git_read import git_read
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ REGEX_BUDGET_SEC = 2.0
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes]:
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args,
+            git_read(cwd, *args),
             cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )

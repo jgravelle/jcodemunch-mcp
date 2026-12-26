@@ -17,7 +17,7 @@ from ..parser.symbols import compute_content_hash
 from ..word_rule import word_pattern
 from ._utils import index_status_to_tool_error, resolve_repo
 from .get_blast_radius import _build_reverse_adjacency, _bfs_importers, blast_verdict
-from ..exe_path import resolve_program
+from ..git_read import git_read, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ def _run_git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str, st
     """Run a git command; return (returncode, stdout, stderr)."""
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args,
+            git_read(cwd, *args),
             cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -594,6 +594,10 @@ def get_changed_symbols(
         "removed_count": len(removed_symbols),
         "changed_count": len(changed_symbols),
     }
+    if any(u["reason"] == "unreadable" for u in unparsed):
+        note = why_not_read(cwd)
+        if note:
+            result["unreadable_note"] = note
     if blast_dropped:
         result["blast_dropped_absent_at_until"] = blast_dropped
     if blast_unchecked:

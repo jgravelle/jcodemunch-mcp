@@ -38,7 +38,7 @@ from ..storage import IndexStore
 from ._git_log_paths import git_log_meta_format, parse_commits_with_meta
 from ._utils import resolve_repo
 from .get_symbol_provenance import _classify_commit
-from ..exe_path import resolve_program
+from ..git_read import git_read
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes, 
     """(returncode, raw stdout, stderr text); stdout stays bytes so pathnames are not re-decoded."""
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args,
+            git_read(cwd, *args),
             cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )

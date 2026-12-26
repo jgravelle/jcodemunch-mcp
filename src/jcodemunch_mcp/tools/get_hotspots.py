@@ -32,13 +32,13 @@ from ._git_history import (
     history_coverage_is_complete,
     history_query_succeeded,
 )
-from ..exe_path import resolve_program
+from ..git_read import git_read
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes, str]:
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args,
+            git_read(cwd, *args),
             cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )

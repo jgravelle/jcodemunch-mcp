@@ -28,11 +28,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import subprocess
 import time
 from pathlib import Path
 from typing import Optional
-from ..exe_path import resolve_program
+from ..git_read import git_read
+from ..path_names import join_local
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +113,7 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
         if lead is None:
             # Fixed for a given root, so read once per process, not per TTL.
             prefix = subprocess.run(
-                [resolve_program("git"), "rev-parse", "--show-prefix"],
+                git_read(source_root, "rev-parse", "--show-prefix"),
                 cwd=source_root,
                 capture_output=True,
                 timeout=10,
@@ -121,26 +123,65 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
             if prefix.returncode == 0:
                 lead = prefix.stdout.decode("utf-8", errors="replace").strip()
                 _prefix_cache[source_root] = lead
-        out = subprocess.run(
-            [resolve_program("git"), "status", "--porcelain", "-z", "--untracked-files=normal", "--", "."],
-            cwd=source_root,
-            capture_output=True,
-            timeout=10,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-        if out.returncode == 0 and lead is not None:
-            paths = _parse_porcelain(out.stdout)
+        said = _status_of(source_root)
+        if said is not None and lead is not None:
+            paths = _parse_porcelain(said)
             if lead:
                 paths = tuple(p[len(lead):] if p.startswith(lead) else p for p in paths)
-            reading = (
-                hashlib.sha256(out.stdout).hexdigest()[:16],
-                paths,
-            )
+            digest = hashlib.sha256(said)
+            for folder in _submodules(source_root):
+                at = join_local(source_root, folder)
+                inside = _status_of(str(at)) if at else None
+                if inside is None:  # not to be asked: say so, not "clean"
+                    paths += (folder,)
+                    continue
+                digest.update(inside)
+                paths += tuple(f"{folder}/{p}" for p in _parse_porcelain(inside))
+            reading = (digest.hexdigest()[:16], paths)
     except (OSError, subprocess.SubprocessError):
         logger.debug("Working-tree probe failed for %s", source_root, exc_info=True)
     _tree_cache[source_root] = (reading, now)
     return reading
+
+
+def _status_of(folder: str) -> Optional[bytes]:
+    """What `git status` prints for *folder*, or None when it cannot be asked."""
+    out = subprocess.run(
+        git_read(folder, "status", "--porcelain", "-z", "--untracked-files=normal", "--", "."),
+        cwd=folder,
+        capture_output=True,
+        timeout=10,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
+    return out.stdout if out.returncode == 0 else None
+
+
+def _submodules(source_root: str, depth: int = 0) -> list[str]:
+    """The submodules under *source_root* that are filled in, and theirs, relative to it.
+
+    `git status` is told not to look into them (`git_read`), so each is asked by itself.
+    """
+    out = subprocess.run(
+        git_read(source_root, "ls-files", "--stage", "-z", "--", "."),
+        cwd=source_root,
+        capture_output=True,
+        timeout=10,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
+    found: list[str] = []
+    for entry in out.stdout.split(b"\0") if b"160000 " in out.stdout else ():
+        if not entry.startswith(b"160000 "):
+            continue
+        name = os.fsdecode(entry.partition(b"\t")[2])
+        at = join_local(source_root, name)
+        if at is None or not os.path.lexists(os.path.join(at, ".git")):
+            continue
+        found.append(name)
+        if depth < 5:
+            found += [f"{name}/{inner}" for inner in _submodules(str(at), depth + 1)]
+    return found
 
 
 def working_tree_fingerprint(source_root: Optional[str]) -> Optional[str]:

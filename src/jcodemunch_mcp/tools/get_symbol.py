@@ -10,7 +10,7 @@ from typing import Optional
 from ..retrieval.verdict import suggest_symbol_ids, symbol_not_found, symbol_verdict_for_index
 from ..storage import IndexStore, record_savings, cost_avoided as _cost_avoided
 from ._utils import index_status_to_tool_error, resolve_repo, resolve_fqn
-from ..exe_path import resolve_program
+from ..git_read import git_read
 
 logger = logging.getLogger(__name__)
 
@@ -301,7 +301,7 @@ def _verify_against_git_sha(
 
     def _show(revision: str):
         return subprocess.run(
-            [resolve_program("git"), "-C", str(root), "show", f"{revision}:{file_path}"],
+            git_read(str(root), "-C", str(root), "show", f"{revision}:{file_path}"),
             capture_output=True,
             # ⚠ NO `text=True` (#400). It does three things that all work
             # against a byte-fidelity comparison: universal-newline translation

@@ -32,7 +32,7 @@ from typing import Optional
 from ..storage import IndexStore
 from ._utils import index_status_to_tool_error, resolve_repo
 from ._test_paths import is_test_file
-from ..exe_path import resolve_program
+from ..git_read import git_read
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ def _churn_for_file(file_path: str, source_root: str, days: int = 30) -> int:
     """git log --since=Ndays -- <file> | wc -l. Returns 0 on any failure."""
     try:
         r = subprocess.run(
-            [resolve_program("git"), "log", f"--since={days} days ago", "--oneline", "--", file_path],
+            git_read(source_root, "log", f"--since={days} days ago", "--oneline", "--", file_path),
             cwd=source_root,
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",

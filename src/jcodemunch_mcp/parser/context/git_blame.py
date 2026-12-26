@@ -31,7 +31,7 @@ from typing import Optional
 
 from ... import config as _config
 from .base import ContextProvider, FileContext, register_provider
-from ...exe_path import resolve_program
+from ...git_read import git_read
 
 
 def _find_git_root(folder_path: Path) -> Optional[Path]:
@@ -101,7 +101,7 @@ class GitBlameProvider(ContextProvider):
         """The `--since` bound: ``GIT_BLAME_WINDOW_DAYS`` before HEAD's commit time."""
         try:
             result = subprocess.run(
-                [resolve_program("git"), "log", "-1", "--format=%ct"],
+                git_read(str(folder_path), "log", "-1", "--format=%ct"),
                 cwd=str(folder_path),
                 capture_output=True,
                 text=True, encoding="utf-8", errors="replace",
@@ -143,8 +143,8 @@ class GitBlameProvider(ContextProvider):
 
         try:
             result = subprocess.run(
-                [
-                    resolve_program("git"), "log",
+                git_read(
+                    str(folder_path), "log",
                     # (#685) keyed by index path: `--name-only` alone prints
                     # top-level paths, which miss an index rooted below it.
                     "--relative",
@@ -162,7 +162,7 @@ class GitBlameProvider(ContextProvider):
                     # `.` spends `-n` on commits under the index root, not on
                     # the whole monorepo (#685).
                     ".",
-                ],
+                ),
                 cwd=str(folder_path),
                 capture_output=True,
                 timeout=GIT_BLAME_TIMEOUT_S,

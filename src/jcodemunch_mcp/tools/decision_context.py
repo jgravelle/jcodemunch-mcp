@@ -64,6 +64,8 @@ def _decisions_for_file(
         rel_file,
     ]
     rc, out, _ = _run_git(log_args, cwd=cwd, timeout=20)
+    if rc > 0:  # `--follow` compares old file versions, which a partial clone lacks
+        rc, out, _ = _run_git([a for a in log_args if a != "--follow"], cwd=cwd, timeout=20)
     if rc != 0 or not out:
         return []
 
