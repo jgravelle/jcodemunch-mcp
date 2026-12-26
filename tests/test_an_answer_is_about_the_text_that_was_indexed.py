@@ -136,6 +136,43 @@ def test_an_index_saved_again_during_a_call_is_another_text(project, monkeypatch
     assert (DIGEST in out) is not saved
 
 
+@pytest.mark.parametrize("why", ["saved", "not-readable", "neither"])
+def test_the_text_for_groq_and_a_state_that_cannot_be_read(project, monkeypatch, why):
+    """`gcm` sends source text. And not known is not "unchanged"."""
+    from jcodemunch_mcp.groq import retriever
+
+    repo, src, _ = project("copy-gone")
+    index_folder(str(src), use_ai_summaries=False, incremental=False)
+    answer = retriever.get_ranked_context
+
+    def later(**kwargs):
+        out = answer(**kwargs)
+        if why != "neither":
+            (src / "conf.py").write_text(CHANGES["removed"])
+            assert index_folder(str(src), use_ai_summaries=False)["success"]
+        return out
+
+    def locked(*args):
+        raise OSError("database is locked")
+
+    monkeypatch.setattr(retriever, "get_ranked_context", later)
+    if why == "not-readable":
+        monkeypatch.setattr(IndexStore, "content_mark", locked)
+    sent = retriever.retrieve_context(repo, "load P2 DIGEST")[0]
+    assert "def load(" in sent and not whole._seen(sent, KEY), sent
+    assert (DIGEST in sent) is (why == "neither")
+
+
+def test_dense_text_takes_no_longer_than_its_length():
+    import time
+
+    text = " ".join(["aB3dE5gH7j"] * 60_000) + " and more words"
+    start = time.perf_counter()
+    assert mask_lookalikes(text)[0].startswith("aB3dE5gH7j ")
+    mask_lookalikes(f'"{KEY[1]}"' + "\\\\\\\\n" * 20 + "z" + KEY[2])
+    assert time.perf_counter() - start < 5
+
+
 @pytest.mark.parametrize("change", ["same", *CHANGES])
 @pytest.mark.parametrize("state", STATES)
 def test_nothing_sent_to_a_service_holds_that_key(project, monkeypatch, state, change):
@@ -190,6 +227,8 @@ def test_a_long_value_stays_readable_while_the_indexed_text_is_known(
         ("# aB3dE5gH7jK9mN1pQ3==", True),
         (f'"{KEY[1]}" "wfgItIepZ"', True),
         (f'"{KEY[1]}" + wfgItIepZ + name', True),
+        (f'"{KEY[1]}\\n" "wfgItIepZ', True),
+        (f'"{KEY[1]}\\\\r\\\\n" + "wfgItIepZ', True),
         ("a summary that ends in wfgIt1epZ", False),
         ("a summary as long as the index stores one, " * 2 + "and that ends in wfgIt1epZ", True),
         ("utf8Decode7", False),

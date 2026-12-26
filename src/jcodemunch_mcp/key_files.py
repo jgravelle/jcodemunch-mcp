@@ -351,11 +351,14 @@ def index_marks(arguments: dict, storage_path: Optional[str] = None) -> dict:
     from .storage import IndexStore
     from .tools._utils import resolve_repo
 
-    marks, store = {}, IndexStore(base_path=storage_path)
+    marks: dict[str, Any] = {}
     for repo in _repos(None, arguments):
         try:
+            store = IndexStore(base_path=storage_path)
             marks[repo] = store.content_mark(*resolve_repo(repo, storage_path))
-        except Exception:  # no such index, or it cannot be read: the tool says so
+        except Exception:
+            # Equal to nothing: not known is not "unchanged".
+            marks[repo] = object()
             logger.debug("no state of the index of %s", repo, exc_info=True)
     return marks
 
@@ -421,7 +424,9 @@ def mask_reply_keys(
             found.append(pieces)
             unread = unread or linked or bool(missed)
         if before is not None and repo in before:  # asked last: a save may still run
-            unread = unread or store.content_mark(owner, name) != before[repo]
+            unread = unread or index_marks({"repo": repo}, storage_path) != {
+                repo: before[repo]
+            }
     pieces, count = _joined(found), 0
     if pieces.lines:
         result, count = _in_every_string(result, lambda text: mask_pieces(text, pieces))

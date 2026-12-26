@@ -44,8 +44,8 @@ _SHORT_LINE = 16
 _PIECE = 8
 #: The most that stands between two lines of one key.
 _GAP = 200
-#: The index cuts no signature or summary shorter than this.
-_CUT = 90
+#: The index cuts no signature or summary shorter than this (77 and "...").
+_CUT = 75
 #: Encryption or PGP headers between BEGIN and the key.
 _HEADERS = 800
 
@@ -345,8 +345,10 @@ def _plain(found: re.Match) -> str:
     )
 
 
-#: Between two lines of a key as a source lists them: no word stands there.
+#: Between two lines of a key as a source lists them, written line ends taken
+#: out: no word stands there.
 _LISTED = re.compile(r"""[\s"'`+,.\\()\[\]]*""")
+_WRITTEN_END = re.compile(_LINE_END)
 
 
 def _could_be_key_text(text: str, runs: list[_Run], size: int) -> set[int]:
@@ -355,13 +357,14 @@ def _could_be_key_text(text: str, runs: list[_Run], size: int) -> set[int]:
     Nothing here says that a key was near, and a stored signature or summary is
     cut anywhere. So besides the long runs: a run that stands beside one of them
     with no word between, one the text ends in, and a padded last line."""
+    last = len(runs) - 1
     found = {
         i
         for i, run in enumerate(runs)
         if run.size >= (size if run.mixed else _LINE)
         or run.size >= _PIECE
         and run.mixed
-        and (_cut_off(run, text) or _padded_alone(run, text))
+        and (i == last and _cut_off(run, text) or _padded_alone(run, text))
     }
     for order in (range(len(runs)), range(len(runs) - 1, -1, -1)):
         before = None
@@ -369,7 +372,9 @@ def _could_be_key_text(text: str, runs: list[_Run], size: int) -> set[int]:
             if i not in found and before in found and runs[i].size >= _PIECE:
                 a, b = sorted((i, before))
                 between = text[runs[a].end : runs[b].start]
-                if len(between) <= _GAP and _LISTED.fullmatch(between):
+                if len(between) <= _GAP and _LISTED.fullmatch(
+                    _WRITTEN_END.sub("", between)
+                ):
                     found.add(i)
             before = i
     return found
