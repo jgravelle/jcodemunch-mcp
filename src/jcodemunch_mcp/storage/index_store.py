@@ -1689,6 +1689,10 @@ class IndexStore:
         """What to say when this version may not write the index; see the SQLite method."""
         return self._sqlite.newer_format_error(owner, name)
 
+    def db_stamp(self, owner: str, name: str) -> Optional[int]:
+        """Moves with every write to the index; see the SQLite method."""
+        return self._sqlite.db_stamp(owner, name)
+
     def github_writes(self, owner: str, name: str) -> Optional[str]:
         """Changes at every `index_repo` save; see the SQLite method."""
         return self._sqlite.github_writes(owner, name)

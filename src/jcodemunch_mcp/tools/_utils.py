@@ -221,6 +221,10 @@ def load_repo_index_or_error(
 UNLOADABLE_REASON_UNKNOWN = "unloadable_unknown"
 
 
+#: How the one-line notice opens when a full index replaced a newer one.
+REPLACED_NEWER = "Replaced an index made by a newer version of jcodemunch-mcp"
+
+
 def describe_unloadable_index(store, owner: str, name: str) -> tuple[str, str]:
     """Name the cause of an unreadable on-disk index, and the remedy for it.
 
@@ -259,8 +263,8 @@ def describe_unloadable_index(store, owner: str, name: str) -> tuple[str, str]:
     if reason == "sqlite_future_version":
         # The ONE cause that really is a downgrade keeps saying so.
         return reason, (
-            f"Replaced an index made by a newer version of jcodemunch-mcp ({reason}); "
-            "the embeddings, imported traces and other branches stored in it are gone."
+            f"{REPLACED_NEWER} ({reason}); "
+            "the embeddings, imported traces and changes for other branches stored in it are gone."
         )
     return reason, (
         f"Existing index could not be read ({reason}) — performing a full "

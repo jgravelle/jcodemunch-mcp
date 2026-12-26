@@ -1608,20 +1608,16 @@ class SQLiteIndexStore:
     def _connect(self, db_path: Path) -> sqlite3.Connection:
         """Open a connection with WAL pragmas and schema ensured on first visit."""
         db_key = str(db_path)
-        try:
-            gone = os.stat(db_key).st_size == 0
-        except OSError:
-            gone = True
-        if gone:
-            # Another process deleted the index this one had set up, so the
-            # file it opens now has no tables ("no such table: meta").
-            SQLiteIndexStore._initialized_dbs.discard(db_key)
         conn = sqlite3.connect(str(db_path), isolation_level=None)  # autocommit
         conn.row_factory = sqlite3.Row
         for pragma in _PRAGMAS:
             conn.execute(pragma)
 
-        if db_key not in SQLiteIndexStore._initialized_dbs:
+        # Another process may have deleted the index this one had set up. The
+        # file opened now then has no tables ("no such table: meta").
+        if db_key not in SQLiteIndexStore._initialized_dbs or not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+        ).fetchone():
             # One-time pragmas (persistent on the db file)
             for pragma in _INIT_PRAGMAS:
                 conn.execute(pragma)
@@ -3037,6 +3033,14 @@ class SQLiteIndexStore:
             logger.debug("index format of %s not read", db_path, exc_info=True)
             return None
         return newer_format_message(*newer) if newer is not None else None
+
+    def db_stamp(self, owner: str, name: str) -> Optional[int]:
+        """Moves with every write to the index; None when there is no index."""
+        db_path = self._db_path(owner, name)
+        try:
+            return _db_mtime_ns(db_path)
+        except OSError:
+            return None
 
     def github_writes(self, owner: str, name: str) -> Optional[str]:
         """Changes at every `index_repo` save; None for an index without one.

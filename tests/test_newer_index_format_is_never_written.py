@@ -263,6 +263,57 @@ def test_a_full_index_somebody_asked_for_replaces_all_of_it(made, tmp_path, incr
     assert keys[0] == keys[1]
 
 
+#: Search tables a newer version might keep, and what fills them.
+SEARCH_TABLES = {
+    "plain": ["CREATE VIRTUAL TABLE \"s f\" USING fts5(name)", "INSERT INTO \"s f\" VALUES ('NEWER')"],
+    "filled by a trigger": [
+        "CREATE VIRTUAL TABLE sf USING fts5(name)",
+        "CREATE TRIGGER sft AFTER INSERT ON symbols BEGIN INSERT INTO sf VALUES (new.name); END"],
+    "over our rows": [
+        "CREATE VIRTUAL TABLE sf USING fts5(name, content='symbols', content_rowid='rowid')",
+        "INSERT INTO sf(sf) VALUES ('rebuild')",
+        "CREATE TRIGGER sfd AFTER DELETE ON symbols BEGIN "
+        "INSERT INTO sf(sf, rowid, name) VALUES ('delete', old.rowid, old.name); END"],
+    "without content": ["CREATE VIRTUAL TABLE sf USING fts5(name, content='')",
+                        "INSERT INTO sf(rowid, name) VALUES (1, 'NEWER')"],
+}
+
+
+@pytest.mark.parametrize("shape", SEARCH_TABLES)
+def test_a_search_table_of_the_newer_version_does_not_break_the_rebuild(made, shape):
+    """Deleting rows from the tables behind one corrupts it, and its triggers
+    run on our writes: the rebuild failed, or every later one did."""
+    try:
+        _sql(made.db, *SEARCH_TABLES[shape])
+    except sqlite3.OperationalError as exc:
+        assert "fts5" in str(exc), exc
+        return  # this build has no full-text search, so it cannot hold one
+    _newer_version_rebuilds(made)
+    kw = dict(use_ai_summaries=False, storage_path=made.storage, incremental=False)
+    for n in (1, 2):
+        out = index_folder(str(made.root), **kw)
+        assert out["success"] and out["symbol_count"] == 2, (n, out)
+    conn = sqlite3.connect(str(made.db))
+    try:
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert not conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 's%f%' AND name NOT LIKE '%sym%' "
+                                "AND name NOT LIKE '%files%' AND name NOT LIKE '%scip%'").fetchall()
+    finally:
+        conn.close()
+
+
+def test_a_package_index_is_a_whole_one_and_replaces(made):
+    """`index_dependency` names every file of its snapshot in ``paths``."""
+    _newer_version_rebuilds(made)
+    out = index_folder(str(made.root), paths=["a.py", "b.py"], replace_newer=True,
+                       use_ai_summaries=False, storage_path=made.storage)
+    assert out["success"], out
+    assert "NEWER" not in repr(_contents(made)[0])
+    tree = ast.parse((SRC / "tools" / "index_dependency.py").read_text(encoding="utf-8"))
+    call = next(c for c in ast.walk(tree) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "index_folder")
+    assert any(k.arg == "replace_newer" and k.value.value is True for k in call.keywords)
+
+
 def test_a_full_rebuild_that_fails_leaves_the_newer_index(made, monkeypatch):
     _newer_version_rebuilds(made)
     rows = _contents(made)[0]
@@ -276,10 +327,16 @@ def test_a_full_rebuild_that_fails_leaves_the_newer_index(made, monkeypatch):
     assert _contents(made)[0] == rows
 
 
-def test_an_index_another_process_deleted_can_be_made_again(made):
+@pytest.mark.parametrize("left", ["nothing", "an empty file", "a file without tables"])
+def test_an_index_another_process_deleted_can_be_made_again(made, left):
     """This process still thought its tables were there: "no such table: meta"."""
     for p in Path(made.storage).glob(made.db.name + "*"):
         p.unlink()
+    if left == "an empty file":
+        made.db.write_bytes(b"")
+    elif left == "a file without tables":
+        _sql(made.db, "PRAGMA journal_mode = WAL")
+        assert made.db.stat().st_size
     out = index_folder(str(made.root), use_ai_summaries=False, storage_path=made.storage)
     assert out["success"] and out["symbol_count"] == 2, out
 
@@ -353,6 +410,56 @@ def test_the_watcher_says_it_once_and_goes_on_when_it_can(made, monkeypatch, cap
     assert sum("newer version" in m for m in said) == 1, said
     names = {s["name"] for s in made.store.load_index(made.owner, made.name).symbols}
     assert names == {"a_5", "b_two"}
+
+
+def test_an_edit_during_the_rebuild_is_not_lost_and_the_error_goes(made, monkeypatch):
+    """The watcher hears of that edit once, while the index is still newer."""
+    watcher = importlib.import_module("jcodemunch_mcp.watcher")
+    from watchfiles import Change
+
+    seen, checks = {}, []
+    done = asyncio.Event()
+    asked = IndexStore.newer_format_error
+    monkeypatch.setattr(IndexStore, "newer_format_error", lambda self, *a: checks.append(1) or asked(self, *a))
+
+    async def events(*args, **kwargs):
+        (made.root / "a.py").write_text("def a_two():\n    return 2\n", encoding="utf-8")
+        yield {(Change.modified, str(made.root / "a.py"))}
+        # The person's full index reads the tree; then an edit; then it saves.
+        out = index_folder(str(made.root), use_ai_summaries=False, storage_path=made.storage)
+        assert out["success"], out
+        _set_format(made, INDEX_VERSION + 1)
+        (made.root / "a.py").write_text("def a_three():\n    return 33\n", encoding="utf-8")
+        yield {(Change.modified, str(made.root / "a.py"))}
+        before = len(checks)
+        for _ in range(5):
+            yield set()
+        seen["checks while nothing moved"] = len(checks) - before
+        _set_format(made, INDEX_VERSION)
+        yield set()
+        yield set()
+        seen["error"] = get_reindex_status(made.repo).get("reindex_error")
+        done.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(watcher, "_safe_awatch", events)
+    _newer_version_rebuilds(made)
+
+    async def scenario():
+        task = asyncio.create_task(watcher._watch_single(
+            str(made.root), 200, False, made.storage, None, False,
+            skip_initial_index=True, quiet=True, context_providers=False))
+        waiter = asyncio.create_task(done.wait())
+        finished, _ = await asyncio.wait({task, waiter}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+        assert waiter in finished, task.done() and task.exception()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    names = {s["name"] for s in made.store.load_index(made.owner, made.name).symbols}
+    assert names == {"a_three", "b_one"}
+    assert seen == {"checks while nothing moved": 0, "error": None}
 
 
 #: Functions that open a database of their own and write it, and why the check

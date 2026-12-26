@@ -2967,7 +2967,7 @@ def index_folder(
     cap_key: Optional[str] = None,
     discover: bool = False,
     record_head: bool = True,
-    replace_newer: bool = True,
+    replace_newer: Optional[bool] = None,
 ) -> dict:
     """Index a local folder containing source code.
 
@@ -2997,8 +2997,10 @@ def index_folder(
             limit). The stored commit is then kept, so the next comparison
             still starts before the files nobody named. A run that walks the
             whole tree records HEAD regardless. Not part of the MCP tool schema.
-        replace_newer: False for a run nobody asked for (the watcher). An index
-            that a newer version made then stays as it is. Not part of the MCP
+        replace_newer: May this run replace an index that a newer version made?
+            None: yes for a walk, no with ``paths`` or ``changed_paths``. False
+            for a run nobody asked for (the watcher). True for a caller whose
+            ``paths`` name everything (`index_dependency`). Not part of the MCP
             tool schema.
         identity_mode: "config" (default), "local", or "git". Local mode keeps
             v1.90 path-hash identity; git mode opts in to git-root identity.
@@ -3290,7 +3292,7 @@ def index_folder(
         # An index a newer version made: a whole walk that somebody asked for
         # replaces it, as it always has. A listed-files run would save those
         # files as the whole index, and the watcher was not asked.
-        _may_replace = replace_newer and paths is None and not changed_paths
+        _may_replace = replace_newer if replace_newer is not None else paths is None and not changed_paths
         _newer = store.newer_format_error(owner, repo_name)
         if _newer and not _may_replace:
             return {"success": False, "error": _newer, "skipped": NEWER_FORMAT}

@@ -380,9 +380,26 @@ def empty_index(conn: sqlite3.Connection) -> None:
     not know would otherwise keep the newer version's values beside our rows.
     ⚠ The tables stay, so a column we do not know is empty in our rows. That
     empty column is how the newer version can see that we rebuilt its index.
+
+    ⚠⚠ Triggers and virtual tables (a full-text index) are dropped instead:
+    we have none, a trigger would run on our own writes, and deleting rows
+    from the tables BEHIND a virtual table corrupts it.
     """
-    tables = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-    ).fetchall()
-    for (table,) in tables:
-        conn.execute('DELETE FROM "' + table.replace('"', '""') + '"')
+    def named(where: str) -> list[str]:
+        return [r[0] for r in conn.execute(f"SELECT name FROM sqlite_master WHERE {where}").fetchall()]
+
+    def quoted(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    for trigger in named("type = 'trigger'"):
+        conn.execute(f"DROP TRIGGER {quoted(trigger)}")
+    kept: list[str] = []
+    for table in named("type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'"):
+        try:
+            conn.execute(f"DROP TABLE {quoted(table)}")
+        except sqlite3.OperationalError:  # its extension is not in this build
+            logger.debug("virtual table %s not dropped", table, exc_info=True)
+            kept.append(table)
+    for table in named("type = 'table' AND name NOT LIKE 'sqlite_%'"):
+        if not any(table == k or table.startswith(k + "_") for k in kept):
+            conn.execute(f"DELETE FROM {quoted(table)}")

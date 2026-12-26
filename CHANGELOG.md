@@ -15,15 +15,17 @@ What was wrong: each index records the number of its format. This version alread
 
 Now this version checks the number each time it is about to write, and leaves a newer index as it is. That covers the watcher, `watch --once`, `index_file`, `index_folder` with `paths`, `refresh`, summaries, embeddings and imported traces. The answer says why and what you can do. A running watcher says it once, not at every edit, and stays on.
 
-**If you go back to this version from a newer one:** index the whole project again with `index_folder`, or `index_repo` for a GitHub project. As before, that replaces the newer index. What is new is that nothing of the newer index stays in it. Before, stored embeddings, imported traces and the changes stored for other branches stayed behind. Now they go too, and the answer says in one line that it replaced an index made by a newer version. A running watcher goes on at your next edit after that.
+**If you go back to this version from a newer one:** index the whole project again with `index_folder`, or `index_repo` for a GitHub project. As before, that replaces the newer index. What is new is that no results of the newer index stay in it. Before, stored embeddings, imported traces and the changes stored for other branches stayed behind. Now they go too, and the answer says in one line that it replaced an index made by a newer version. Stored copies of files that are no longer in the project can still stay on your disk, as before. A running watcher goes on by itself after that.
 
 **What answers differently.** `index_folder` with `paths` on an index that a newer version made now returns an error. Before, it saved the listed files as the whole index. An index in this version's format, or an older one, is handled as before.
 
 **What this does not do:** a version before 1.108.571 does not have this check. Before a newer version uses the same index folder, upgrade the older one or stop its watcher.
 
-### Fixed - after another process deleted an index, a running watcher or server could not make it again
+### Fixed - after another process deleted an index, a running server could not make it again
 
-It failed with "no such table: meta" until you started it again. Now it makes the index again.
+Indexing the folder again failed with "no such table: meta" until you restarted the server. Now it makes the index again.
+
+Not fixed: a running watcher does not notice that the index was deleted. At your next edit it can report success although it saved nothing. If you delete an index, index the folder again.
 
 ## [1.108.570] - 2026-12-26 - a rename answer follows the name through re-exports, and searches the files too large to index
 

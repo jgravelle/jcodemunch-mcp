@@ -1040,6 +1040,7 @@ async def _watch_single(
     # Set while a newer version's index is in the way (`_pause`): no event is
     # indexed and no retry is due, so the refusal is said once, not per edit.
     _paused = False
+    _paused_at: Optional[int] = None  # the index's stamp when last found newer
 
     def _pause(error: str) -> None:
         nonlocal _paused, _reindex_retry_at, _reindex_retry_attempts, _reindex_retry_delay
@@ -1121,9 +1122,14 @@ async def _watch_single(
             # under it, stays in `unread_files`, so the retry stays pending.
             _batch_files = {p for ct, p in relevant if p != folder_path}
             if _paused:
-                if not relevant or await asyncio.to_thread(
-                    store.newer_format_error, _repo_owner, _repo_store_name
-                ):
+                # Asked on idle wake-ups too: an edit made while the person
+                # rebuilds the index is announced once, before the rebuild ends.
+                # A missing index is not made again until somebody edits.
+                _stamp = await asyncio.to_thread(store.db_stamp, _repo_owner, _repo_store_name)
+                if not relevant and _stamp in (None, _paused_at):
+                    continue
+                if await asyncio.to_thread(store.newer_format_error, _repo_owner, _repo_store_name):
+                    _paused_at = _stamp
                     continue
                 # Edits were passed over meanwhile, so this is a full pass.
                 _paused = False

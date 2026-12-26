@@ -36,7 +36,7 @@ from ..security import (
 )
 from ..storage import IndexStore
 from .index_folder import index_folder
-from ._utils import resolve_repo
+from ._utils import REPLACED_NEWER, resolve_repo
 from ..path_prefix import below_on_disk
 
 logger = logging.getLogger(__name__)
@@ -764,6 +764,8 @@ def index_dependency(
         # The snapshot is our own copy, already filtered file by file above;
         # a package's .gitignore (often listing dist/) must not drop its code.
         paths_honor_gitignore=False,
+        # ...and `paths` names all of it, so this is a whole index.
+        replace_newer=True,
     )
     if not (isinstance(result, dict) and result.get("success")):
         return {"error": f"Indexing the snapshot failed: {result}", "resolved": resolved}
@@ -817,6 +819,9 @@ def index_dependency(
         # In the body, not _meta: _meta is stripped on a default install, and
         # what the copy withheld is part of the answer.
         response["skipped_on_copy"] = copied["skipped"]
+    replaced = [w for w in result.get("warnings") or [] if w.startswith(REPLACED_NEWER)]
+    if replaced:
+        response["warnings"] = replaced
     if notes:
         response["_meta"]["notes"] = notes
     return response
