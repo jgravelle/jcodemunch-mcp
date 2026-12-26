@@ -1609,6 +1609,10 @@ class IndexStore:
         """A file's text from the content cache (path-contained); None if absent."""
         return self._sqlite.read_cached_source(owner, name, file_path)
 
+    def content_mark(self, owner: str, name: str) -> Optional[str]:
+        """A value that every save of this index's files or symbols changes."""
+        return self._sqlite.content_mark(owner, name)
+
     def text_as_indexed(
         self, owner: str, name: str, file_path: str, digest: Optional[str], root: Optional[str]
     ) -> Optional[str]:

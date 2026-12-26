@@ -314,21 +314,50 @@ def mask_text_of(text: str, pieces: KeyPieces, unread: bool) -> str:
     return mask_lookalikes(text, _SENT)[0] if unread else mask_pieces(text, pieces)[0]
 
 
+def _names(value: Any, depth: int = 0) -> Iterator[str]:
+    """What the reply gives as the name of something: an identifier shorter than
+    a full line of a key."""
+    if depth > 20:
+        return
+    if isinstance(value, dict):
+        name = value.get("name")
+        if isinstance(name, str) and len(name) < _KEY_LINE and name.isidentifier():
+            yield name
+    for item in value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ():
+        yield from _names(item, depth + 1)
+
+
 def mask_unread(
     result: Any, sent: bool = False, paths: Iterable[str] = ()
 ) -> tuple[Any, int]:
     """``result`` without any long run that looks like key text. A run that is a
     part of ``paths`` stays: a long path looks like one, and the reply is no use
-    without it."""
-    keep = "\0".join(paths)
+    without it. So does the name of a symbol, unless it is ``sent``."""
+    keep = "\0".join([*paths, *(() if sent else _names(result))])
     size = (_SENT,) if sent else ()
     return _in_every_string(
         result, lambda text: mask_lookalikes(text, *size, keep=keep)
     )
 
 
+#: The narrowest key line that is masked whatever stands around it.
+_KEY_LINE = 40
 #: Sent to a service and no file to ask: the shortest run that is masked.
 _SENT = 8
+
+
+def index_marks(arguments: dict, storage_path: Optional[str] = None) -> dict:
+    """The state of each index a call names, one value for each save of it."""
+    from .storage import IndexStore
+    from .tools._utils import resolve_repo
+
+    marks, store = {}, IndexStore(base_path=storage_path)
+    for repo in _repos(None, arguments):
+        try:
+            marks[repo] = store.content_mark(*resolve_repo(repo, storage_path))
+        except Exception:  # no such index, or it cannot be read: the tool says so
+            logger.debug("no state of the index of %s", repo, exc_info=True)
+    return marks
 
 
 def mask_reply_keys(
@@ -337,12 +366,16 @@ def mask_reply_keys(
     storage_path: Optional[str] = None,
     *,
     sent: bool = False,
+    before: Optional[dict] = None,
 ) -> tuple[Any, int, bool]:
     """``(result, count, unread)``: ``result`` without any part of a private key
     that stands in a file it names, how many strings held one, and whether text
     was masked because a named file could not be read. Then every long run that
     looks like key text is masked as well; every short one too when the text is
     ``sent`` to a service.
+
+    ``before`` is :func:`index_marks` from before the tool ran. An index saved
+    again since holds another text than the reply may show, so none is known.
 
     Nothing is read unless some string looks like key text.
     """
@@ -387,6 +420,8 @@ def mask_reply_keys(
             )
             found.append(pieces)
             unread = unread or linked or bool(missed)
+        if before is not None and repo in before:  # asked last: a save may still run
+            unread = unread or store.content_mark(owner, name) != before[repo]
     pieces, count = _joined(found), 0
     if pieces.lines:
         result, count = _in_every_string(result, lambda text: mask_pieces(text, pieces))

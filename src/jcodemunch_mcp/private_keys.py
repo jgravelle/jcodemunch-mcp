@@ -44,6 +44,8 @@ _SHORT_LINE = 16
 _PIECE = 8
 #: The most that stands between two lines of one key.
 _GAP = 200
+#: The index cuts no signature or summary shorter than this.
+_CUT = 90
 #: Encryption or PGP headers between BEGIN and the key.
 _HEADERS = 800
 
@@ -343,28 +345,62 @@ def _plain(found: re.Match) -> str:
     )
 
 
+#: Between two lines of a key as a source lists them: no word stands there.
+_LISTED = re.compile(r"""[\s"'`+,.\\()\[\]]*""")
+
+
+def _could_be_key_text(text: str, runs: list[_Run], size: int) -> set[int]:
+    """The places in ``runs`` of what may be a line of a key, or a part of one.
+
+    Nothing here says that a key was near, and a stored signature or summary is
+    cut anywhere. So besides the long runs: a run that stands beside one of them
+    with no word between, one the text ends in, and a padded last line."""
+    found = {
+        i
+        for i, run in enumerate(runs)
+        if run.size >= (size if run.mixed else _LINE)
+        or run.size >= _PIECE
+        and run.mixed
+        and (_cut_off(run, text) or _padded_alone(run, text))
+    }
+    for order in (range(len(runs)), range(len(runs) - 1, -1, -1)):
+        before = None
+        for i in order:
+            if i not in found and before in found and runs[i].size >= _PIECE:
+                a, b = sorted((i, before))
+                between = text[runs[a].end : runs[b].start]
+                if len(between) <= _GAP and _LISTED.fullmatch(between):
+                    found.add(i)
+            before = i
+    return found
+
+
+def _cut_off(run: _Run, text: str) -> bool:
+    """Does ``text`` end in ``run``, and is it long enough to have been cut there?
+    A name by itself is not: `utf8Decode7`."""
+    return len(text) >= _CUT and not text[run.end :].strip(" .\u2026\"'`)")
+
+
 def _padded_alone(run: _Run, text: str) -> bool:
-    """Could ``run`` be a key's short last line, with no line above it to tell?
-    Padded, and a whole string or line: `name2=` before a value is neither."""
+    """Is ``run`` padded, and a whole string or line? `name2=` before a value is
+    neither."""
     before, after = text[max(0, run.start - 2) : run.start], text[run.end : run.end + 1]
-    return (
-        run.mixed
-        and run.size >= _PIECE
-        and text[run.end - 1] == "="
-        and (not before.strip(" \t") or before[-1] in "\"'`\n" or before in ("\\n", "\\r"))
+    return text[run.end - 1] == "=" and (
+        (not before.strip(" \t") or before[-1] in "\"'`\n" or before in ("\\n", "\\r"))
         and after in ("", '"', "'", "`", "\r", "\n", "\\")
     )
 
 
-def mask_lookalikes(text: str, size: int = _LINE, *, keep: str = "") -> tuple[str, int]:
+def mask_lookalikes(
+    text: str, size: int = _SHORT_LINE, *, keep: str = ""
+) -> tuple[str, int]:
     """``text`` without anything that could be key text, for when the file that
-    would tell cannot be read. Hashes and long mixed names go too, and what can be
-    the last line of a key (:func:`_padded_alone`); what stands in ``keep`` stays."""
+    would tell cannot be read. Hashes and long mixed names go too; what stands in
+    ``keep`` stays."""
     runs = _runs(text, 0, len(text))
     spans = [
-        (run.start, run.end)
-        for run in runs
-        if run.size >= (size if run.mixed else _LINE) or _padded_alone(run, text)
+        (runs[i].start, runs[i].end)
+        for i in sorted(_could_be_key_text(text, runs, size))
     ]
     spans = [(start, end) for start, end in spans if text[start:end] not in keep]
     return (_mask(text, spans), len(spans)) if spans else (text, 0)
