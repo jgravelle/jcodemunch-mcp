@@ -1,0 +1,141 @@
+"""Do the files the index left out write a name?
+
+A file over ``max_file_size``, and one that could not be read, has no symbols,
+imports or text in the index, so nothing that walks the index can see a use in
+it. Such a file is on the disk, and a rename asks it there.
+
+Text decides, not syntax: these files are too large to parse in a tool call, so
+the name in a comment counts too. That errs toward "undecided" and never
+toward "safe". A lock file or a JSON sample is not asked: one small enough to be
+indexed is no use of a name either.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+from pathlib import Path
+from typing import Iterable, Optional
+
+from ..parser.languages import get_language_for_path
+from ..retrieval.verdict import WITHHELD_FILES_KEY
+from ..security import resolve_within
+from ..word_rule import word_pattern
+from ._corpus_adequacy import DATA_LANGUAGES
+
+logger = logging.getLogger(__name__)
+
+#: A file over this is not searched, and says so.
+SEARCH_MAX_BYTES = 64 * 1024 * 1024
+#: How many files an answer names; the totals count every one.
+_NAMED = 20
+
+
+def _text_of(path: Path) -> Optional[str]:
+    """The text of *path*, or None when it cannot be read. Raises FileNotFoundError when it is gone.
+
+    NUL bytes are dropped, which leaves the ASCII names of a UTF-16 file
+    readable; other bytes that are not UTF-8 cannot hide an ASCII name.
+    """
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(SEARCH_MAX_BYTES + 1)
+    except FileNotFoundError:
+        raise
+    except OSError:
+        logger.debug("left-out file %s could not be read", path, exc_info=True)
+        return None
+    if len(raw) > SEARCH_MAX_BYTES:
+        return None
+    return raw.replace(b"\0", b"").decode("utf-8", "replace")
+
+
+def _spelling(name: str) -> str:
+    """How *name* is written at a use: `add` for Erlang's `add/2`, `btn` for `.btn`."""
+    if re.search(r"[./:#]", name):
+        return max(re.findall(r"\w+", name) or [name], key=len)
+    return name
+
+
+def named_in_left_out_files(index, names: Iterable[str]) -> Optional[dict]:
+    """Why a rename of these *names* is undecided for the files left out, or None.
+
+    ``name_in_left_out_file``: ``files`` holds the first place in each of them.
+    ``left_out_files_not_searched``: none was found, but ``not_read`` could not
+    be searched, or ``not_named`` files are only counted in the index.
+    """
+    from .index_folder import UNREADABLE_FILES_KEY  # noqa: PLC0415
+
+    cov = getattr(index, "coverage", None) or {}
+    withheld = cov.get("withheld") or {}
+    large = cov.get(WITHHELD_FILES_KEY)
+    large = set(large) if isinstance(large, dict) else set()
+    unread = set(cov.get(UNREADABLE_FILES_KEY) or ())
+    total = cov.get("withheld_files_total")
+    not_named = max(0, int((withheld.get("too_large") if total is None else total) or 0) - len(large))
+    not_named += max(0, int(withheld.get("unreadable") or 0) - len(unread))
+    listed = sorted(f for f in large | unread if get_language_for_path(f) not in DATA_LANGUAGES)
+    if not listed and not not_named:
+        return None
+
+    names = list(dict.fromkeys(names))
+    root = getattr(index, "source_root", None)
+    if not root:
+        count = len(listed) + not_named
+        return {
+            "reason": "left_out_files_not_searched",
+            "not_named": count,
+            "note": (
+                f"{count} file(s) of this repository are over max_file_size, so they are not in the index, and an "
+                "index made from GitHub has no folder to search them in. Clone the repository and run index_folder "
+                "on the clone, or raise max_file_size and index again."
+            ),
+        }
+
+    words = [(name, _spelling(name)) for name in names]
+    patterns = [(name, word, re.compile(word_pattern(word))) for name, word in words]
+    base = Path(root)
+    base_resolved = str(base.resolve())
+    there = os.path.isdir(base)
+    found: list[dict] = []
+    not_read: list[str] = []
+    for rel in listed:
+        path = resolve_within(base, rel, base_resolved=base_resolved) if there else None
+        try:
+            text = _text_of(path) if path is not None else None
+        except FileNotFoundError:
+            continue
+        if text is None:
+            not_read.append(rel)
+            continue
+        garbled = "\ufffd" in text
+        for name, word, pattern in patterns:
+            match = pattern.search(text) if word in text else None
+            if match:
+                found.append({"file": rel, "line": text.count("\n", 0, match.start()) + 1, "name": name})
+                break
+            if garbled and not word.isascii():
+                not_read.append(rel)
+                break
+    if not found and not not_read and not not_named:
+        return None
+
+    note = "This index leaves out files over max_file_size, so no use in them is in this answer. "
+    out: dict = {"reason": "name_in_left_out_file" if found else "left_out_files_not_searched"}
+    if found:
+        out["files"], out["files_total"] = found[:_NAMED], len(found)
+        first = found[0]
+        note += (
+            f"{first['name']!r} is written in {first['file']} (line {first['line']})"
+            + (f" and in {len(found) - 1} more" if len(found) > 1 else "")
+            + ". Read it there first, or raise max_file_size and run index_folder."
+        )
+    if not_read:
+        out["not_read"], out["not_read_total"] = not_read[:_NAMED], len(not_read)
+        note += f" {len(not_read)} could not be searched, {not_read[0]} among them."
+    if not_named:
+        out["not_named"] = not_named
+        note += f" {not_named} are only counted, not named: run index_folder on the whole folder to record them."
+    out["note"] = note.replace("  ", " ")
+    return out

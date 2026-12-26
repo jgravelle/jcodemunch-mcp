@@ -30,6 +30,7 @@ from ..storage import record_savings
 from ..parser.symbols import MEMBER_KINDS
 from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ._corpus_adequacy import NO_STORED_TEXT, partial_index, text_blockers
+from ._left_out import named_in_left_out_files
 from ._identifier_rules import check_identifier
 from ._rename_reach import go_dot_importers, go_package_files, rename_reach, uses_of
 from ._ruby_reach import NOWHERE, RubyReach, full_name, inside, merged, ruby_reach
@@ -2206,6 +2207,9 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
     # Collision check
     read = FileReader(index, store, owner, name)
     collision = _check_collision(index, new_name, sym_file, store, owner, name, depth, sym, read)
+    left_out = named_in_left_out_files(index, (sym_name, new_name)) if new_name != sym_name else None
+    if left_out and collision["safe"] is True:
+        collision = {"safe": None, "conflicts": [], "unresolvable": left_out}
 
     # Find affected files (importers that reference the name)
     affected, unresolvable = _find_affected_files(index, store, owner, name, sym_file, sym_name, depth)
@@ -2230,7 +2234,11 @@ def _plan_rename(index, store, owner, name, sym, new_name, depth):
         if blocks:
             edits.append({"file": fpath, "blocks": blocks})
 
+    # Only the old name in a file left out makes the list of edits short.
+    unresolvable = unresolvable or (named_in_left_out_files(index, (sym_name,)) if left_out else None)
     warnings = unsure + _scan_non_code_files(store, owner, name, index, sym_name)
+    if left_out:
+        warnings.append(left_out)
 
     # Fix F: Combine all warnings
     all_warnings = warnings + file_read_warnings
@@ -3598,7 +3606,7 @@ def _plan_signature_change(index, store, owner, name, sym, new_signature, depth)
     affected, unresolvable = _find_affected_files(index, store, owner, name, sym_file, sym_name, depth)
     read = FileReader(index, store, owner, name)
     only, unsure, unfollowed = _add_files_that_meet(index, read, sym, affected)
-    unresolvable = unresolvable or unfollowed
+    unresolvable = unresolvable or unfollowed or named_in_left_out_files(index, (sym_name,))
     # Also scan definition file for internal calls
     all_files = [sym_file] + [f for f in affected if f != sym_file]
 
