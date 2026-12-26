@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 from ..word_rule import word_pattern
 
@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 BARE = "bare"
 #: Names a member of something: `x.count`, `@count`, a field in a class body.
 MEMBER = "member"
+#: The name on the far side of an import, asked for with ``sources``: `helper`
+#: in `from .core import helper as h`. It binds nothing in this file.
+SOURCE = "source"
 
 _GRAMMARS = frozenset({"python", "javascript", "typescript", "tsx", "ruby", "go", "rust"})
 
@@ -80,28 +83,43 @@ class Occurrence(NamedTuple):
     on_self: bool = False
     #: False when no node could be read: no tree, or an ERROR node.
     certain: bool = True
+    #: Where the name starts in the text, in characters.
+    at: int = -1
+    #: What a MEMBER is read from (`a.b` in `a.b.NAME`) or a SOURCE is taken
+    #: from (`./core`), with no spaces; None when it is long.
+    origin: Optional[str] = None
+    #: BARE, but it may only spell a key: `T{NAME: 1}` in Go where `T` is
+    #: declared in another file, `{ NAME: }` in Ruby.
+    maybe_key: bool = False
 
 
-def occurrences(text: str, language: str, name: str) -> list[Occurrence]:
-    """Every occurrence of *name* in *text* that could matter to a rename, in order."""
+def occurrences(text: str, language: str, name: str, sources: bool = False) -> list[Occurrence]:
+    """Every occurrence of *name* in *text* that could matter to a rename, in order.
+
+    ``sources``: also the import sources, as :data:`SOURCE`.
+    """
     matches = list(re.finditer(word_pattern(name), text))
     if not matches:
         return []
     root = _parse(text, language)
+    broken: dict[int, bool] = {}
+    structs = _go_structs(root) if language == "go" and root is not None else {}
     out: list[Occurrence] = []
-    bare: list[tuple[int, object]] = []
+    bare: list[tuple[int, Any]] = []
     line, seen, byte = 1, 0, 0
     for m in matches:
         gap = text[seen:m.start()]
         line += gap.count("\n")
         byte += len(gap.encode("utf-8", "replace"))
         seen = m.start()
-        if root is None:
-            out.append(Occurrence(line, BARE, certain=False))
+        if root is None or _is_deep(root, byte):
+            out.append(Occurrence(line, BARE, certain=False, at=m.start()))
             continue
         size = len(m.group().encode("utf-8", "replace"))
-        occ = _classify(root, byte, byte + size, language, line)
+        occ = _source(root, byte, byte + size, line, broken) if sources else None
+        occ = occ or _classify(root, byte, byte + size, language, line, broken, structs)
         if occ is not None:
+            occ = occ._replace(at=m.start())
             if occ.kind == BARE and occ.certain:
                 bare.append((len(out), root.descendant_for_byte_range(byte, byte + size)))
             out.append(occ)
@@ -109,8 +127,8 @@ def occurrences(text: str, language: str, name: str) -> list[Occurrence]:
         for (i, _node), found in zip(bare, _python_scopes([node for _i, node in bare])):
             out[i] = out[i]._replace(module_name=found[0], binds_module=found[1])
     if language == "ruby":
-        for (i, _node), found in zip(bare, _ruby_roles([node for _i, node in bare], name)):
-            out[i] = out[i]._replace(ruby=found)
+        for (i, node), found in zip(bare, _ruby_roles([n for _i, n in bare], name)):
+            out[i] = out[i]._replace(ruby=found, maybe_key=node.type == "hash_key_symbol")
     return out
 
 
@@ -148,15 +166,82 @@ def _field_of(node) -> Optional[str]:
     return None
 
 
-def _classify(root, lo: int, hi: int, language: str, line: int) -> Optional[Occurrence]:
+#: How far down a tree a name is read. A node finds its parent by a walk from
+#: the root, so `x.count().count()...` a few thousand long took minutes.
+_DEEP = 250
+
+
+def _is_deep(root, byte: int) -> bool:
+    cursor = root.walk()
+    for _ in range(_DEEP):
+        if cursor.goto_first_child_for_byte(byte) is None:
+            return False
+    return True
+
+
+def _is_broken(node, broken: dict[int, bool]) -> bool:
+    """Is *node* in a part of the file that did not parse?
+
+    ``broken`` holds the answer for every node passed on the way, so names
+    nested in each other cost one walk between them.
+    """
+    path, answer = [], False
+    while node is not None and node.id not in broken:
+        path.append(node.id)
+        if node.type == "ERROR" or node.is_missing:
+            answer = True
+            break
+        node = node.parent
+    else:
+        answer = broken[node.id] if node is not None else False
+    broken.update(dict.fromkeys(path, answer))
+    return answer
+
+
+#: The longest receiver whose text is read.
+_LONG = 300
+
+
+def _origin(node) -> Optional[str]:
+    if node is None or node.end_byte - node.start_byte > _LONG:
+        return None
+    return re.sub(r"\s+", "", _text(node)).replace("?.", ".")
+
+
+def _source(root, lo: int, hi: int, line: int, broken: dict[int, bool]) -> Optional[Occurrence]:
+    """The occurrence as an import source, or None when it is not one."""
     node = root.descendant_for_byte_range(lo, hi)
-    if node is None:
+    parent = node.parent if node is not None else None
+    if parent is None or _is_broken(node, broken):
+        return None
+    field = _field_of(node)
+    if parent.type in ("import_specifier", "export_specifier"):
+        if field != "name" or parent.child_by_field_name("alias") is None:
+            return None
+        up = parent
+        while up is not None and up.type not in ("import_statement", "export_statement"):
+            up = up.parent
+        source = up.child_by_field_name("source") if up is not None else None
+        return Occurrence(line, SOURCE, origin=(_origin(source) or "").strip("'\"")) if source is not None else None
+    if parent.type == "dotted_name" and parent.parent is not None and parent.parent.type == "aliased_import":
+        statement = parent.parent.parent
+        if _field_of(parent) != "name" or statement is None or statement.type != "import_from_statement":
+            return None
+        return Occurrence(line, SOURCE, origin=_origin(statement.child_by_field_name("module_name")))
+    if parent.type == "pair_pattern" and field == "key":
+        # `const { NAME: x } = core`, or `= require("./core")`
+        up = parent.parent.parent if parent.parent is not None else None
+        value = up.child_by_field_name("value") if up is not None and up.type == "variable_declarator" else None
+        return Occurrence(line, SOURCE, origin=_origin(value)) if value is not None else None
+    return None
+
+
+def _classify(
+    root, lo: int, hi: int, language: str, line: int, broken: dict[int, bool], structs: dict[str, bool]
+) -> Optional[Occurrence]:
+    node = root.descendant_for_byte_range(lo, hi)
+    if node is None or _is_broken(node, broken):
         return Occurrence(line, BARE, certain=False)
-    up = node
-    while up is not None:
-        if up.type == "ERROR" or up.is_missing:
-            return Occurrence(line, BARE, certain=False)
-        up = up.parent
 
     kind = node.type
     if "comment" in kind:
@@ -181,6 +266,10 @@ def _classify(root, lo: int, hi: int, language: str, line: int) -> Optional[Occu
         return None
     if _is_object_key(node, field, language):
         return None
+    if language == "go" and ptype == "literal_element":
+        is_key = _go_struct_key(parent, structs)
+        if is_key is not False:
+            return Occurrence(line, BARE, maybe_key=True) if is_key is None else None
 
     if kind in ("instance_variable", "class_variable"):
         return Occurrence(line, MEMBER, owner=_enclosing_class(node, language))
@@ -189,6 +278,7 @@ def _classify(root, lo: int, hi: int, language: str, line: int) -> Optional[Occu
         return Occurrence(
             line, MEMBER, owner=_receiver_owner(node, receiver, language),
             on_self=_text(receiver) in _SELF_WORDS and (node.start_byte, node.end_byte) == (lo, hi),
+            origin=_origin(receiver),
         )
     if kind in ("property_identifier", "private_property_identifier", "field_identifier"):
         # A field or method name where it is declared, or a key.
@@ -237,6 +327,12 @@ def _go_import_binds(node, lo: int, hi: int) -> bool:
     # The last match in the path is the one that stands for the segment.
     tail = node.text[hi - node.start_byte:].decode("utf-8", "replace").strip('"`')
     return word in re.split(r"[-.]", last) and "/" not in re.sub(r"/v\d+$", "", tail)
+
+
+def go_dot_import(text: str) -> Optional[int]:
+    """The line of the first `import . "x"`: it puts every exported name of x in the file."""
+    m = re.search(r"""^[ \t]*(?:import[ \t]+)?\.[ \t]*["`]""", text, re.M)
+    return text.count("\n", 0, m.start()) + 1 if m else None
 
 
 def go_package_use(text: str, name: str) -> Optional[int]:
@@ -314,43 +410,41 @@ def _is_object_key(node, field: Optional[str], language: str) -> bool:
         return parent.child_by_field_name("value") is not None
     if parent.type in ("field_initializer", "field_pattern") and node.type == "field_identifier":
         return True
-    if parent.type == "literal_element" and language == "go":
-        keyed = parent.parent
-        return (
-            keyed is not None and keyed.type == "keyed_element"
-            and keyed.children[0].id == parent.id and _go_struct_literal(keyed)
-        )
     return False
 
 
-def _go_struct_literal(keyed) -> bool:
-    """Is the literal's type a struct declared in this file?
+def _go_structs(root) -> dict[str, bool]:
+    """Each type the file declares at its top, and whether it is a struct."""
+    out = {}
+    for top in root.children:
+        for spec in top.children if top.type == "type_declaration" else ():
+            if spec.type == "type_spec":
+                body = spec.child_by_field_name("type")
+                out[_text(spec.child_by_field_name("name"))] = body is not None and body.type == "struct_type"
+    return out
+
+
+def _go_struct_key(element, structs: dict[str, bool]) -> Optional[bool]:
+    """Is the element the KEY of a struct literal? None when nothing here says.
 
     `T{count: 1}` names a field when T is a struct and READS `count` when T is
-    a map, and the two parse alike. Only a declaration settles it.
+    a map, and the two parse alike. Only the declaration of T settles it, and
+    that may be in another file.
     """
-    value = keyed.parent
-    literal = value.parent if value is not None else None
-    if literal is None or literal.type != "composite_literal":
+    keyed = element.parent
+    if keyed is None or keyed.type != "keyed_element" or keyed.children[0].id != element.id:
         return False
+    literal = keyed.parent.parent if keyed.parent is not None else None
+    if literal is None or literal.type != "composite_literal":
+        return None  # `[]T{{count: 1}}`: the type is written further out
     kind = literal.child_by_field_name("type")
     if kind is None:
-        return False
+        return None
     if kind.type == "struct_type":
         return True
-    if kind.type != "type_identifier":
+    if kind.type in ("map_type", "slice_type", "array_type", "implicit_length_array_type"):
         return False
-    root = literal
-    while root.parent is not None:
-        root = root.parent
-    for top in root.children:
-        if top.type != "type_declaration":
-            continue
-        for spec in top.children:
-            if spec.type == "type_spec" and _text(spec.child_by_field_name("name")) == _text(kind):
-                body = spec.child_by_field_name("type")
-                return body is not None and body.type == "struct_type"
-    return False
+    return structs.get(_text(kind)) if kind.type == "type_identifier" else None
 
 
 def _receiver(node, field: Optional[str], language: str):
@@ -474,10 +568,16 @@ def _ruby_roles(nodes: list, name: str) -> list[Optional[str]]:
             or (kind == "for" and field == "pattern")
         ):
             bound.add(key)
-    return [
-        None if node.type != "identifier" or _text(node) != name else "local" if key in bound else "call"
-        for node, key in placed
-    ]
+
+    def role(node, key) -> Optional[str]:
+        kind = node.type
+        if kind not in ("identifier", "hash_key_symbol") or _text(node) != name:
+            return None  # `{ count: }` reads `count` too
+        if node.parent.type == "call" and _field_of(node) == "method":
+            return "call"  # `count(2)` is one whatever `count` holds
+        return "local" if key in bound else "call"
+
+    return [role(node, key) for node, key in placed]
 
 
 # ── Which scope a Python name means ───────────────────────────────────────
