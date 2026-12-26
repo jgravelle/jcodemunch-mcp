@@ -632,7 +632,7 @@ def test_an_answer_built_from_another_tools_answer_says_what_was_not_read(tmp_pa
     whole = said["whole"]
     assert whole.risk["risk_level"] and whole.risk["untested_count"] == 1 and "unreadable_note" not in whole.risk
     assert "Modified symbols" in whole.text and "Risk surface" in whole.text
-    assert whole.broke
+    assert list(whole.broke) == ["last_breaking_change"]
     assert "top_hotspots_error" not in whole.health
     assert not any(repair in str(got) for got in vars(whole).values())
 
@@ -643,9 +643,9 @@ def test_an_answer_built_from_another_tools_answer_says_what_was_not_read(tmp_pa
     assert all(risk["signal_breakdown"][axis]["score"] is None for axis in risk["unmeasurable_axes"])
     assert repair in risk["unreadable_note"] and risk["_meta"]["confidence_level"] == "low"
     assert not any("No major risk" in line for line in risk["recommendations"])
-    assert said["blobs"].broke is None
 
     for name in ("blobs", "trees"):
+        assert said[name].broke == {"last_breaking_change_unmeasured": "history_incomplete"}
         assert repair in said[name].text, (name, said[name].text)
         assert repair in said[name].review, (name, said[name].review)
     assert "What changed since the last session could not be read" in said["trees"].text
