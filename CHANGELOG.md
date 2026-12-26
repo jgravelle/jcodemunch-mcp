@@ -4,7 +4,7 @@
 
 ### Fixed - a file path written another way finds the file (#1807)
 
-A tool that takes a path compared its text exactly with the index. `./pkg/gen.py`, `pkg/common/../gen.py`, `pkg\gen.py` and the full path all missed the indexed `pkg/gen.py`. Two tools hid that: `get_file_outline` answered with an empty list, and `find_importers` with `importer_count: 0`, which reads as "nobody uses this file". Reported by @MariusAdrian88 with a tested patch, which this fix started from.
+A tool that takes a path compared its text exactly with the index. `./pkg/gen.py`, `pkg/common/../gen.py`, `pkg\gen.py` and the full path all missed the indexed `pkg/gen.py`. Three tools hid that: `get_file_outline` answered with an empty list, `get_runtime_coverage` with zeros, and `find_importers` with `importer_count: 0`, which reads as "nobody uses this file". Reported by @MariusAdrian88 with a tested patch, which this fix started from.
 
 Now one step reads a path in any of these spellings before a tool sees it. A test reads every tool's parameters and fails on a new path parameter that nobody has decided about. A path that finds a file today is used as you wrote it.
 
@@ -12,10 +12,12 @@ Now one step reads a path in any of these spellings before a tool sees it. A tes
 
 - **A file that is not in the index is an error** in `get_file_outline`, `find_importers` and `get_runtime_coverage`, where the answer was an empty list or zero.
 - **A folder or a pattern that matches no indexed file is named** in `path_not_found`, in every tool that takes one. `search_symbols` and `get_ranked_context` no longer call something absent when they searched no file.
-- **`get_ranked_context` with a folder as `scope` reads that folder.** Until now `scope="src"` matched no file, so it answered that nothing exists there. With `fusion=true` it now also says so when a name is really not in the folder, as the default mode does.
+- **`get_ranked_context` with a folder as `scope` reads that folder.** Until now `scope="src"` matched no file, so it answered that nothing exists there. With `fusion=true` it now also answers "No implementation found" when a name is really not in the folder, as the default mode does.
 - `find_similar_symbols` finds candidates for a scope such as `**/sub`.
+- `.` as the folder means the whole project in `find_similar_symbols`, `get_decorator_census`, `get_file_tree` and `get_parity_map`, where the answer was empty.
+- **Brackets in a `file_pattern` or `scope` are read as a name too.** `app/[id]/page.ts` finds that file of a Next.js project, where it matched nothing. `[id]` still stands for one character as well.
 
-In our comparison of 776 calls with 1.108.565, no call with an ordinary path lost a result, and no delete, edit, rename or unused-code answer became more confident.
+We ran 776 different calls on 1.108.565 and on this version. No call with an ordinary path lost a result, and no delete, edit, rename or unused-code answer became more confident.
 
 ### Documentation
 

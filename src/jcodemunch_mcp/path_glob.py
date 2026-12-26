@@ -10,6 +10,9 @@ as a whole segment matches zero or more directories, so `src/**/*.py` matches
 `src/a.py`; for up to three of them per pattern (`_MAX_GLOBSTARS`), past which
 each needs at least one directory.
 
+`[id]` stands for one character, `i` or `d`, and also for a name that is written
+so: `app/[id]/page.ts` finds that file of a Next.js project (#1807).
+
 A backslash in the path or the pattern is read as `/`. Matching is
 case-sensitive on every platform, as repository paths are.
 
@@ -65,6 +68,12 @@ def _globstar_variants(pattern: str) -> list[str]:
 
 def _regex_source(pattern: str) -> str:
     pattern = _normalise(pattern)
+    if "[" in pattern:
+        return f"{_as_written(pattern)}|{_as_written(pattern.replace('[', '[[]'))}"
+    return _as_written(pattern)
+
+
+def _as_written(pattern: str) -> str:
     if is_anchored(pattern):
         return "|".join(
             f"(?:{fnmatch.translate(v)})" for v in _globstar_variants(pattern)

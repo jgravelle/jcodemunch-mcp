@@ -326,6 +326,43 @@ def test_one_rule_for_every_scope(path, scope, inside):
     assert _in_scope(path, scope) is inside, "an uncommitted edit there counts for a scan of that scope"
 
 
+@pytest.mark.parametrize(
+    "path, pattern, found",
+    [
+        ("app/[id]/page.ts", "app/[id]/page.ts", True),
+        ("app/[id]/page.ts", "app/[id]/*", True),
+        ("app/[id]/page.ts", "app/**/[id]/*.ts", True),
+        ("app/[...slug]/page.ts", "app/[...slug]/page.ts", True),
+        ("app/[id]/[[...tab]]/page.ts", "app/[id]/[[...tab]]/page.ts", True),
+        ("app/[id].ts", "[id].ts", True),
+        ("app/i/page.ts", "app/[id]/page.ts", True),  # as before: one of the letters
+        ("app/x/page.ts", "app/[id]/page.ts", False),
+        ("app/id/page.ts", "app/[id]/page.ts", False),
+        ("other/app/[id]/page.ts", "app/[id]/page.ts", False),
+    ],
+)
+def test_brackets_in_a_pattern_are_also_a_name(path, pattern, found):
+    from jcodemunch_mcp import path_glob
+
+    assert path_glob.matches(path, pattern) is found
+    assert path_glob.any_match([path], pattern) is found
+    assert path_glob.in_scope(path, pattern) is found
+
+
+@pytest.mark.parametrize(
+    "tool, key", [("search_symbols", "file_pattern"), ("search_text", "file_pattern"), ("get_ranked_context", "scope")]
+)
+def test_a_file_with_brackets_in_its_path_is_found_by_that_path(project, ask, tool, key):
+    """A Next.js route has such a path. "No indexed file matches" was not true of it."""
+    here = project[2] / "app" / "[id]" / "page.py"
+    for form in ("app/[id]/page.py", "app/[id]/*", "./app/[id]/page.py", str(here)):
+        got = ask(tool, query="page", **{key: form})
+        said = json.dumps(got)
+        assert "No indexed file" not in said and "path_not_found" not in got, (form, got)
+        got.pop(key, None)
+        assert "app/[id]/page.py" in json.dumps(got), (form, got)
+
+
 @pytest.mark.parametrize("fusion", [False, True])
 def test_a_symbol_search_over_no_file_is_not_an_absence(ask, monkeypatch, fusion):
     from jcodemunch_mcp import config
