@@ -26,12 +26,16 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .. import path_glob
+from ..bounded_regex import BoundedRegex
 from ..storage import IndexStore
 from ..parser.languages import LANGUAGE_EXTENSIONS, LANGUAGE_REGISTRY
 from ._utils import resolve_repo
 from ._test_paths import is_test_file
 
 logger = logging.getLogger(__name__)
+
+#: Matching time one call's `string:` or `comment:` regex may use, all files together.
+REGEX_BUDGET_SEC = 2.0
 
 # ---------------------------------------------------------------------------
 # Universal node-type mapping — one concept, every grammar
@@ -813,18 +817,21 @@ def _parse_threshold(value: str) -> Optional[int]:
 
 
 def _run_custom_pattern(parsed: dict, root_node, lang: str,
-                        source_bytes: bytes) -> list[dict]:
-    """Execute a parsed custom pattern against an AST."""
+                        source_bytes: bytes, regex: Optional[BoundedRegex] = None) -> list[dict]:
+    """Execute a parsed custom pattern against an AST.
+
+    ``regex``: the compiled pattern of a `string:` or `comment:` query, None
+    when it does not compile. One object serves every file, so the time budget
+    is for the whole call.
+    """
     ptype = parsed["type"]
 
     if ptype == "call":
         return _custom_call_search(root_node, lang, source_bytes, parsed["name_glob"])
     elif ptype == "string":
-        return _custom_string_search(root_node, source_bytes,
-                                     parsed["regex"], parsed["flags"])
+        return _custom_string_search(root_node, source_bytes, regex) if regex else []
     elif ptype == "comment":
-        return _custom_comment_search(root_node, source_bytes,
-                                      parsed["regex"], parsed["flags"])
+        return _custom_comment_search(root_node, source_bytes, regex) if regex else []
     elif ptype == "nesting":
         return _detect_deeply_nested(root_node, lang, source_bytes, parsed["threshold"])
     elif ptype == "loops":
@@ -878,59 +885,47 @@ def _custom_call_search(node, lang: str, source_bytes: bytes,
     return matches
 
 
-def _custom_string_search(node, source_bytes: bytes,
-                          regex: str, flags: int) -> list[dict]:
+def _regex_rows(found: list, regex: BoundedRegex, strip: bool = False) -> list[dict]:
+    """A row for each ``(node, text)`` whose text the caller's regex matches."""
+    rows = []
+    for i in regex.matching([text for _node, text in found]):
+        node, text = found[i]
+        rows.append({
+            "line": node.start_point[0] + 1,
+            "end_line": node.end_point[0] + 1,
+            "column": node.start_point[1],
+            "snippet": (text.strip() if strip else text)[:200],
+        })
+    return rows
+
+
+def _custom_string_search(node, source_bytes: bytes, regex: BoundedRegex) -> list[dict]:
     """Find string literal nodes matching a regex."""
     string_types = {"string", "string_literal", "template_string",
                     "interpreted_string_literal", "raw_string_literal",
                     "encapsed_string", "heredoc_body", "string_content",
                     "concatenated_string"}
-    try:
-        pat = re.compile(regex, flags)
-    except re.error:
-        return []
-
-    matches = []
+    found = []
     stack = [node]
     while stack:
         current = stack.pop()
         if current.type in string_types:
-            text = _node_text(current, source_bytes)
-            if pat.search(text):
-                matches.append({
-                    "line": current.start_point[0] + 1,
-                    "end_line": current.end_point[0] + 1,
-                    "column": current.start_point[1],
-                    "snippet": text[:200],
-                })
+            found.append((current, _node_text(current, source_bytes)))
             continue  # Don't recurse into string children
         stack.extend(reversed(current.children))
-    return matches
+    return _regex_rows(found, regex)
 
 
-def _custom_comment_search(node, source_bytes: bytes,
-                           regex: str, flags: int) -> list[dict]:
+def _custom_comment_search(node, source_bytes: bytes, regex: BoundedRegex) -> list[dict]:
     """Find comment nodes matching a regex."""
-    try:
-        pat = re.compile(regex, flags)
-    except re.error:
-        return []
-
-    matches = []
+    found = []
     stack = [node]
     while stack:
         current = stack.pop()
         if current.type in _COMMENT_NODES:
-            text = _node_text(current, source_bytes)
-            if pat.search(text):
-                matches.append({
-                    "line": current.start_point[0] + 1,
-                    "end_line": current.end_point[0] + 1,
-                    "column": current.start_point[1],
-                    "snippet": text.strip()[:200],
-                })
+            found.append((current, _node_text(current, source_bytes)))
         stack.extend(reversed(current.children))
-    return matches
+    return _regex_rows(found, regex, strip=True)
 
 
 def _custom_long_functions(node, lang: str, source_bytes: bytes,
@@ -1085,6 +1080,8 @@ def search_ast(
 
     # Determine which detectors to run
     detectors: list[tuple[str, Any, dict]] = []  # (name, func, preset_meta_or_empty)
+    custom_regex: Optional[BoundedRegex] = None
+    timed_out = False
 
     if category:
         cat_lower = category.lower()
@@ -1111,6 +1108,11 @@ def search_ast(
                     "Custom syntax: call:NAME, string:/REGEX/, comment:/REGEX/, "
                     "nesting:N+, loops:N+, lines:N+."}
         detectors.append((pattern, None, {}))  # None func = custom
+        if "regex" in parsed:
+            try:
+                custom_regex = BoundedRegex(parsed["regex"], parsed["flags"], seconds=REGEX_BUDGET_SEC)
+            except re.error:
+                logger.debug("search_ast regex does not compile: %r", parsed["regex"])
 
     # Collect files to scan
     file_langs = getattr(index, "file_languages", {}) or {}
@@ -1149,7 +1151,7 @@ def search_ast(
     severity_counts: dict[str, int] = {"error": 0, "warning": 0, "info": 0}
 
     for fpath, lang_name in files_to_scan:
-        if len(all_matches) >= max_results:
+        if len(all_matches) >= max_results or timed_out:
             break
 
         abs_path = Path(source_root) / fpath
@@ -1193,7 +1195,8 @@ def search_ast(
                 if parsed is None:
                     continue
                 file_matches = _run_custom_pattern(parsed, tree.root_node,
-                                                   lang_name, source_bytes)
+                                                   lang_name, source_bytes, custom_regex)
+                timed_out = custom_regex is not None and custom_regex.cut
                 severity = _Severity.INFO
 
             for match in file_matches:
@@ -1214,6 +1217,9 @@ def search_ast(
 
         if file_had_matches:
             files_with_matches += 1
+
+    if custom_regex is not None:
+        custom_regex.close()
 
     # Sort: errors first, then warnings, then info; within severity by file+line
     severity_order = {"error": 0, "warning": 1, "info": 2}
@@ -1239,6 +1245,15 @@ def search_ast(
             "elapsed_ms": elapsed_ms,
         },
     }
+
+    if timed_out:
+        # In the body: `_meta` is stripped on a default install, and a list cut
+        # short must not read as "nothing else matches".
+        result["timed_out"] = True
+        result["note"] = (
+            f"The regex used up its {REGEX_BUDGET_SEC:g} seconds, so this list is not complete and an "
+            "empty one proves nothing. Narrow it with file_pattern, or use a simpler regex."
+        )
 
     if category:
         result["category"] = category

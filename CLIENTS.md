@@ -260,12 +260,16 @@ and secure the endpoint by network binding instead.
 
 ```bash
 jcodemunch-mcp index .
-jcodemunch-mcp serve --transport sse --host <address> --port 8848
+JCODEMUNCH_ALLOWED_HOSTS=host.docker.internal \
+  jcodemunch-mcp serve --transport sse --host <address> --port 8848
 ```
 
 Leave `JCODEMUNCH_HTTP_TOKEN` **unset** — Odysseus's SSE client sends no
-`Authorization` header, so a token returns 401 on connect. With no token the
-server answers anyone who can reach it, so never use `--host 0.0.0.0` here:
+`Authorization` header, so a token returns 401 on connect.
+`JCODEMUNCH_ALLOWED_HOSTS` lists the name Odysseus calls the server by. A server
+with no token needs it when it listens on `127.0.0.1` or another loopback
+address. One that listens on another address, such as the Docker bridge
+gateway, answers Odysseus without it. With no token the server answers any program that can reach it, so never use `--host 0.0.0.0` here:
 `<address>` is the one address the Odysseus container reaches your host on.
 On Linux, start with the Docker bridge gateway, which
 `docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'`
@@ -407,7 +411,8 @@ connect to `http://<host>:8901/mcp` and send
 token is optional and everyone shares it; there are no per-user accounts.
 The server has no TLS of its own. To reach it from other machines, put it
 behind your own HTTPS reverse proxy rather than opening `--host 0.0.0.0`
-to the network.
+to the network. If you leave the token out, list the proxy's public name in
+`JCODEMUNCH_ALLOWED_HOSTS`, or the server refuses what the proxy passes on.
 
 Every client sees the same repos and the same index. Saves from different
 clients wait for each other, but indexing itself isn't coordinated, so

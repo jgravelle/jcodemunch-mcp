@@ -200,6 +200,7 @@ The legacy `suppress_meta` per-call parameter still works for backward compatibi
 | `transport` | str | `"stdio"` | Transport mode: `"stdio"`, `"sse"`, or `"streamable-http"`. |
 | `host` | str | `"127.0.0.1"` | Bind address for HTTP transports. |
 | `port` | int | `8901` | Port for HTTP transports. |
+| `allowed_hosts` | list | `[]` | Names a server without `JCODEMUNCH_HTTP_TOKEN` answers to, besides localhost and IP addresses: a proxy's or tunnel's public name, `host.docker.internal`, or the name of a web app that calls it. One name per entry, no wildcards; a port is ignored. An app that sends the origin `null` or `file://` cannot be listed and needs the token. Not used when the token is set. Read from your own config only. See [Without a token](SECURITY.md#http-without-a-token). |
 | `rate_limit` | int | `0` | Max requests per minute per client IP in HTTP mode. `0` = disabled. |
 
 ### Watcher
@@ -376,7 +377,7 @@ Place a `.jcodemunch.jsonc` file in your project root. It merges over the global
 
 A project file may turn a setting off but never on, for the settings that decide which folders are trusted, what is read or run, what is sent off the machine, and what a summarizer may bill:
 
-- `trusted_folders` and `trusted_folders_whitelist_mode` are read from your own config only.
+- `trusted_folders`, `trusted_folders_whitelist_mode` and `allowed_hosts` are read from your own config only.
 - `allow_paid_summaries`, `allow_remote_summarizer`, `use_ai_summaries`, `summarizer_body_chars`, `openai_extra_body`, `git_blame_enabled`, `redact_source_root`, `response_max_bytes` and `enrichment` are read from a project file only when the value is no more permissive than yours (for example `"use_ai_summaries": false`, `"redact_source_root": true`, or a smaller `response_max_bytes`). In `enrichment`, a project may set `lsp_enabled` to `false` but not `true`, and may not change `lsp_servers`.
 - `disabled_tools` in a project file adds to your list; it cannot re-enable a tool you disabled.
 - `exclude_secret_patterns` in a project file keeps only the exclusions your own config also makes.
@@ -414,6 +415,7 @@ Every `JCODEMUNCH_*` env var maps to a config key:
 | `JCODEMUNCH_TRANSPORT` | `transport` |
 | `JCODEMUNCH_HOST` | `host` |
 | `JCODEMUNCH_PORT` | `port` |
+| `JCODEMUNCH_ALLOWED_HOSTS` | `allowed_hosts` |
 | `JCODEMUNCH_WATCH` | `watch` |
 | `JCODEMUNCH_WATCH_DEBOUNCE_MS` | `watch_debounce_ms` |
 | `JCODEMUNCH_WATCH_ALL_SKIP_TEMP` | `watch_all_skip_temp` |
@@ -681,6 +683,7 @@ The following env vars work as a fallback for their config keys. Config file val
 | `JCODEMUNCH_TRANSPORT` | `transport` | `stdio` |
 | `JCODEMUNCH_HOST` | `host` | `127.0.0.1` |
 | `JCODEMUNCH_PORT` | `port` | `8901` |
+| `JCODEMUNCH_ALLOWED_HOSTS` | `allowed_hosts` | — |
 | `JCODEMUNCH_LOG_LEVEL` | `log_level` | `WARNING` |
 
 AI provider keys (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_BASE`, `MINIMAX_API_KEY`, `ZHIPUAI_API_KEY`, etc.), `JCODEMUNCH_SUMMARIZER_PROVIDER`, and `CODE_INDEX_PATH` are **always** read from env vars — they are never placed in config files.

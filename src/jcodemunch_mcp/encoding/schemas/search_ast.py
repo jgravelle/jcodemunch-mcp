@@ -53,7 +53,7 @@ _TABLES = [
         },
     ),
 ]
-_SCALARS = ("total_matches", "repo", "category", "pattern", "description", "truncated")
+_SCALARS = ("total_matches", "repo", "category", "pattern", "description", "truncated", "timed_out", "note")
 _JSON = ("severity_counts", "patterns_run")
 _META = (
     "elapsed_ms", "files_scanned", "files_with_matches", "languages_scanned",
@@ -63,6 +63,7 @@ _META_JSON = ("verdict", "languages_scanned")  # lists must survive compaction
 _SCALAR_TYPES: dict[str, str] = {
     "total_matches": "int",
     "truncated": "bool",
+    "timed_out": "bool",
     "_meta.elapsed_ms": "int",
     "_meta.files_scanned": "int",
     "_meta.files_with_matches": "int",

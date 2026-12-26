@@ -47,6 +47,9 @@ _INTENTIONAL_PIPE = {
     # cannot block on it the way #392's child blocked on the JSON-RPC channel.
     # Surfaced by the DEVNULL check when this guard was ported to jdoc/jdata.
     "tools/mermaid_viewer.py",
+    # Each request to the regex helper is one line it answers, and it ends itself
+    # when the time is up, so neither side can wait on the other for good.
+    "bounded_regex.py",
 }
 
 
