@@ -166,9 +166,18 @@ def test_the_text_for_groq_and_a_state_that_cannot_be_read(project, monkeypatch,
 def test_dense_text_takes_no_longer_than_its_length():
     import time
 
-    text = " ".join(["aB3dE5gH7j"] * 60_000) + " and more words"
+    def seconds(words):
+        text = " ".join(["aB3dE5gH7j"] * words) + " and more words"
+        spent = []
+        for _ in range(3):
+            start = time.perf_counter()
+            assert mask_lookalikes(text)[0].startswith("aB3dE5gH7j ")
+            spent.append(time.perf_counter() - start)
+        return min(spent)
+
+    # Four times the text: about 4 times as long, or 16 when each word reads the rest.
+    assert seconds(80_000) < 9 * seconds(20_000)
     start = time.perf_counter()
-    assert mask_lookalikes(text)[0].startswith("aB3dE5gH7j ")
     mask_lookalikes(f'"{KEY[1]}"' + "\\\\\\\\n" * 20 + "z" + KEY[2])
     assert time.perf_counter() - start < 5
 
@@ -236,4 +245,7 @@ def test_a_long_value_stays_readable_while_the_indexed_text_is_known(
     ],
 )
 def test_what_could_be_a_part_of_a_key_without_its_file(text, gone):
-    assert (mask_lookalikes(text)[0] != text) is gone
+    masked = mask_lookalikes(text)[0]
+    assert (masked != text) is gone
+    if KEY[1] in text:  # that line always goes; the piece beside it must go too
+        assert "wfgItIepZ" not in masked
