@@ -37,6 +37,7 @@ from ._csharp_imports import csharp_file_without_import_graph
 from ..storage import IndexStore
 from ..storage.generation import connect_readonly
 from ..parser.imports import resolve_specifier
+from ..git_read import renames_note
 from ._utils import resolve_repo
 from ._test_paths import is_test_file as _is_test_file  # noqa: F401  (the one rule, LEDGER L-101)
 
@@ -719,4 +720,6 @@ def get_pr_risk_profile(
             "as_of": snap.get("as_of"),
             "current": diagnostics_currency(snap.get("as_of"), live_git_head(cwd)),
         }
+    if git_ok:
+        response.update(renames_note(cwd))
     return response

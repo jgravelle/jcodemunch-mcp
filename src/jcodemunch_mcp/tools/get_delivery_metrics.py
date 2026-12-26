@@ -38,7 +38,7 @@ from ..storage import IndexStore
 from ._git_log_paths import git_log_meta_format, parse_commits_with_meta
 from ._utils import resolve_repo
 from .get_symbol_provenance import _classify_commit
-from ..git_read import git_env, git_read, renames_note
+from ..git_read import git_env, git_read, renames_note, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +171,7 @@ def get_delivery_metrics(
         timeout=45,
     )
     if rc2 != 0:
-        return {"error": f"git log failed: {err2 or 'unknown error'}"}
+        return {"error": f"git log failed: {err2 or 'unknown error'} {why_not_read(cwd)}".rstrip()}
 
     truncated = False
     commits: list[dict] = []

@@ -282,7 +282,7 @@ def get_changed_symbols(
         cwd=cwd,
     )
     if rc3 != 0:
-        return {"error": f"git diff failed: {diff_err}"}
+        return {"error": f"git diff failed: {diff_err} {why_not_read(cwd)}".rstrip()}
 
     all_diff_files: list[str] = []
     status_by_path: dict[str, str] = {}

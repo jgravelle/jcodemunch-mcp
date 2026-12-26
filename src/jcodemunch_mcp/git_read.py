@@ -13,6 +13,7 @@ come through here.
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import subprocess
 import time
@@ -20,13 +21,15 @@ from functools import lru_cache
 from typing import Mapping, Optional
 
 from .exe_path import resolve_program
-from .path_names import join_local
 
 _ALWAYS = ["-c", "log.showSignature=false", "-c", "submodule.recurse=false"]
 #: Settings that name a program Git starts for a `status`, a `diff` or an `ls-files --others`.
 #: `lfs.extension` is read by the Git LFS filter, which the user may have set for every project,
-#: and it does not mind upper or lower case.
-_PROGRAMS = r"^(filter\..*\.(clean|smudge|process|required)|core\.fsmonitor|lfs\.[Ee][Xx][Tt][Ee][Nn][Ss][Ii][Oo][Nn]\..*)$"
+#: and it does not mind upper or lower case. Matched here and not by Git, whose own
+#: matching can pass over a name that is not text.
+_PROGRAMS = re.compile(
+    rb"filter\..*\.(?:clean|smudge|process|required)|core\.fsmonitor|lfs\.(?i:extension)\..*", re.DOTALL
+)
 #: What `git lfs install --local` writes: the user's own `git-lfs`, found on PATH.
 _GIT_LFS = frozenset(
     f"git-lfs {what}"
@@ -38,12 +41,19 @@ _NO_PROTOCOL = secrets.token_hex(16)
 
 _NOT_IN_CLONE = (
     "This clone was made without the old versions of files (a partial clone), and jCodeMunch does not let Git "
-    "download them. `git fetch --refetch --no-filter` in the project brings them in (Git 2.36 or later)."
+    "download them. "
 )
 _RENAMES = (
     "In this partial clone, a file that was renamed and changed in the same commit counts as a new file from "
-    "there on. `git fetch --refetch --no-filter` in the project brings in what is missing (Git 2.36 or later)."
+    "there on. "
 )
+_REPAIR = (
+    "To bring in what is missing, if you trust this project, run `git config --unset "
+    "remote.{0}.partialclonefilter` and then `git fetch --refetch {0}` in it (Git 2.36 or later). That changes "
+    "this clone's Git setting and downloads its full history, which can be large."
+)
+#: Stands for a remote whose name is not put into a command.
+_SOME_REMOTE = "<remote>"
 
 
 class GitNotStarted(FileNotFoundError):
@@ -60,11 +70,8 @@ def git_env(env: Optional[Mapping[str, str]] = None) -> dict[str, str]:
     return {**(os.environ if env is None else env), "GIT_ALLOW_PROTOCOL": _NO_PROTOCOL, "GIT_NO_LAZY_FETCH": "1"}
 
 
-def git_read(cwd, *args: str, into_submodules: bool = False) -> list[str]:
-    """The command line for ``git <args>`` in ``cwd``, which only reads. Run it with ``env=git_env()``.
-
-    *into_submodules*: only for submodules `names_no_program` said yes to.
-    """
+def git_read(cwd, *args: str) -> list[str]:
+    """The command line for ``git <args>`` in ``cwd``, which only reads. Run it with ``env=git_env()``."""
     git, at = resolve_program("git"), 2 if args[0] == "-C" else 0
     command, off = args[at], list(_ALWAYS)
     if command in ("status", "diff", "ls-files"):  # they compare files on disk
@@ -74,7 +81,7 @@ def git_read(cwd, *args: str, into_submodules: bool = False) -> list[str]:
         else:
             off += _project_programs_off(git, cwd)
     plain = ["--no-ext-diff", "--no-textconv", "--submodule=short"] if command in ("diff", "show", "log") else []
-    if command in ("status", "diff") and not into_submodules:
+    if command in ("status", "diff"):
         # Git would look into each submodule with that submodule's own settings,
         # which are not read here. `subject_state` asks each one through here.
         plain.append("--ignore-submodules=dirty")
@@ -108,18 +115,19 @@ def _answers(command: list[str], cwd) -> bool:
 
 
 def _project_programs_off(git: str, cwd) -> list[str]:
-    ask = ["-z", "--get-regexp", _PROGRAMS]
-    code, said = _config(git, cwd, "--show-scope", *ask)
+    code, said = _config(git, cwd, "--list", "-z", "--show-scope")
     if code == 129:  # before Git 2.26 there is no scope: what this project's own file says
-        code, said = _config(git, cwd, "--local", "--includes", *ask)
+        code, said = _config(git, cwd, "--local", "--includes", "--list", "-z")
         said = b"".join(b"local\0" + entry + b"\0" for entry in said.split(b"\0") if entry)
-    if code not in (0, 1):
+    if code:
         raise GitNotStarted(f"git config answered {code}, so the project's own settings are not known")
     fields, off = said.split(b"\0"), []
     for scope, entry in zip(fields[::2], fields[1::2]):
         if scope in (b"system", b"global", b"command"):  # the user's own
             continue
         raw, _, raw_value = entry.partition(b"\n")
+        if not _PROGRAMS.fullmatch(raw):
+            continue
         value = raw_value.decode("utf-8", errors="replace")
         try:
             name = raw.decode("utf-8")
@@ -146,64 +154,46 @@ def _config(git: str, cwd, *args: str) -> tuple[int, bytes]:
     return said.returncode, said.stdout
 
 
-def git_folder(folder: str) -> Optional[str]:
-    """Where Git keeps its data for *folder*, from its own `.git` and read as Git reads it. None: not certain.
-
-    Raises `GitNotStarted` when that is on another computer.
-    """
-    own = os.path.join(folder, ".git")
-    if os.path.isdir(own):
-        return own
-    try:
-        with open(own, "rb") as file:
-            text = file.read(65536).rstrip(b"\r\n").decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    named = text.removeprefix("gitdir: ")
-    if named == text or named != named.strip() or not named.isprintable():
-        return None
-    at = join_local(folder, named)
-    if at is None:
-        raise GitNotStarted("the Git data of a folder is on another computer")
-    return str(at)
-
-
-def names_no_program(folder: str) -> bool:
-    """Whether *folder*'s own Git settings hold nothing that could name a program for `git status`.
-
-    By the words in the file, so that Git is not started for each submodule.
-    Yes is certain. No means that Git has to be asked (`git_read`).
-    """
-    at = git_folder(folder)
-    if at is None or os.path.lexists(os.path.join(at, "commondir")):  # the settings are somewhere else
-        return False
-    try:
-        with open(os.path.join(at, "config"), "rb") as file:
-            # Git drops a backslash inside a quoted name.
-            text = file.read().replace(b"\\", b"").lower()
-    except OSError:
-        return False
-    return not any(word in text for word in (b"filter", b"fsmonitor", b"include", b"extension.", b"worktreeconfig"))
-
-
 @lru_cache(maxsize=256)
-def is_partial(cwd) -> bool:
-    """Whether this is a partial clone. By its settings and not by Git's message, which Git translates."""
+def _partial_remote(cwd) -> Optional[str]:
+    """The remote a partial clone gets the rest from, None for a whole clone.
+
+    By its settings and not by Git's message, which Git translates.
+    """
     try:
-        code, _ = _config(
-            resolve_program("git"), cwd, "--get-regexp", r"^(remote\..*\.promisor|extensions\.partialclone)$"
+        code, said = _config(
+            resolve_program("git"), cwd, "-z", "--get-regexp",
+            r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$",
         )
     except OSError:
-        return False
-    return code == 0
+        return None
+    if code:
+        return None
+    entry, _, value = said.split(b"\0")[0].partition(b"\n")
+    name = value if entry.startswith(b"extensions.") else entry[len(b"remote.") :].rpartition(b".")[0]
+    # The project chose the name, and a person or an agent may run the command as it is shown.
+    return name.decode() if re.fullmatch(rb"\w[\w./-]*", name) else _SOME_REMOTE
+
+
+def is_partial(cwd) -> bool:
+    """Whether this is a partial clone."""
+    return _partial_remote(cwd) is not None
 
 
 def why_not_read(cwd) -> str:
     """What to tell the user when a read of an old file version failed: a sentence, or ""."""
-    return _NOT_IN_CLONE if is_partial(cwd) else ""
+    remote = _partial_remote(cwd)
+    return "" if remote is None else _NOT_IN_CLONE + _repair(remote)
+
+
+def _repair(remote: str) -> str:
+    said = _REPAIR.format(remote)
+    return f"{said} Here {_SOME_REMOTE} stands for the name of the clone's remote." if remote == _SOME_REMOTE else said
 
 
 def renames_note(cwd) -> dict[str, str]:
     """What an answer says about renames when `git_read` just asked for less. Nothing for a whole clone."""
     at = _shortened.get(str(cwd))
-    return {"history_note": _RENAMES} if at is not None and time.monotonic() - at < _SHORTENED_FOR else {}
+    if at is None or time.monotonic() - at >= _SHORTENED_FOR:
+        return {}
+    return {"history_note": _RENAMES + _repair(_partial_remote(cwd) or _SOME_REMOTE)}
