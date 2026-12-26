@@ -24,7 +24,7 @@ Now a file's text counts as known only if it is the text that was indexed. Other
 
 ### Corrected - `cache_mode: metadata_only` does store source text
 
-The setting's description said that no copy of your source is written. That was wrong: a full index of a local folder stores a copy of every file's text under `~/.code-index/`, as in the default mode. A later partial run does not update that copy, and removes it only when the file itself is gone. This release corrects the description and does not change the mode. **If your rules forbid a second copy of the source on the disk, do not rely on this setting.**
+The setting's description said that no copy of your source is written. That was wrong: a full index of a local folder stores a copy of every file's text under `~/.code-index/`, as in the default mode. A later partial run does not update that copy, and removes it only when the file itself is gone. This release corrects the description and does not change the mode. **If your rules forbid a second copy of the source on the disk, do not rely on this setting.** A config file you already have keeps the old description.
 
 ## [1.108.568] - 2026-12-26 - a project's own Git settings can no longer start a program, and one ignore line can no longer stop the server
 
