@@ -282,6 +282,16 @@ def test_a_message_says_what_a_pattern_is_relative_to(project, ask):
     assert "path_not_found" not in ask("search_text", query="send", file_pattern="{pkg,nope}/*.py")
 
 
+@pytest.mark.parametrize("tool", ["get_ranked_context", "get_repo_map"])
+def test_a_scope_that_names_a_file_at_the_top_is_not_that_name_in_any_folder(project, ask, tool):
+    more = {"query": "send"} if tool == "get_ranked_context" else {}
+    for scope in (str(project[2] / "gen.py"), "pkg/../gen.py", "./pkg/../gen.py"):
+        got = ask(tool, scope=scope, **more)
+        assert repr(scope) in got["path_not_found"], got
+        got.pop("scope", None)
+        assert "pkg/gen.py" not in json.dumps(got), got
+
+
 def test_ranked_context_keeps_an_exact_name_from_outside_the_scope_out(ask):
     assert ask("get_ranked_context", query="make_two", scope="pkg2")["context_items"]
     assert "make_two" not in json.dumps(ask("get_ranked_context", query="make_two send", scope="pkg")["context_items"])
@@ -343,7 +353,7 @@ def test_a_glob_scope_is_left_as_it_is(ask):
 class _Index:
     """An index as Linux can hold it: a backslash inside a file's own name."""
 
-    source_files = ["a\\b.py", "a/b.py", "dir\\x/c.py", "dir/x/d.py"]
+    source_files = ["a\\b.py", "a/b.py", "dir\\x/c.py", "dir/x/d.py", "top.py", "a/top.py"]
     source_root = "/home/me/p"
     coverage = {"withheld_files": {"big/data.py": {"size": 9, "limit": 1}}}
 
@@ -375,6 +385,11 @@ class _Index:
         ("file_pattern", "/home/me/p/b.py", "/home/me/p/b.py"),
         ("scope", "/home/me/p/b.py", "/home/me/p/b.py"),
         ("scope", "/home/me/p/a", "a"),
+        ("scope", "/home/me/p/top.py", "/home/me/p/top.py"),
+        ("scope", "a/../top.py", "a/../top.py"),
+        ("file_pattern", "/home/me/p/top.py", "/home/me/p/top.py"),
+        ("file_pattern", "{a,b/../x}/*.py", "{a,b/../x}/*.py"),
+        ("file_pattern", "./{a,b}/*.py", "{a,b}/*.py"),
         ("path_prefix", "a//", "a/"),
         ("new_file", "./new/e.py", "new/e.py"),
         ("new_file", "new\\e.py", "new/e.py"),

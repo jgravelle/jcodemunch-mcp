@@ -129,15 +129,16 @@ def respell(tool: str, arguments: dict, index_of: Callable[[str], Any]) -> dict:
             # other form is right whether or not it matches a file.
             # ⚠ Not a name alone: `path_glob` reads `gen.py` as "in any folder",
             # and the caller named the one at the top.
-            if "/" not in form:
+            # A `..` inside braces belongs to one alternative, so it is not resolved.
+            if "/" not in form or re.search(r"\{[^}]*\.\.", path):
                 continue
         elif key in FOLDERS:
             # `.` is the project folder, also where a file's name starts with a dot.
             files = index.source_files
             if form and (_answers(files, key, path) or not _answers(files, key, form)):
                 continue
-            if key == "scope" and form and "/" not in form and not _answers(files, "scope_path", form):
-                continue  # a file at the top, as for a pattern
+            if key == "scope" and form and "/" not in form and not any(f.startswith(form + "/") for f in files):
+                continue  # no folder has this name: a file at the top, or a pattern, as above
             if form and path[-1] in "/\\":
                 form += "/"  # `pkg/` is not `pkg2/`, and `get_file_tree` reads only the start
         elif _holds(index, path) or not form or not (key in NEW_FILES or _holds(index, form)):
