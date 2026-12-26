@@ -421,6 +421,13 @@
       "replacement": "tests/test_git_history_coverage.py::test_an_undated_cut_keeps_its_graph_coverage_and_nullable_date",
       "commit": "e165083dc79860f665197565ab71522474c87a88",
       "date": "2026-12-02"
+    },
+    {
+      "path": "tests/test_unloadable_index_rebuild_disclosure.py::test_downgrade_keeps_its_downgrade_remedy",
+      "lesson": "A full index over one that a newer version made must say so. The former test also pinned the remedy of that time, deleting the index by hand; the run that says it has just replaced the index, so there is nothing left to delete.",
+      "replacement": "tests/test_unloadable_index_rebuild_disclosure.py::test_downgrade_says_what_was_replaced",
+      "commit": "012d84d0",
+      "date": "2026-12-26"
     }
   ]
 }
