@@ -79,6 +79,17 @@ def _opaque_disclosure(boundary: DynamicBoundary, file_paths, counts) -> Optiona
     return None
 
 
+def _not_indexed(entry: dict, index, file_path: str) -> dict:
+    """*entry*, or an error in place of "0 importers" for a file the index does not hold (#1807).
+
+    Only an empty answer is replaced: an importer that was found stays found.
+    """
+    if entry["importers"] or index.has_source_file(file_path):
+        return entry
+    kept = {k: v for k, v in entry.items() if k not in ("importers", "importer_count")}
+    return {"error": f"File not found in index: {file_path}", **kept}
+
+
 def _find_importers_single(
     file_path: str,
     index,
@@ -169,7 +180,7 @@ def _find_importers_single(
                  "For usage-site matching beyond imports, also try check_references.".format(file_path),
         },
     })
-    return out
+    return _not_indexed(out, index, file_path)
 
 
 def _find_importers_batch(
@@ -246,7 +257,7 @@ def _find_importers_batch(
         block = _dynamic_block(boundary, file_path) if boundary else None
         if block:
             entry["dynamic_import_boundary"] = block
-        results.append(entry)
+        results.append(_not_indexed(entry, index, file_path))
 
     out: dict = {
         "repo": f"{owner}/{name}",
@@ -254,7 +265,7 @@ def _find_importers_batch(
     }
     # Opaque sites are repo-wide, so a batch names them once, not per file.
     unfollowed = (
-        _opaque_disclosure(boundary, file_paths, [e["importer_count"] for e in results])
+        _opaque_disclosure(boundary, file_paths, [e.get("importer_count", 0) for e in results])
         if boundary else None
     )
     if unfollowed:

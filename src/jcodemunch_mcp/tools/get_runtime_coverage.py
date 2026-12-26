@@ -174,6 +174,11 @@ def get_runtime_coverage(
                 (unmapped_limit,),
             ).fetchall()
         response["unmapped_runtime"] = [dict(r) for r in unmapped_rows]
+        # Zeroes for a file the index does not hold read as "never ran" (#1807).
+        if file_path and not total and not unmapped_rows and conn.execute(
+            "SELECT 1 FROM files WHERE path = ?", (file_path,)
+        ).fetchone() is None:
+            return {"error": f"File not found in index: {file_path}", "repo": response["repo"], "scope": scope}
     finally:
         conn.close()
 

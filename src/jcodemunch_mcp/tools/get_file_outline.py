@@ -38,6 +38,11 @@ def _get_file_outline_single(
             # #1396: in the body, because the default `meta_fields: []`
             # strips `_meta` and the verdict with it.
             out["withheld"] = withheld
+        else:
+            # An empty list alone reads as "this file has no symbols" (#1807).
+            for empty in ("language", "file_summary", "symbols"):
+                del out[empty]
+            out = {"error": f"File not found in index: {file_path}", **out}
         return out
 
     # Filter symbols to this file
