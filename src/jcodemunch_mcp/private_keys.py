@@ -343,15 +343,28 @@ def _plain(found: re.Match) -> str:
     )
 
 
+def _padded_alone(run: _Run, text: str) -> bool:
+    """Could ``run`` be a key's short last line, with no line above it to tell?
+    Padded, and a whole string or line: `name2=` before a value is neither."""
+    before, after = text[max(0, run.start - 2) : run.start], text[run.end : run.end + 1]
+    return (
+        run.mixed
+        and run.size >= _PIECE
+        and text[run.end - 1] == "="
+        and (not before.strip(" \t") or before[-1] in "\"'`\n" or before in ("\\n", "\\r"))
+        and after in ("", '"', "'", "`", "\r", "\n", "\\")
+    )
+
+
 def mask_lookalikes(text: str, size: int = _LINE, *, keep: str = "") -> tuple[str, int]:
     """``text`` without anything that could be key text, for when the file that
-    would tell cannot be read. Hashes and long mixed names go too; what stands in
-    ``keep`` stays."""
+    would tell cannot be read. Hashes and long mixed names go too, and what can be
+    the last line of a key (:func:`_padded_alone`); what stands in ``keep`` stays."""
     runs = _runs(text, 0, len(text))
     spans = [
         (run.start, run.end)
         for run in runs
-        if run.size >= (size if run.mixed else _LINE)
+        if run.size >= (size if run.mixed else _LINE) or _padded_alone(run, text)
     ]
     spans = [(start, end) for start, end in spans if text[start:end] not in keep]
     return (_mask(text, spans), len(spans)) if spans else (text, 0)

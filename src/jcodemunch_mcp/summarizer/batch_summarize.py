@@ -7,7 +7,6 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
@@ -16,7 +15,6 @@ from ..parser.symbols import Symbol
 from ..key_files import mask_text_of
 from ..private_keys import NO_KEYS, KeyPieces, key_pieces, may_hold_a_piece
 from ..redact import redact_text
-from ..security import resolve_within
 from .xml_doc import unwrap_xml_doc_summary
 
 logger = logging.getLogger(__name__)
@@ -452,8 +450,10 @@ class BaseSummarizer:
     max_tokens_per_batch: int = 500
     client: object = None
     repo: Optional[str] = None
-    # rel path -> the text the index holds for that file (the pipeline's
-    # `file_contents`, or the index's content cache). None: no source to send.
+    # rel path -> the text the symbols of that file were taken from (the
+    # pipeline's `file_contents`, or `IndexStore.text_as_indexed`), and None when
+    # no copy holds it any more. ⚠ Never another state of the file: its keys are
+    # learned from this text. None: no source to send.
     source_for: Optional[Callable[[str], Optional[str]]] = None
     _consecutive_failures: int = field(default=0, init=False, repr=False)
     _circuit_broken: bool = field(default=False, init=False, repr=False)
@@ -777,14 +777,10 @@ class BaseSummarizer:
         return redact_text(text)
 
     def _text_of(self, file: str) -> Optional[str]:
-        """The index's text of ``file``, or without one (`cache_mode:
-        metadata_only`) the file on disk. Only to learn from, never to send."""
+        """The text ``file`` had when it was indexed. Only to learn from. None is
+        "not known": the file on disk says nothing about a key it no longer holds."""
         try:
-            source = self.source_for(file) if self.source_for is not None else None
-            if source is None and self.repo and file:
-                path = resolve_within(Path(self.repo), file)
-                source = path.read_text("utf-8", "replace") if path else None
-            return source
+            return self.source_for(file) if self.source_for is not None else None
         except Exception:  # no text is no failure of the batch
             logger.debug("no text for %s", file, exc_info=True)
             return None
@@ -1512,8 +1508,9 @@ def summarize_symbols(
     honored at runtime (#304). Defaults to None for callers that don't have
     a repo context, preserving the global-only behavior.
 
-    `source_for` maps a rel path to the text the index holds for that file; it is
-    what `summarizer_body_chars` sends. Without it no symbol body is sent.
+    `source_for` maps a rel path to the text the file's symbols were taken from,
+    or None when no copy holds that text; it is what `summarizer_body_chars`
+    sends. Without it no symbol body is sent.
 
     `report`, when given, receives `provider_failed`: the ids of the symbols
     the provider was asked to summarize and did not (#1282). It is empty when

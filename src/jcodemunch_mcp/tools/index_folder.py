@@ -5101,9 +5101,11 @@ def index_folder(
                         len(_folder_existing_summaries) if _folder_existing_summaries else 0,
                     )
 
-            # summarizer_body_chars sends the text just written to the content cache.
+            # summarizer_body_chars sends the text just parsed.
             def _cached_source(rel: str) -> Optional[str]:
-                return store.read_cached_source(owner, repo_name, rel)
+                return store.text_as_indexed(
+                    owner, repo_name, rel, file_hashes.get(rel), str(folder_path)
+                )
 
             # (L-323) Stored summaries for the files this run re-summarizes, so
             # a provider that cannot answer leaves them in place.

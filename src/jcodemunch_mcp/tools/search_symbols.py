@@ -1729,7 +1729,7 @@ def _search_symbols_semantic(
             batch = missing[bi : bi + EMBED_BATCH_SIZE]
             try:
                 vecs = embed_texts(
-                    symbol_texts(batch, provider, store, owner, name, index.source_root), provider, model,
+                    symbol_texts(batch, provider, store, owner, name, index), provider, model,
                     task_type=doc_task_type,
                 )
                 for j, sym in enumerate(batch):

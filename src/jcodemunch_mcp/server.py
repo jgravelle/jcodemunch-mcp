@@ -8370,7 +8370,7 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         if _keys_unread and isinstance(result, dict):
             # In the body and as JSON, for the reasons at `surface_notice`.
             result = {**result, "masking_notice": (
-                "A file named here could not be read to look for a private key in it, "
+                "A file named here could not be read as it was when it was indexed, to look for a private key in it, "
                 "so every long run of characters that looks like key text is masked."
             )}
             _requested_format = "json"

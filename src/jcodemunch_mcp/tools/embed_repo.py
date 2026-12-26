@@ -441,7 +441,7 @@ REMOTE_PROVIDERS = ("gemini", "openai")
 
 
 def symbol_texts(
-    batch: list[dict], provider: str, store, owner: str, name: str, root: Optional[str] = None
+    batch: list[dict], provider: str, store, owner: str, name: str, index
 ) -> list[str]:
     """What represents each symbol, with credentials masked when it leaves the
     machine: a constant's signature holds its value. Each part on its own, so
@@ -449,7 +449,9 @@ def symbol_texts(
     if provider not in REMOTE_PROVIDERS:
         return [_sym_text(sym) for sym in batch]
     files = {sym.get("file") or "" for sym in batch}
-    pieces, unread = pieces_of_files(store, owner, name, files, root)
+    pieces, unread = pieces_of_files(
+        store, owner, name, files, index.source_root, hashes=index.file_hashes or {}
+    )
     parts = ("name", "signature", "summary")
     return [
         _sym_text(
@@ -612,7 +614,7 @@ def embed_repo(
     _embed_total = len(symbols_to_embed)
     for i in range(0, _embed_total, batch_size):
         batch = symbols_to_embed[i : i + batch_size]
-        texts = symbol_texts(batch, provider, store, owner, name, index.source_root)
+        texts = symbol_texts(batch, provider, store, owner, name, index)
         try:
             vecs = embed_texts(texts, provider, model, task_type=doc_task_type)
         except Exception as exc:

@@ -7,6 +7,7 @@ text of the WHOLE file behind each part of it (`private_keys.py`).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -14,9 +15,9 @@ import stat
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Optional
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 
-from .path_names import on_another_host
+from .path_names import join_local, on_another_host
 from .private_keys import (
     NO_KEYS,
     KeyPieces,
@@ -33,7 +34,7 @@ _CACHED_FILES = 65_536  # two for each file of a large repository; most hold no 
 _LARGEST = 64 * 1024 * 1024
 #: `get_project_intel` reads no more than this of a file the index does not hold.
 _OUTSIDE_LARGEST = 1024 * 1024
-_cache: "OrderedDict[tuple, KeyPieces]" = OrderedDict()
+_cache: "OrderedDict[tuple, tuple[KeyPieces, str]]" = OrderedDict()
 _cache_lock = threading.Lock()
 #: Windows opens a device for these in any folder, whatever follows the dot.
 _DEVICE = re.compile(
@@ -43,9 +44,15 @@ _DEVICE = re.compile(
 _NAME_END = re.compile(r"""[\s"'`()\[\]{},<>|]+""")
 
 
-def _pieces_of(path: Path) -> Optional[KeyPieces]:
-    """The key text of the file at ``path``, read once for each state of the
-    file. None: there is no such file. OSError: there is, and it is not readable."""
+def text_hash(text: str) -> str:
+    """What the indexer stores for a file's text (`file_hashes`)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _pieces_of(path: Path) -> Optional[tuple[KeyPieces, str]]:
+    """The key text of the file at ``path`` and the hash of its text, read once
+    for each state of the file. None: there is no such file. OSError: there is,
+    and it is not readable."""
     try:
         state = path.stat()
     except (FileNotFoundError, NotADirectoryError, ValueError):
@@ -57,12 +64,8 @@ def _pieces_of(path: Path) -> Optional[KeyPieces]:
             return _cache[stamp]
     if state.st_size > _LARGEST:
         raise OSError(f"{path} is too large to read for its key text")
-    data = path.read_bytes()
-    found = (
-        key_pieces([data.decode("utf-8", errors="replace")])
-        if b"PRIVATE" in data
-        else NO_KEYS
-    )
+    text = path.read_bytes().decode("utf-8", errors="replace")
+    found = key_pieces([text]) if "PRIVATE" in text else NO_KEYS, text_hash(text)
     with _cache_lock:
         _cache[stamp] = found
         while len(_cache) > _CACHED_FILES:
@@ -76,12 +79,26 @@ def _joined(found: Iterable[KeyPieces]) -> KeyPieces:
 
 
 def pieces_of_files(
-    store: Any, owner: str, name: str, files: Iterable[str], root: Optional[str] = None
+    store: Any,
+    owner: str,
+    name: str,
+    files: Iterable[str],
+    root: Optional[str] = None,
+    *,
+    hashes: Optional[Mapping[str, str]],
 ) -> tuple[KeyPieces, set[str]]:
     """``(key text, unread)`` of ``files``: from the index's own copy, and from
     the file under ``root``, which some tools read instead. ``unread`` are those
-    with no copy that could be read (`cache_mode: metadata_only` and the file is
-    gone or behind a link, a locked file): of them nothing is known, which is not "no key"."""
+    of which nothing is known, which is not "no key".
+
+    ⚠⚠ A signature or a summary is text of the file AS IT WAS INDEXED. A copy
+    that could be read says nothing about it unless it is that text: the key may
+    have been changed or taken out since, and a line of the old one then shows
+    with nothing to know it by. So a file counts as read only when a copy has
+    the hash the index stored (``hashes``). The two copies can both fail that:
+    `cache_mode: metadata_only` keeps none, and one can be missing or old.
+    ``hashes`` None: files the index does not hold, read from the disk by the
+    tool itself. The text it served is the text that is there."""
     bases = [
         Path(base)
         for base in (store._sqlite._content_dir_or_none(owner, name), root)
@@ -90,7 +107,7 @@ def pieces_of_files(
     disk = Path(root) if root else None
     found, unread, seen = [], set(), {}
     for file in files:
-        copies = []
+        copies, known = [], False
         for base in bases:
             try:
                 if base == disk and _behind_a_link(str(base), file, seen):
@@ -104,8 +121,9 @@ def pieces_of_files(
                 unread.add(file)
                 continue
             if copy is not None:
-                copies.append(copy)
-        if not copies:
+                copies.append(copy[0])
+                known = known or hashes is None or copy[1] == hashes.get(file)
+        if not known:
             unread.add(file)
         found += copies
     return _joined(found), unread
@@ -142,6 +160,20 @@ def _named_files(strings: Iterable[str], known: set) -> set[str]:
                 if form in known:
                     found.add(form)
     return found
+
+
+def read_own_file(root: Optional[str], name: str) -> Optional[str]:
+    """The text of ``name`` under ``root``. None: there is none, or it is behind
+    a link, or it cannot be read."""
+    try:
+        path = join_local(root, name) if root else None
+        if path is None or _behind_a_link(str(root), name):
+            return None
+        if path.stat().st_size > _LARGEST:
+            return None
+        return path.read_bytes().decode("utf-8", errors="replace")
+    except (OSError, ValueError):
+        return None
 
 
 #: Set in the tag of a link and a junction, not in that of a file kept in a cloud.
@@ -343,13 +375,18 @@ def mask_reply_keys(
         known = set(index.source_files)
         paths |= known
         files = _named_files(strings, known)
-        if root:
-            more, linked = _files_outside_the_index(strings, known, root)
-            files |= more
-            unread = unread or linked
-        pieces, missed = pieces_of_files(store, owner, name, files, root)
+        pieces, missed = pieces_of_files(
+            store, owner, name, files, root, hashes=index.file_hashes or {}
+        )
         found.append(pieces)
         unread = unread or bool(missed)
+        if root:
+            more, linked = _files_outside_the_index(strings, known, root)
+            pieces, missed = pieces_of_files(
+                store, owner, name, more, root, hashes=None
+            )
+            found.append(pieces)
+            unread = unread or linked or bool(missed)
     pieces, count = _joined(found), 0
     if pieces.lines:
         result, count = _in_every_string(result, lambda text: mask_pieces(text, pieces))

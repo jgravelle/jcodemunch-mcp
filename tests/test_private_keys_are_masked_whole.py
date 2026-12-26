@@ -956,8 +956,9 @@ def test_no_copy_in_the_index_is_no_reason_to_send_a_key(
         (src / "parts.py").unlink()
     if route == "summarize_repo":
         summarizer = BaseSummarizer(repo=str(src))
-        summarizer.source_for = lambda file: holder.read_cached_source(
-            owner, name, file
+        hashes = holder.load_index(owner, name).file_hashes
+        summarizer.source_for = lambda file: holder.text_as_indexed(
+            owner, name, file, hashes.get(file), str(src)
         )
         symbols = [
             Symbol(
@@ -1379,7 +1380,7 @@ def test_a_reply_that_names_many_files_reads_them_once():
     key_files._cache.clear()
     for _ in range(2):
         for i in range(20_000):
-            assert key_files._pieces_of(File(f"m{i}.py")) is key_files.NO_KEYS
+            assert key_files._pieces_of(File(f"m{i}.py"))[0] is key_files.NO_KEYS
     assert len(read) == 20_000
     key_files._cache.clear()
 
