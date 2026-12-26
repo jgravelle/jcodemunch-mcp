@@ -443,13 +443,16 @@ FAR_JS = {"a/i.js": "export * from './h.js';\n", "a/h.js": "export * from './c.j
      "from pkg import compute\n\n\ndef f():\n    global compute\n    compute = 2\n", False),
     ("from pkg import helper\n\n\ndef o():\n    helper = 1\n\n    def f():\n        global helper\n        run(helper)\n",
      "from pkg import compute\n\n\ndef o():\n    helper = 1\n\n    def f():\n        global compute\n        run(compute)\n", False),
+    ("def o():\n    from pkg import helper\n\n    def f():\n        nonlocal helper\n        helper = 2\n    return helper\n",
+     "def o():\n    from pkg import compute\n\n    def f():\n        nonlocal compute\n        compute = 2\n    return compute\n", False),
+    ("import pkg\na, helper = pkg.helper, *rest, 1\nhelper()\n", "import pkg\na, helper = pkg.compute, *rest, 1\nhelper()\n", True),
     ("import pkg\nhelper = wrap(pkg.helper)\nhelper()\n", "import pkg\nhelper = wrap(pkg.compute)\nhelper()\n", True),
     ("from pkg import helper\n\n\ndef f(helper):\n    return helper\n\n\ndef g():\n    return helper\n",
      "from pkg import compute\n\n\ndef f(helper):\n    return helper\n\n\ndef g():\n    return compute\n", False),
 ], ids=["its own beside an alias", "a field on the line", "its own beside the module", "a parameter",
         "a class attribute", "taken in one function", "a second import", "the module's name as a parameter",
         "the module under another name", "a star", "one of two", "global", "global past another binding",
-        "a value not read", "two lines alike"])
+        "a value not read", "two lines alike", "nonlocal", "lists of unequal length"])
 def test_a_python_edit_leaves_another_thing_of_the_name_alone(ask, app, wanted, unsure):
     files = {**FAR, "app.py": app}
     got = ask(files, "pkg/core.py::helper#function")
@@ -492,11 +495,14 @@ def test_a_python_edit_leaves_another_thing_of_the_name_alone(ask, app, wanted, 
      "import { compute } from './a/index.js';\nfunction f() { function helper() {} return helper(); }\ncompute();\n"),
     ("const { helper } = require('./a/index.js');\nexports.helper = helper;\n",
      "const { compute } = require('./a/index.js');\nexports.compute = compute;\n"),
+    ("import { helper } from './a/index.js';\nfunction f({ a = helper }) { return a; }\nhelper();\n",
+     "import { compute } from './a/index.js';\nfunction f({ a = compute }) { return a; }\ncompute();\n"),
     ("import * as helper from './a/index.js';\nhelper.helper();\n", "import * as helper from './a/index.js';\nhelper.compute();\n"),
 ], ids=["a member and a key", "taken apart under another name", "a dynamic import", "read straight off", "a namespace",
         "a parameter", "taken apart from something else", "a block", "a var in a block", "a loop and a catch",
         "a short key", "the module's name as a parameter", "a promise", "another thing handed on as it",
-        "set after it is declared", "awaited", "a function in a function", "exported by its name", "a module of the name"])
+        "set after it is declared", "awaited", "a function in a function", "exported by its name", "a module of the name",
+        "a default value"])
 def test_a_javascript_edit_leaves_another_thing_of_the_name_alone(ask, app, wanted):
     files = {**FAR_JS, "app.js": app}
     got = ask(files, "a/c.js::helper#function")
@@ -522,11 +528,30 @@ def test_another_thing_handed_on_under_the_name_is_not_it(ask):
     ("const k = require('./a/index.js');\nk['helper']();\n", 2),
     ("class A {\n  constructor() { this.k = require('./a/index.js'); }\n  go() { return this.k.helper(); }\n}\n", 3),
     ("const o = { k: require('./a/index.js') };\no.k.helper();\n", 2),
-], ids=["a string beside a use", "another name", "a string", "a field", "a key"])
+    ("const k = require('./a/index.js');\nconst z = k;\nconst { helper } = z;\nhelper();\n", 3),
+    ("const k = require('./a/index.js');\nfunction f({ helper } = k) { return helper(); }\n", 2),
+    ("const k = require('./a/index.js');\nconst { 'helper': h } = k;\nh();\n", 2),
+    ("const k = require('./a/index.js');\nk.inner = { helper: 5 };\nconst { inner: { helper } } = k;\n", 3),
+    ("const k = require('./a/index.js');\nconst [{ helper }] = [k];\n", None),
+], ids=["a string beside a use", "another name", "a string", "a field", "a key", "taken apart under another name",
+        "a parameter's default", "a string in a pattern", "a pattern in a pattern", "a list written there"])
 def test_a_use_of_the_module_by_a_way_not_followed_is_named(ask, app, line):
     got = ask({**FAR_JS, "app.js": app}, "a/c.js::helper#function")
     assert ("app.js" in got.edited) is ("k.helper();\nk[" in app)
-    assert _warned(got)["uses_not_certain"] == [f"app.js:{line}"], got.plan["warnings"]
+    assert _warned(got).get("uses_not_certain") == (line and [f"app.js:{line}"]), got.plan["warnings"]
+
+
+@pytest.mark.parametrize("out", [
+    "const { helper } = require('./a/index.js');\nconst api = { helper };\nmodule.exports = api;\n",
+    "import { helper } from './a/index.js';\nconst api = { helper };\nexport default api;\n",
+    "const { helper } = require('./a/index.js');\nObject.assign(exports, { helper });\n",
+], ids=["module.exports", "export default", "Object.assign"])
+def test_an_object_handed_on_through_a_variable_keeps_its_key_with_its_callers(ask, out):
+    app = "const b = require('./b.js');\nb.helper();\n" if "require" in out else "import b from './b.js';\nb.helper();\n"
+    files = {**FAR_JS, "b.js": out, "app.js": app}
+    got = ask(files, "a/c.js::helper#function")
+    assert _planned(got, files, "b.js") == out.replace("helper", "compute")
+    assert _planned(got, files, "app.js") == app.replace("helper", "compute")
 
 
 def test_a_typescript_type_written_through_its_module_is_edited(ask):
@@ -733,7 +758,9 @@ def test_a_ruby_method_a_class_below_has_too_is_undecided(ask, b, line):
 @pytest.mark.parametrize("b", [
     "class B\n  include M\n\n  def self.helper\n    2\n  end\nend\n",
     "class B\n  include M\n  alias_method :go, :helper\n  delegate :go, to: :helper\nend\n",
-], ids=["the class's own beside include", "the old name of an alias"])
+    "class B\n  include M\n  attr_writer :helper\nend\n",
+    "class B\n  include M\n  delegate :helper, to: :x, prefix: true\nend\n",
+], ids=["the class's own beside include", "the old name of an alias", "a writer", "a prefix"])
 def test_a_ruby_method_on_the_other_side_overrides_nothing(ask, b):
     got = ask({"m.rb": M, "b.rb": b}, "m.rb::M.helper#method")
     assert got.safe is True and "overridden_method" not in _warned(got), got.check
@@ -764,6 +791,27 @@ def test_a_ruby_call_is_edited_on_the_side_that_has_the_method(ask, takes, body,
     got = ask(files, "m.rb::M.helper#method", "brand_new")
     assert _planned(got, files, "b.rb") == (files["b.rb"].replace("helper", "brand_new") if mine else files["b.rb"])
     assert ("uses_not_certain" in _warned(got)) is not mine, got.plan["warnings"]
+
+
+@pytest.mark.parametrize("body, line", [
+    ("  def run(xs)\n    n = helper\n    xs.map { |helper| helper + n }\n  end\n", 5),
+    ("  def run\n    f = ->(helper) { helper }\n    f.call(helper)\n  end\n", 6),
+    ("  def run\n    go { helper = 1 }\n    helper\n  end\n", 6),
+    ("  def run\n    helper\n  rescue StandardError => helper\n    1\n  end\n", 5),
+    ("  before_action :helper\n", 4),
+    ("  def run\n    send(:helper)\n  end\n", 5),
+    ("  alias_method :old, :helper\n", 4),
+    ("  def run(o)\n    o.configure { helper }\n  end\n", 5),
+    ("  def run(helper)\n    [1].map { |x| helper + x }\n  end\n", None),
+    ("  def run\n    helper = 3\n    helper + 1\n  end\n", None),
+    ("  def run\n    [1].each { |helper| [2].each { helper } }\n  end\n", None),
+], ids=["before a block's parameter", "after a lambda's", "after a block that sets it", "before a rescue", "a callback",
+        "sent", "an alias of it", "a block nobody knows", "a parameter", "a local", "a block in a block"])
+def test_a_ruby_use_beside_a_local_or_by_a_symbol_is_named(ask, body, line):
+    files = {"m.rb": M, "b.rb": f"class B\n  include M\n\n{body}end\n"}
+    got = ask(files, "m.rb::M.helper#method", "brand_new")
+    assert got.edited == {"m.rb"}
+    assert _warned(got).get("uses_not_certain") == (line and [f"b.rb:{line}"]), got.plan["warnings"]
 
 
 def test_a_ruby_module_keeps_its_own_methods_to_itself(ask):

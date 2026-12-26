@@ -79,6 +79,8 @@ class Occurrence(NamedTuple):
     #: parameter), ``call`` where nothing does, so the bare word is a method call.
     #: None for anything that is not a plain word (`:count`).
     ruby: Optional[str] = None
+    #: Ruby: ``local``, but where nothing has bound it yet, so it is a call.
+    unbound: bool = False
     #: MEMBER only: read on `self` (`this`), so it is this class's own.
     on_self: bool = False
     #: False when no node could be read: no tree, or an ERROR node.
@@ -143,7 +145,7 @@ def occurrences(text: str, language: str, name: str, sources: bool = False, root
         ]
     if language == "ruby":
         for (i, node), found in zip(bare, _ruby_roles([n for _i, n in bare], name)):
-            out[i] = out[i]._replace(ruby=found, maybe_key=node.type == "hash_key_symbol")
+            out[i] = out[i]._replace(ruby=found[0], unbound=found[1], maybe_key=node.type == "hash_key_symbol")
     return out
 
 
@@ -581,6 +583,8 @@ def _direct_class(node, language: str, known: dict[Any, Any]) -> Optional[str]:
 # ── Is a bare Ruby word a local or a call? ────────────────────────────────
 
 _RUBY_SCOPES = frozenset({"method", "singleton_method", "class", "module", "singleton_class", "program"})
+#: What a name bound inside is not seen outside of.
+_RUBY_HOLDS = frozenset({"block", "do_block", "lambda"})
 _RUBY_BINDERS = frozenset({
     "left_assignment_list", "rest_assignment", "destructured_left_assignment", "method_parameters",
     "block_parameters", "lambda_parameters", "destructured_parameter", "exception_variable",
@@ -589,21 +593,27 @@ _RUBY_BINDERS = frozenset({
 })
 
 
-def _ruby_roles(nodes: list, name: str) -> list[Optional[str]]:
-    """``local``, ``call`` or None for each bare occurrence of ONE name.
+def _ruby_roles(nodes: list, name: str) -> list[tuple[Optional[str], bool]]:
+    """``(local, call or None, is it read where nothing has bound it)`` for each occurrence of ONE name.
 
     Ruby reads a bare word as the local when the method assigned it earlier and
     as a method call otherwise. The order is not asked: a word that is a local
-    anywhere in the method is `local` there. `name?` is another method's name.
+    anywhere in the method is `local` there, and the second answer says where
+    Ruby would call the method all the same: before the first binding, or
+    outside the block that has it. `name?` is another method's name.
     """
     placed = []
     bound = set()
+    known: dict[Any, Any] = {}
+    first: dict[int, int] = {}  # method or block -> where it binds the name first
+
+    def around(node, kinds):
+        return _climb(node, known, "in " + kinds[0], lambda up: (up,) if up.type in kinds[1] or up.parent is None else None)
+
     for node in nodes:
-        scope = node.parent
-        while scope is not None and scope.parent is not None and scope.type not in _RUBY_SCOPES:
-            scope = scope.parent
+        scope, near = around(node, ("method", _RUBY_SCOPES)), around(node, ("block", _RUBY_SCOPES | _RUBY_HOLDS))
         key = scope.id if scope is not None else None
-        placed.append((node, key))
+        placed.append((node, key, near))
         kind, field = node.parent.type if node.parent else "", _field_of(node)
         if (
             kind in _RUBY_BINDERS
@@ -612,6 +622,21 @@ def _ruby_roles(nodes: list, name: str) -> list[Optional[str]]:
             or (kind == "for" and field == "pattern")
         ):
             bound.add(key)
+            if near is not None:
+                first.setdefault(near.id, node.start_byte)
+
+    earliest: dict[int, float] = {}
+
+    def since(near) -> float:
+        """Where a name read in *near* is bound first, there or in a block around it."""
+        path, here = [], near
+        while here is not None and here.id not in earliest:
+            path.append(here.id)
+            here = around(here, ("block", _RUBY_SCOPES | _RUBY_HOLDS)) if here.type in _RUBY_HOLDS else None
+        found = earliest[here.id] if here is not None else float("inf")
+        for one in reversed(path):
+            found = earliest[one] = min(found, first.get(one, float("inf")))
+        return found
 
     def role(node, key) -> Optional[str]:
         kind = node.type
@@ -621,13 +646,26 @@ def _ruby_roles(nodes: list, name: str) -> list[Optional[str]]:
             return "call"  # `count(2)` is one whatever `count` holds
         return "local" if key in bound else "call"
 
-    return [role(node, key) for node, key in placed]
+    out = []
+    for node, key, near in placed:
+        its = role(node, key)
+        out.append((its, its == "local" and node.start_byte < since(near)))
+    return out
 
 
-#: Their block runs on another object, or makes a method or a class of its own.
-_RUBY_TURNS = frozenset({
-    "instance_eval", "instance_exec", "class_eval", "class_exec", "module_eval", "module_exec",
-    "define_method", "define_singleton_method", "new", "define",
+#: Ruby's own methods whose block runs where it is written. ⚠ A list of what is
+#: known, not of what is not: `instance_eval`, `Class.new`, `configure do` and any
+#: other may run it on another object, and nothing at the call says so.
+_RUBY_PLAIN = frozenset({
+    "all?", "any?", "bsearch", "catch", "chunk_while", "collect", "collect_concat", "count", "cycle", "delete_if",
+    "detect", "downto", "drop_while", "each", "each_char", "each_cons", "each_entry", "each_index", "each_key",
+    "each_line", "each_pair", "each_slice", "each_value", "each_with_index", "each_with_object", "fetch",
+    "filter", "filter_map", "find", "find_all", "find_index", "flat_map", "foreach", "group_by", "gsub", "gsub!",
+    "index", "inject", "keep_if", "lambda", "loop", "map", "map!", "max", "max_by", "min", "min_by", "minmax_by",
+    "none?", "one?", "open", "partition", "proc", "reduce", "reject", "reject!", "reverse_each", "rindex", "select",
+    "select!", "slice_when", "sort", "sort!", "sort_by", "sort_by!", "step", "sub", "sub!", "sum", "synchronize",
+    "take_while", "tap", "then", "times", "to_h", "transaction", "transform_keys", "transform_values", "uniq",
+    "upto", "with_index", "with_object", "yield_self", "zip",
 })
 _RUBY_BLOCKS = frozenset({"block", "do_block"})
 
@@ -637,39 +675,48 @@ def _ruby_side(node, known: dict[int, Optional[str]]) -> Optional[str]:
     start = node.parent if node is not None else None
     if start is None:
         return None
-    if start.id not in known:
-        known[start.id] = _ruby_self(start)
-    return known[start.id]
-
-
-def _ruby_self(up) -> Optional[str]:
-    in_block = False
+    # ``body``: straight in a class body, where a block may run on anything.
+    path, last, found, up = [], -1, None, start
     while up is not None:
-        kind = up.type
-        if kind in _RUBY_BLOCKS:
+        if up.id in known:
+            found = known[up.id]
+            break
+        path.append(up.id)
+        if up.type in _RUBY_BLOCKS:
+            last = len(path) - 1
             call = up.parent
-            if call is not None and call.type == "call" and _text(call.child_by_field_name("method")) in _RUBY_TURNS:
-                return None
-            in_block = True
-        elif kind == "singleton_method":
-            return "class" if _text(up.child_by_field_name("object")) == "self" else None
-        elif kind == "method":
-            holder = up.parent
-            while holder is not None:
-                if holder.type in ("class", "module"):
-                    return "object"
-                if holder.type == "singleton_class":
-                    return "class" if _text(holder.child_by_field_name("value")) == "self" else None
-                if holder.type in _RUBY_BLOCKS or holder.type in ("method", "singleton_method"):
-                    return None
-                holder = holder.parent
-            return None
-        elif kind in ("class", "module"):
-            return None if in_block else "class"
-        elif kind == "singleton_class":
-            return None
+            if call is not None and call.type == "call" and _text(call.child_by_field_name("method")) not in _RUBY_PLAIN:
+                break
+        else:
+            answer = _ruby_self(up)
+            if answer is not None:
+                found = answer[0]
+                break
         up = up.parent
-    return None
+    for i, one in enumerate(path):
+        known[one] = None if found == "body" and i <= last else found
+    return "class" if known[start.id] == "body" else known[start.id]
+
+
+def _ruby_self(up) -> Optional[tuple[Optional[str]]]:
+    """What `self` is in *up*, as a one-tuple; None when a node further out says."""
+    kind = up.type
+    if kind == "singleton_method":
+        return ("class" if _text(up.child_by_field_name("object")) == "self" else None,)
+    if kind == "method":
+        holder = up.parent
+        while holder is not None:
+            if holder.type in ("class", "module"):
+                return ("object",)
+            if holder.type == "singleton_class":
+                return ("class" if _text(holder.child_by_field_name("value")) == "self" else None,)
+            if holder.type in _RUBY_BLOCKS or holder.type in ("method", "singleton_method"):
+                break
+            holder = holder.parent
+        return (None,)
+    if kind in ("class", "module"):
+        return ("body",)
+    return (None,) if kind == "singleton_class" else None
 
 
 # ── Which scope a Python name means ───────────────────────────────────────
@@ -743,17 +790,25 @@ def _python_scope(node):
             if _field_of(child) == "body":
                 return up
         elif kind in _COMPREHENSIONS:
-            clauses = [c for c in up.children if c.type == "for_in_clause"]
             # The first iterable is evaluated before the comprehension's scope exists.
             if not (
-                clauses and child.id == clauses[0].id
-                and _within(node, clauses[0].child_by_field_name("right"))
+                child.type == "for_in_clause" and _is_first_clause(up, child)
+                and _within(node, child.child_by_field_name("right"))
             ):
                 return up
         elif up.parent is None:
             return up
         child, up = up, up.parent
     return child
+
+
+def _is_first_clause(comprehension, clause) -> bool:
+    # ⚠ The first few children only: a list of them all, for each name, was quadratic.
+    for i in range(min(comprehension.named_child_count, 8)):
+        child = comprehension.named_child(i)
+        if child.type == "for_in_clause":
+            return child.id == clause.id
+    return False
 
 
 def _within(node, outer) -> bool:

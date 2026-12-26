@@ -2326,7 +2326,7 @@ def _ruby_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
 
     ``(places to edit, first unsure line, warnings)``.
     """
-    from ._name_nodes import occurrences  # noqa: PLC0415
+    from ._name_nodes import BARE, occurrences  # noqa: PLC0415
 
     reach, name = _ruby(index, sym, read), sym["name"]
     places: dict[str, dict[int, str]] = {}
@@ -2339,7 +2339,15 @@ def _ruby_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
             continue
         sure, maybe = reach.sure.get(fpath, {}), reach.maybe.get(fpath, [])
         for occ in occurrences(content, "ruby", name, sources=True):
-            if occ.defines or not (occ.ruby == "call" or occ.on_self or not occ.certain):
+            if occ.defines:
+                continue
+            if occ.unbound or (occ.certain and occ.ruby is None and occ.kind == BARE and occ.owner is None):
+                # Called before the local it shares a name with, or named by a
+                # symbol (`before_action :helper`).
+                if inside(occ.line, maybe):
+                    unsure.setdefault(fpath, occ.line)
+                continue
+            if not (occ.ruby == "call" or occ.on_self or not occ.certain):
                 continue
             if occ.certain and not occ.maybe_key and occ.origin != "super" and inside(occ.line, sure.get(occ.side or "", [])):
                 places.setdefault(fpath, {})[occ.at] = ""

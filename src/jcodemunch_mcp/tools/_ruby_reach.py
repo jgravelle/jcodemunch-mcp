@@ -42,7 +42,7 @@ _CLASS_SELF = re.compile(r"\bclass[ \t]*<<")
 _DEFINES_FIRST = re.compile(
     r"\b(?:define_method|define_singleton_method|alias_method)\b[ \t(]*[:'\"]([\w?!=]+)|\balias[ \t]+:?([\w?!=]+)"
 )
-_DEFINES_ALL = re.compile(r"\b(?:delegate|def_\w*delegators?|attr_\w+)\b(.*)")
+_DEFINES_ALL = re.compile(r"\b(?:delegate|def_\w*delegators?|attr_reader|attr_accessor)\b(.*)")
 _SYMBOL = re.compile(r"(?<![\w:]):([A-Za-z_]\w*[?!=]?)")
 
 #: A bare call means a method of the objects of a class, or one of the class itself.
@@ -259,7 +259,10 @@ class _Classes:
         start = full_name(parent)
         defining: dict[str, list[dict]] = {}
         for s in self.index.symbols:
-            if s.get("name") == name and s.get("parent") in self.by_id and s["id"] != sym["id"]:
+            if (
+                s.get("name") == name and s.get("parent") in self.by_id and s["id"] != sym["id"]
+                and "attr_writer" not in (s.get("signature") or "")  # that one is `name=`
+            ):
                 defining.setdefault(full_name(self.by_id[s["parent"]]), []).append(s)
         others = {c: found for c, found in defining.items() if c != start}
         made = [m for m in self.made.get(name or "", ()) if m[0] != start]
@@ -404,7 +407,7 @@ def _defined_by(text: str) -> list[str]:
     """The methods a line defines from their names: `define_method(:x)`, `delegate :x, to: :y`."""
     out = [m.group(1) or m.group(2) for m in _DEFINES_FIRST.finditer(text)]
     m = _DEFINES_ALL.search(text)
-    if m:
+    if m and "prefix:" not in m.group(1):
         out += _SYMBOL.findall(m.group(1).partition(" to:")[0])
     return out
 

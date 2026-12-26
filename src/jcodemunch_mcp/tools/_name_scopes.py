@@ -49,9 +49,11 @@ class Use(NamedTuple):
     #: What binds (or sets) it, when this occurrence does.
     bind: Optional[Bind] = None
     #: `{ NAME }` in an object that is built: ``key``, or ``export`` where that
-    #: object is what the module hands out. ``from``: ``bind`` says what
+    #: object is what the module hands out, or the variable the object is put in
+    #: (`const api = { NAME }`), in ``into``. ``from``: ``bind`` says what
     #: `export { NAME } from x` hands on, and nothing is bound here.
     short: Optional[str] = None
+    into: Optional[str] = None
 
 
 class Names(NamedTuple):
@@ -80,6 +82,7 @@ _JS_DECLARES = frozenset({
     "type_parameter",
 })
 _JS_PATTERNS = frozenset({"object_pattern", "array_pattern", "rest_pattern"})
+_JS_IN_PATTERNS = _JS_PATTERNS | {"pair_pattern"}
 _JS_NAMES = frozenset({
     "identifier", "type_identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern",
 })
@@ -139,24 +142,31 @@ class Scopes:
         uses = {}
         homes: dict[int, int] = {}
         for at, scope, bind, short, declares in found:
-            if scope.id not in homes:
-                homes[scope.id] = self._home(scope, declared, at_top)
-            home = homes[scope.id]
-            uses[at] = Use(home, bind, short)
+            home = self._home(scope, declared, at_top, homes)
+            uses[at] = Use(home, bind, short, _put_in(self.root, at) if short == "key" else None)
             if bind is not None and short != "from" and not (declares and scope.id not in through | at_top):
                 binds.setdefault(home, []).append(bind)  # `let NAME; NAME = ns.NAME`
         return Names(uses, binds)
 
-    def _home(self, scope, binds: frozenset[int], at_top: set[int]) -> int:
-        here, first = scope, True
+    def _home(self, scope, binds: frozenset[int], at_top: set[int], homes: dict[int, int]) -> int:
+        """The scope whose binding *scope* sees. ``homes`` keeps it for every scope passed."""
+        path, here, found = [], scope, self.root.id
         while here.id != self.root.id:
-            if here.id in at_top:
-                return self.root.id
             # A Python class body's names are seen in that body only.
-            if here.id in binds and (first or here.type != "class_definition"):
-                return here.id
-            here, first = _python_scope(here) if self.python else self._js_scope(here), False
-        return self.root.id
+            passes = bool(path) and here.type == "class_definition"
+            if here.id in at_top:
+                break
+            if here.id in homes and not passes:
+                found = homes[here.id]
+                break
+            if here.id in binds and not passes:
+                found = here.id
+                break
+            if not passes:
+                path.append(here.id)
+            here = _python_scope(here) if self.python else self._js_scope(here)
+        homes.update(dict.fromkeys(path, found))
+        return found
 
     # ── JavaScript and TypeScript ─────────────────────────────────────────
 
@@ -191,6 +201,7 @@ class Scopes:
         key = node.type == "shorthand_property_identifier_pattern"
         original = word if key else None
         field = None
+        levels, instead = 0, None
         while up is not None:
             field = _field_of(child)
             if up.type == "pair_pattern" and field == "value":
@@ -198,7 +209,11 @@ class Scopes:
             elif up.type in ("assignment_pattern", "object_assignment_pattern"):
                 if field != "left":
                     return self._js_scope(node), None, False  # a default value is read
-            elif up.type not in _JS_PATTERNS:
+                if up.parent is not None and up.parent.type not in _JS_IN_PATTERNS:
+                    instead = up.child_by_field_name("right")
+            elif up.type in _JS_PATTERNS:
+                levels += 1
+            else:
                 break
             child, up = up, up.parent
         scope = self._js_scope(node)
@@ -208,15 +223,18 @@ class Scopes:
         if kind == "variable_declarator" and field == "name":
             if up.parent is not None and up.parent.type == "variable_declaration":
                 scope = self._js_function(node)
-            return scope, _value(up.child_by_field_name("value"), word, original, key), True
+            return scope, _value(up.child_by_field_name("value"), word, original, key, levels), True
         if kind == "assignment_expression" and field == "left":
-            return scope, _value(up.child_by_field_name("right"), word, original, key), False
+            return scope, _value(up.child_by_field_name("right"), word, original, key, levels), False
         if kind in ("formal_parameters", "required_parameter", "optional_parameter") or (
             kind == "arrow_function" and field == "parameter"
         ):
             if field in ("value", "type"):
                 return scope, None, False
-            return scope, _then(up, word, original, key), True
+            instead = instead or up.child_by_field_name("value")
+            if original is not None and instead is not None and instead.type not in ("object", "array"):
+                return scope, Bind(unknown=True, spells=key), True  # `({ NAME } = ns) =>`
+            return scope, _then(up, word, original, key, levels), True
         if kind == "for_in_statement" and field == "left" and up.child_by_field_name("kind") is not None:
             if _text(up.child_by_field_name("kind")) == "var":
                 scope = self._js_function(node)
@@ -242,7 +260,7 @@ def _js_import(up, field: Optional[str], word: str) -> Bind:
     return Bind((_origin(source) or "").strip("'\""), original, whole=up.type == "namespace_import", spells=True)
 
 
-def _then(up, word: str, original: Optional[str], key: bool) -> Bind:
+def _then(up, word: str, original: Optional[str], key: bool, levels: int) -> Bind:
     """A parameter: `import("./x").then(({ NAME }) => ...)` takes it from `./x`."""
     while up is not None and up.type in ("required_parameter", "optional_parameter", "formal_parameters"):
         up = up.parent
@@ -257,15 +275,23 @@ def _then(up, word: str, original: Optional[str], key: bool) -> Bind:
     origin = _origin(function.child_by_field_name("object"))
     if not (origin or "").startswith("import("):
         return Bind()
+    if levels > 1:
+        return Bind(unknown=True, spells=key)
     return Bind(origin, original, whole=original is None, spells=key)
 
 
-def _value(value, word: str, original: Optional[str], key: bool) -> Bind:
-    """What `word = value`, or `{ word } = value`, binds."""
+def _value(value, word: str, original: Optional[str], key: bool, levels: int = 0) -> Bind:
+    """What `word = value`, or `{ word } = value`, binds.
+
+    ``levels``: how many patterns hold the word. `{ inner: { word } } = value` is
+    not `value.word`, and what `value.inner` is was not read.
+    """
     while value is not None and value.type in ("await_expression", "parenthesized_expression", "await"):
         value = value.named_children[0] if value.named_children else None
     if value is None:
         return Bind()
+    if levels > 1:
+        return Bind(spells=key, unknown=value.type not in ("object", "array"))
     if original is not None:
         return Bind(
             _origin(value), original, spells=key, unknown=value.type not in ("object", "array"), at=value.start_byte,
@@ -290,6 +316,15 @@ def _js_handed_on(node, word: str) -> Bind:
     return Bind((_origin(source) or "").strip("'\""), word if taken == "default" else taken, spells=True)
 
 
+def _put_in(root, at: int) -> Optional[str]:
+    """`api` for the word at *at* in `const api = { word }`."""
+    node = root.descendant_for_byte_range(at, at + 1)
+    holder = node.parent.parent if node is not None and node.parent is not None else None
+    if holder is None or holder.type != "variable_declarator":
+        return None
+    return _text(holder.child_by_field_name("name"))
+
+
 def _js_short(node) -> Optional[str]:
     if node.parent is not None and node.parent.type == "export_specifier":
         clause = node.parent.parent
@@ -307,6 +342,10 @@ def _js_short(node) -> Optional[str]:
         return "export"
     if up.type == "assignment_expression" and _origin(up.child_by_field_name("left")) in ("module.exports", "exports"):
         return "export"
+    if up.type == "arguments" and up.parent is not None and up.parent.type == "call_expression":
+        first = up.named_children[0] if up.named_child_count <= _TARGETS else None
+        if _origin(first) in ("module.exports", "exports"):
+            return "export"  # `Object.assign(exports, { NAME })`
     return "key"
 
 

@@ -82,6 +82,8 @@ _PART = re.compile(r"[\w$]+")
 #: `{ a, b: c } = x.y`
 _TAKEN_APART = re.compile(r"\{([^{}]*)\}\s*=\s*([\w$]+(?:\s*\??\.\s*[\w$]+)*)(?!\s*\()")
 
+_BRACED = re.compile(r"\{([^{}]*)\}\s*=(?!=)")
+
 UNFOLLOWED = "reexport_not_followed"
 
 
@@ -101,7 +103,7 @@ class Reach(NamedTuple):
 class Held:
     """How one file holds the name."""
 
-    __slots__ = ("bare", "star", "sources", "modules", "direct", "via", "every", "hands_on", "looked")
+    __slots__ = ("bare", "star", "sources", "modules", "direct", "via", "every", "hands_on", "handed", "looked")
 
     def __init__(self, every: set[str]):
         #: The bare name in this file IS the one renamed.
@@ -120,6 +122,8 @@ class Held:
         self.every = every
         #: It writes `exports.NAME`, so that is this name as well.
         self.hands_on = False
+        #: The variables (and modules) it hands on whole: `module.exports = api`.
+        self.handed: set[str] = set()
         #: How many names ``every`` had when the file was last read for a use.
         self.looked = 0
 
@@ -192,7 +196,11 @@ def uses_of(held: Held, text: str, language: str, name: str, member: bool) -> tu
         elif answer is not False:
             edit[occ.at] = f"{name}: " if answer == "key" else ""
     if held.modules:
-        m = re.search(rf"""\[\s*['"]{re.escape(name)}['"]\s*\]""", text)
+        # `ns["NAME"]`, `{ "NAME": x } = ns`
+        quoted = f"'{name}'", f'"{name}"'
+        m = re.search(rf"""\[\s*['"]{re.escape(name)}['"]\s*\]""", text) or (language != "python" and next(
+            (m for m in _BRACED.finditer(text) if any(q in m.group(1) for q in quoted)), None
+        ))
         if m:
             unsure.append(text.count("\n", 0, m.start()) + 1)
     return edit, sorted(unsure)
@@ -259,7 +267,7 @@ class _Places:
         if use.scope in self.good:
             if bind is not None and bind.spells and not self._ours(bind):
                 return None  # `except ImportError: from .other import NAME`
-            return "key" if use.short == "key" else True
+            return "key" if use.short == "key" and use.into not in self.held.handed else True
         if (bind is not None and bind.unknown) or use.scope in self.open:
             return None
         return False
@@ -465,6 +473,7 @@ class _Walk:
         held = self.how.setdefault(src, Held(self.every))
         before = self._state(src)
         text = self.text(src)
+        held.handed = text.handed
         if target in self.gives:
             wanted, bare = self._asks(imp)
             if wanted:
@@ -579,15 +588,17 @@ class _Walk:
 
     def beside(self, name: str) -> dict[str, int]:
         """The files that hold the module and write *name* off something the walk does not know."""
-        word = word_pattern(name)
-        written = re.compile(rf"""\.\s*{word}|\[\s*['"]{re.escape(name)}['"]\s*\]""")
         out = {}
         for src, held in self.how.items():
-            if held.modules and src not in self.uses and src != self.start:
-                body = self.text(src).body or ""
-                m = written.search(body)
-                if m:
-                    out[src] = body.count("\n", 0, m.end()) + 1
+            if not held.modules or src in self.uses or src == self.start:
+                continue
+            body = self.text(src).body or ""
+            if name not in body:
+                continue
+            edit, unsure = uses_of(held, body, self.languages.get(src, ""), name, False)
+            lines = [body.count("\n", 0, min(edit)) + 1] if edit else []
+            if lines or unsure:
+                out[src] = min(lines + unsure[:1])
         return out
 
     # ── A file whose supply of the name is not known ──────────────────────

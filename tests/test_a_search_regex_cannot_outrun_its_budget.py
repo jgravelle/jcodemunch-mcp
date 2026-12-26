@@ -322,7 +322,6 @@ _WHERE_IT_COMES_FROM = {
     ("parser/sql_preprocessor.py", "_directive_pattern", "alternation"): "quoted before it goes in",
     ("path_glob.py", "_compiled", "sources"): "`fnmatch.translate`, which never goes back over an earlier star",
     ("tools/audit_agent_config.py", "_check_scope_leaks", "pattern"): "written in the code",
-    ("tools/_rename_reach.py", "beside", "word"): "`word_pattern` of the name",
     ("tools/_rename_reach.py", "_name", "before"): "written in the code",
     ("tools/_rename_reach.py", "_name", "gets"): "written in the code around `word_pattern` of the name",
     ("tools/_rename_reach.py", "_name", "word"): "`word_pattern` of the name",
