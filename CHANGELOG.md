@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [1.108.571] - 2026-12-26 - a watcher no longer writes into an index that a newer version made
+
+### Fixed - a running watcher could write into an index that a newer version had made
+
+This matters only if two versions of jcodemunch-mcp use the same index folder: a newer one, and an older one that still runs or that you went back to. The index format last changed in 1.108.96, in July 2026. So between released versions this could happen only when a version from before 1.108.96 ran beside a later one. If you have such a setup, upgrade the old one and index the folder again with `incremental: false`. Everyone else only needs to upgrade.
+
+What was wrong: each index records the number of its format. This version already refused to read an index with a higher number than its own, but a watcher could still write to one.
+
+1. **A watcher that was already running** went on from what it had in memory and put its own results into the newer index at your next edit. The index still carried the newer number, so the newer version had no reason to read those files again.
+2. **A watcher that started, or tried again after a failure,** could not read the newer index, so it replaced it, although nobody had asked for that.
+
+Now this version checks the number each time it is about to write, and leaves a newer index as it is. That covers the watcher, `watch --once`, `index_file`, `index_folder` with `paths`, `refresh`, summaries, embeddings and imported traces. The answer says why and what you can do. A running watcher says it once, not at every edit, and stays on.
+
+**If you go back to this version from a newer one:** index the whole project again with `index_folder`, or `index_repo` for a GitHub project. As before, that replaces the newer index. What is new is that nothing of the newer index stays in it. Before, stored embeddings, imported traces and the changes stored for other branches stayed behind. Now they go too, and the answer says in one line that it replaced an index made by a newer version. A running watcher goes on at your next edit after that.
+
+**What answers differently.** `index_folder` with `paths` on an index that a newer version made now returns an error. Before, it saved the listed files as the whole index. An index in this version's format, or an older one, is handled as before.
+
+**What this does not do:** a version before 1.108.571 does not have this check. Before a newer version uses the same index folder, upgrade the older one or stop its watcher.
+
+### Fixed - after another process deleted an index, a running watcher or server could not make it again
+
+It failed with "no such table: meta" until you started it again. Now it makes the index again.
+
 ## [1.108.570] - 2026-12-26 - a rename answer follows the name through re-exports, and searches the files too large to index
 
 ### Fixed - a rename could be called safe, and a plan could miss files, when the name reached a file through a re-export

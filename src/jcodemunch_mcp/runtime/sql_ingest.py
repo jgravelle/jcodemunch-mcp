@@ -34,7 +34,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
-from ..storage.generation import connect_readonly
+from ..storage.generation import connect_readonly, refuse_newer_format
 
 
 from . import _calls_store
@@ -437,6 +437,7 @@ def _persist(
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("BEGIN")
+        refuse_newer_format(conn)
 
         # runtime_calls upsert
         _calls_store.upsert_calls(

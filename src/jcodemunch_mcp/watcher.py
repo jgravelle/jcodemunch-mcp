@@ -36,6 +36,7 @@ from .reindex_state import (
 )
 from .storage import IndexStore
 from .storage import process_locks
+from .storage.generation import NEWER_FORMAT
 from .storage.index_store import _get_git_head
 from .path_map import parse_path_map, remap
 from .git_read import git_env, git_read
@@ -534,6 +535,7 @@ async def _initial_index(
             extra_ignore_patterns=extra_ignore_patterns,
             follow_symlinks=follow_symlinks,
             incremental=True,
+            replace_newer=False,
         )
         if result.get("success"):
             msg = result.get("message", f"{result.get('symbol_count', '?')} symbols")
@@ -547,6 +549,8 @@ async def _initial_index(
                 return False
             mark_reindex_done(repo_id, result)
             return True
+        elif result.get("skipped") == NEWER_FORMAT:
+            return False  # `_watch_single` says it, once
         else:
             _watcher_output(f"  WARNING: initial index failed for {folder_path}: {result.get('error')}", quiet=quiet, log_file_handle=log_file_handle)
             mark_reindex_failed(repo_id, result.get("error", "unknown error"))
@@ -854,6 +858,7 @@ async def _reconcile_head_move(
             extra_ignore_patterns=extra_ignore_patterns,
             follow_symlinks=follow_symlinks,
             incremental=True,
+            replace_newer=False,
         )
         if result.get("success"):
             msg = result.get("message", f"{result.get('symbol_count', '?')} symbols")
@@ -1032,6 +1037,24 @@ async def _watch_single(
             repo_id, _reindex_retry_at, _reindex_retry_attempts, owner=folder_path,
         )
 
+    # Set while a newer version's index is in the way (`_pause`): no event is
+    # indexed and no retry is due, so the refusal is said once, not per edit.
+    _paused = False
+
+    def _pause(error: str) -> None:
+        nonlocal _paused, _reindex_retry_at, _reindex_retry_attempts, _reindex_retry_delay
+        _paused = True
+        _reindex_retry_at = None
+        _reindex_retry_attempts = 0
+        _reindex_retry_delay = _REINDEX_RETRY_SECONDS
+        set_reindex_retry(repo_id, None, owner=folder_path)
+        mark_reindex_failed(repo_id, error, fatal=True)
+        _watcher_output(
+            f"  WARNING: not updating the index of {folder_path}: {error} "
+            "The watcher stays on, and goes on after that.",
+            quiet=quiet, log_file_handle=log_file_handle,
+        )
+
     try:
         _real_root = os.path.realpath(folder_path)
     except OSError:
@@ -1041,7 +1064,11 @@ async def _watch_single(
 
     try:
         if initial_failed:
-            _schedule_reindex_retry()
+            _newer = await asyncio.to_thread(store.newer_format_error, _repo_owner, _repo_store_name)
+            if _newer:
+                _pause(_newer)
+            else:
+                _schedule_reindex_retry()
         async for changes in _safe_awatch(folder_path, debounce_ms, yield_idle=True):
             relevant, _outside_root = _place_under_root(
                 [
@@ -1093,6 +1120,14 @@ async def _watch_single(
             # walk can list names nothing; one it cannot list, and a deletion
             # under it, stays in `unread_files`, so the retry stays pending.
             _batch_files = {p for ct, p in relevant if p != folder_path}
+            if _paused:
+                if not relevant or await asyncio.to_thread(
+                    store.newer_format_error, _repo_owner, _repo_store_name
+                ):
+                    continue
+                # Edits were passed over meanwhile, so this is a full pass.
+                _paused = False
+                _reindex_retry_at = time.monotonic()
             full_retry = False
             targeted_during_retry = False
             if _reindex_retry_at is not None:
@@ -1251,6 +1286,7 @@ async def _watch_single(
                     extra_ignore_patterns=extra_ignore_patterns,
                     follow_symlinks=follow_symlinks,
                     incremental=True,
+                    replace_newer=False,
                     changed_paths=watcher_changes,
                     discover=needs_discovery,
                 )
@@ -1346,6 +1382,8 @@ async def _watch_single(
                         _reindex_retry_delay = _REINDEX_RETRY_SECONDS
                         set_reindex_retry(repo_id, None, owner=folder_path)
                     mark_reindex_done(repo_id, result)
+                elif result.get("skipped") == NEWER_FORMAT:
+                    _pause(result.get("error", ""))
                 else:
                     _retry_files.update(_batch_files)
                     _schedule_reindex_retry(keep_deadline=targeted_during_retry)
@@ -1712,6 +1750,7 @@ class WatcherManager:
                 ),
                 follow_symlinks=kwargs.get("follow_symlinks", self._follow_symlinks),
                 incremental=True,
+                replace_newer=False,
             )
             if result.get("success"):
                 mark_reindex_done(repo_id, result)
@@ -2035,6 +2074,7 @@ async def sync_folders(
                 extra_ignore_patterns=extra_ignore_patterns,
                 follow_symlinks=follow_symlinks,
                 incremental=True,
+                replace_newer=False,
             )
             if result.get("success"):
                 msg = result.get("message", f"{result.get('symbol_count', '?')} symbols")

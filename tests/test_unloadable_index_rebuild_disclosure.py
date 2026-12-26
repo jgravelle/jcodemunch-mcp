@@ -102,17 +102,16 @@ def test_unloadable_index_names_its_own_cause(healthy, label, sql, expected):
         )
 
 
-def test_downgrade_keeps_its_downgrade_remedy(healthy):
-    """The one cause that IS a downgrade must keep saying so."""
+def test_downgrade_says_what_was_replaced(healthy):
+    """The one cause that IS a downgrade must keep saying so. The remedy it
+    used to give (delete the index by hand) is what this run has just done."""
     src, store, db = healthy
     _damage(db, "UPDATE meta SET value='999999' WHERE key='index_version'")
 
     out = _index(src, store, incremental=True)
 
-    warnings = " ".join(out.get("warnings") or [])
-    assert "downgraded" in warnings, warnings
-    assert "newer version" in warnings, warnings
-    assert "CODE_INDEX_PATH" in warnings, warnings
+    said = [w for w in out.get("warnings") or [] if "newer version" in w]
+    assert len(said) == 1 and "Replaced" in said[0] and "embeddings" in said[0], out.get("warnings")
 
 
 def test_healthy_incremental_is_not_reported_as_a_rebuild(healthy):

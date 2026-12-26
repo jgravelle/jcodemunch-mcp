@@ -4105,3 +4105,9 @@ The 1.108.566 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.567 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.567):** **a file path written with ./, .., a backslash or in full finds the indexed file** (#1807): one step, `path_arguments.py`, reads every path argument before a tool sees it, and a test fails on a new path parameter that is in no list. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-26, release 1.108.571)
+
+The 1.108.568 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.568):** **a project's own Git settings can no longer start a program, and one ignore line can no longer stop the server**: every read from Git goes through `git_read.py`, which turns those programs off and lets Git download nothing, and only `ignore_lines.py` builds a `PathSpec`. Full text: `CHANGELOG.md`.

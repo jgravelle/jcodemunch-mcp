@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from typing import Iterable
-from ..storage.generation import connect_readonly
+from ..storage.generation import connect_readonly, refuse_newer_format
 
 from . import _calls_store
 from .redact import redact_trace_record
@@ -255,6 +255,7 @@ def _persist(
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("BEGIN")
+        refuse_newer_format(conn)
 
         # runtime_calls (severity-agnostic rollup so confidence-stamping fires)
         _calls_store.upsert_calls(

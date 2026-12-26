@@ -24,6 +24,7 @@ from ..parser.symbols import Symbol
 from ..path_map import parse_path_map, remap
 from ..path_names import any_row_leaves, leaves_its_folder
 from .embedding_store import META_KEY_PREFIX as _EMBED_META_PREFIX
+from .generation import empty_index, newer_format, newer_format_message, refuse_newer_format
 from .volume_presence import is_network_path, volume_present
 
 # Cache of base_path strings that have already had mkdir called — avoids
@@ -1606,12 +1607,20 @@ class SQLiteIndexStore:
 
     def _connect(self, db_path: Path) -> sqlite3.Connection:
         """Open a connection with WAL pragmas and schema ensured on first visit."""
+        db_key = str(db_path)
+        try:
+            gone = os.stat(db_key).st_size == 0
+        except OSError:
+            gone = True
+        if gone:
+            # Another process deleted the index this one had set up, so the
+            # file it opens now has no tables ("no such table: meta").
+            SQLiteIndexStore._initialized_dbs.discard(db_key)
         conn = sqlite3.connect(str(db_path), isolation_level=None)  # autocommit
         conn.row_factory = sqlite3.Row
         for pragma in _PRAGMAS:
             conn.execute(pragma)
 
-        db_key = str(db_path)
         if db_key not in SQLiteIndexStore._initialized_dbs:
             # One-time pragmas (persistent on the db file)
             for pragma in _INIT_PRAGMAS:
@@ -1828,6 +1837,7 @@ class SQLiteIndexStore:
         conn = self._connect(db_path)
         try:
             conn.execute("BEGIN")
+            refuse_newer_format(conn)
 
             # Clear existing delta entries for files we're updating
             all_affected = set(changed_files) | set(new_files) | set(deleted_files)
@@ -1986,6 +1996,7 @@ class SQLiteIndexStore:
         conn = self._connect(db_path)
         try:
             conn.execute("BEGIN")
+            refuse_newer_format(conn)
             r1 = conn.execute("DELETE FROM branch_deltas WHERE branch = ?", (branch,))
             r2 = conn.execute("DELETE FROM branch_meta WHERE branch = ?", (branch,))
             conn.commit()
@@ -2170,6 +2181,7 @@ class SQLiteIndexStore:
         keep_folder: bool = False,
         github_writes: Optional[str] = None,
         coverage: Optional[dict] = None,
+        replace_newer: bool = False,
     ) -> "CodeIndex":
         """Save a full index to SQLite. Replaces all existing data.
 
@@ -2179,6 +2191,8 @@ class SQLiteIndexStore:
         :meth:`github_writes` said before the run read or stored any of them.
         ``coverage``: the record to store with the rows, for a caller that must
         not leave the index without one if it stops after the save.
+        ``replace_newer``: for a full index somebody asked for. An index a
+        newer version made is emptied and replaced; without it, refused.
 
         ``parser_generation``: the generation to record, when the save carries
         files from the old index that this run did not re-parse. Left out, the
@@ -2281,7 +2295,7 @@ class SQLiteIndexStore:
                 normalized_source_files, raw_files,
                 file_hashes, file_languages, file_mtimes,
                 file_blob_shas, file_summaries, file_sizes, imports,
-                prune_embeddings, publication_stats, keep_folder, github_writes,
+                prune_embeddings, publication_stats, keep_folder, github_writes, replace_newer,
             )
         _evict_result_cache(owner, name)
         return saved
@@ -2306,6 +2320,7 @@ class SQLiteIndexStore:
         publication_stats=None,
         keep_folder=False,
         github_writes=None,
+        replace_newer=False,
     ):
         """Inner body of save_index; runs under the indexwrite lock."""
         conn = self._connect(db_path)
@@ -2317,6 +2332,9 @@ class SQLiteIndexStore:
             # race between the slot check in `_db_path` and this write. On a
             # conflict, close() without commit rolls the transaction back.
             conn.execute("BEGIN IMMEDIATE")
+            newer = newer_format(conn) is not None
+            if newer and not replace_newer:
+                refuse_newer_format(conn)
             row = conn.execute("SELECT value FROM meta WHERE key = 'repo'").fetchone()
             if row is not None and _meta_names_other_repo({"repo": row[0]}, owner, name):
                 raise IndexIdentityConflict(f"{owner}/{name}", row[0])
@@ -2341,6 +2359,8 @@ class SQLiteIndexStore:
                 index.source_roots = ["", *nested] if nested and index.source_root else []
                 index.racket_config_digest = _racket_config_digest_for(index.source_root, index.languages)
                 index.racket_reader_generation = _racket_reader_generation_for(index.source_root, index.languages)
+            if newer:
+                empty_index(conn)
             conn.execute("DELETE FROM symbols")
             conn.execute("DELETE FROM files")
             # Keep embedding metadata beside retained live vectors (#522).
@@ -2899,7 +2919,7 @@ class SQLiteIndexStore:
                         loadable=False,
                         status="sqlite_future_version",
                         load_error="sqlite_future_version",
-                        hint="Re-index this repository with the current server version.",
+                        hint=newer_format_message(stored_version, cast(int, _INDEX_VERSION)),
                     )
                 return IndexLoadStatus(
                     **base_kwargs,
@@ -2996,6 +3016,28 @@ class SQLiteIndexStore:
         _evict_result_cache(owner, name)
         return saved
 
+    def newer_format_error(self, owner: str, name: str) -> Optional[str]:
+        """What to say when this version may not write the index, else None.
+
+        For a caller about to do work whose save would be refused. Each save
+        asks again in its own transaction, which is what protects the index.
+        """
+        db_path = self._db_path(owner, name)
+        if not db_path.is_file():
+            return None
+        from .generation import connect_readonly
+
+        try:
+            conn = connect_readonly(db_path)
+            try:
+                newer = newer_format(conn)
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            logger.debug("index format of %s not read", db_path, exc_info=True)
+            return None
+        return newer_format_message(*newer) if newer is not None else None
+
     def github_writes(self, owner: str, name: str) -> Optional[str]:
         """Changes at every `index_repo` save; None for an index without one.
 
@@ -3050,6 +3092,7 @@ class SQLiteIndexStore:
             conn = self._connect(db_path)
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                refuse_newer_format(conn)
                 if self._read_meta(conn).get("source_root"):
                     return False
                 conn.executemany(
@@ -3110,6 +3153,7 @@ class SQLiteIndexStore:
             conn = self._connect(db_path)
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                refuse_newer_format(conn)
                 row = conn.execute("SELECT value FROM meta WHERE key = 'repo'").fetchone()
                 if row is not None and _meta_names_other_repo({"repo": row[0]}, owner, name):
                     raise IndexIdentityConflict(f"{owner}/{name}", row[0])
@@ -3295,6 +3339,7 @@ class SQLiteIndexStore:
         try:
             # Per-file write lock, then the stored identity: see save_index.
             conn.execute("BEGIN IMMEDIATE")
+            refuse_newer_format(conn)
             row = conn.execute("SELECT value FROM meta WHERE key = 'repo'").fetchone()
             if row is not None and _meta_names_other_repo({"repo": row[0]}, owner, name):
                 raise IndexIdentityConflict(f"{owner}/{name}", row[0])
@@ -3786,11 +3831,11 @@ class SQLiteIndexStore:
             value = json.dumps(coverage or {})
             conn = self._connect(db_path)
             try:
-                if only_if is not None:
-                    conn.execute("BEGIN IMMEDIATE")
-                    if not only_if(conn):
-                        conn.rollback()
-                        return False
+                conn.execute("BEGIN IMMEDIATE")
+                refuse_newer_format(conn)
+                if only_if is not None and not only_if(conn):
+                    conn.rollback()
+                    return False
                 conn.execute(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                     ("coverage", value),
@@ -3877,11 +3922,11 @@ class SQLiteIndexStore:
             value = json.dumps(status or {})
             conn = self._connect(db_path)
             try:
-                if only_if is not None:
-                    conn.execute("BEGIN IMMEDIATE")
-                    if not only_if(conn):
-                        conn.rollback()
-                        return False
+                conn.execute("BEGIN IMMEDIATE")
+                refuse_newer_format(conn)
+                if only_if is not None and not only_if(conn):
+                    conn.rollback()
+                    return False
                 conn.execute(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                     ("file_cap_status", value),
@@ -3928,6 +3973,8 @@ class SQLiteIndexStore:
         try:
             conn = self._connect(db_path)
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                refuse_newer_format(conn)
                 current = int(self._read_meta(conn).get("parser_generation", "0") or 0)
                 if generation <= current:
                     return False
@@ -4098,7 +4145,7 @@ class SQLiteIndexStore:
         })
         if not loadable:
             entry["load_error"] = status
-            entry["hint"] = "Re-index this repository with the current server version."
+            entry["hint"] = newer_format_message(index_version, cast(int, _INDEX_VERSION))
         if branches:
             entry["branches"] = branches
         return entry
@@ -4227,6 +4274,7 @@ class SQLiteIndexStore:
             try:
                 conn = self._connect(db_path)
                 try:
+                    refuse_newer_format(conn)
                     conn.execute(
                         "UPDATE meta SET value = '' WHERE key IN ('source_root', 'git_root')"
                     )
@@ -4439,6 +4487,8 @@ class SQLiteIndexStore:
         conn = self._connect(db_path)
         try:
             conn.execute("BEGIN IMMEDIATE")
+            if newer_format(conn) is not None:
+                return  # a newer version rebuilt the index after our commit
             conn.executemany(f"UPDATE {table} SET {digest} = ?, {mtime} = ? WHERE {where}", held)
             # The save's own generation again, so the copy it caches stays good;
             # a new one if another writer has bumped it since.
@@ -5233,6 +5283,8 @@ class SQLiteIndexStore:
         conn = self._connect(db_path)
         try:
             conn.execute("BEGIN")
+            if newer_format(conn) is not None:
+                return None  # a read got here, over an index a newer version made
             _bump_content_generation(conn)
             # Write meta
             meta_keys = {

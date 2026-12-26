@@ -256,20 +256,16 @@ def describe_unloadable_index(store, owner: str, name: str) -> tuple[str, str]:
 
     reason = status.load_error or status.status or UNLOADABLE_REASON_UNKNOWN
     hint = status.hint or "Re-index this repository to rebuild the index."
-    message = (
+    if reason == "sqlite_future_version":
+        # The ONE cause that really is a downgrade keeps saying so.
+        return reason, (
+            f"Replaced an index made by a newer version of jcodemunch-mcp ({reason}); "
+            "the embeddings, imported traces and other branches stored in it are gone."
+        )
+    return reason, (
         f"Existing index could not be read ({reason}) — performing a full "
         f"re-index. {hint}"
     )
-    if reason == "sqlite_future_version":
-        # The ONE cause that really is a downgrade keeps saying so — and keeps
-        # the remedy, narrowed from "delete every index you have" to this one.
-        message += (
-            " It was created by a newer version of jcodemunch-mcp; if you "
-            "downgraded the package, delete this repository's index under "
-            "~/.code-index/ (or your CODE_INDEX_PATH directory) to remove the "
-            "stale index."
-        )
-    return reason, message
 
 
 #: How many oversize paths ``size_cap_warning`` names before it stops and

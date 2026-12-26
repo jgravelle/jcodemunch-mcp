@@ -149,6 +149,7 @@ class EmbeddingStore:
         conn = self._connect()
         try:
             conn.execute("BEGIN")
+            _generation.refuse_newer_format(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_EMBED_DIM_KEY, str(dim)),
@@ -272,6 +273,7 @@ class EmbeddingStore:
         conn = self._connect()
         try:
             conn.execute("BEGIN")
+            _generation.refuse_newer_format(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_EMBED_TASK_TYPE_KEY, task_type),
@@ -587,6 +589,7 @@ class EmbeddingStore:
         conn = self._connect()
         try:
             conn.execute("BEGIN")
+            _generation.refuse_newer_format(conn)
             conn.executemany(
                 "INSERT OR REPLACE INTO symbol_embeddings (symbol_id, embedding) VALUES (?, ?)",
                 [(sid, _encode_embedding(vec)) for sid, vec in embeddings.items()],
@@ -609,6 +612,7 @@ class EmbeddingStore:
         conn = self._connect()
         try:
             conn.execute("BEGIN")
+            _generation.refuse_newer_format(conn)
             placeholders = ",".join("?" * len(symbol_ids))
             conn.execute(
                 f"DELETE FROM symbol_embeddings WHERE symbol_id IN ({placeholders})",
@@ -654,6 +658,7 @@ class EmbeddingStore:
         """
         conn = self._connect()
         try:
+            _generation.refuse_newer_format(conn)
             conn.execute(
                 "DELETE FROM meta WHERE key IN (?, ?, ?) "
                 "AND NOT EXISTS (SELECT 1 FROM symbol_embeddings)",
@@ -679,6 +684,7 @@ class EmbeddingStore:
         conn = self._connect()
         try:
             conn.execute("BEGIN")
+            _generation.refuse_newer_format(conn)
             conn.execute("DELETE FROM symbol_embeddings")
             try:
                 conn.execute(

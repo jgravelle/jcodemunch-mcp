@@ -39,6 +39,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from ..storage.generation import NEWER_FORMAT
+
 logger = logging.getLogger(__name__)
 
 STATE_DIRNAME = "refresh_state"
@@ -265,6 +267,9 @@ def run(
         return {"success": False, "error": err}
     store, owner, name, source_root = target
 
+    newer = store.newer_format_error(owner, name)
+    if newer:
+        return {"success": False, "error": newer, "skipped": NEWER_FORMAT}
     if _index_generation(store, owner, name) is None:
         return {
             "success": False,

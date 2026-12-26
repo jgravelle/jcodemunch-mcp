@@ -55,6 +55,7 @@ from ..security import (
 )
 from .. import path_prefix
 from ..storage import IndexStore
+from ..storage.generation import NEWER_FORMAT, NewerIndexFormat
 from ..storage.sqlite_store import PROVIDERS_CUT_KEY
 from ..storage.git_root import (
     IdentityModeAmbiguous,
@@ -2966,6 +2967,7 @@ def index_folder(
     cap_key: Optional[str] = None,
     discover: bool = False,
     record_head: bool = True,
+    replace_newer: bool = True,
 ) -> dict:
     """Index a local folder containing source code.
 
@@ -2995,6 +2997,9 @@ def index_folder(
             limit). The stored commit is then kept, so the next comparison
             still starts before the files nobody named. A run that walks the
             whole tree records HEAD regardless. Not part of the MCP tool schema.
+        replace_newer: False for a run nobody asked for (the watcher). An index
+            that a newer version made then stays as it is. Not part of the MCP
+            tool schema.
         identity_mode: "config" (default), "local", or "git". Local mode keeps
             v1.90 path-hash identity; git mode opts in to git-root identity.
         force_reparse: Re-parse the files listed in `paths` even when their
@@ -3282,6 +3287,14 @@ def index_folder(
                 except Exception as e:
                     logger.warning("Deferred summarization failed for %s: %s", repo_full, e)
 
+        # An index a newer version made: a whole walk that somebody asked for
+        # replaces it, as it always has. A listed-files run would save those
+        # files as the whole index, and the watcher was not asked.
+        _may_replace = replace_newer and paths is None and not changed_paths
+        _newer = store.newer_format_error(owner, repo_name)
+        if _newer and not _may_replace:
+            return {"success": False, "error": _newer, "skipped": NEWER_FORMAT}
+
         # `index_repo` names its index `owner/repo` too, and that index is of no
         # folder. ⚠⚠ Record this one before anything else can stop: without it
         # nothing compares the index with the disk, an incremental save keeps it
@@ -3290,7 +3303,7 @@ def index_folder(
         # from the folder; its empty `source_roots` makes the next whole walk rebuild it.
         _took_over: list[str] = []
         _github_writes = store.github_writes(owner, repo_name)
-        if _git_root and store.record_folder(owner, repo_name, str(folder_path), _git_root):
+        if _git_root and not _newer and store.record_folder(owner, repo_name, str(folder_path), _git_root):
             rebuild_reason = "no_folder_recorded" if not (walk_prefix or paths or changed_paths) else None
             _took_over.append(
                 f"The index of {owner}/{repo_name} was not made from a folder (index_repo makes one from "
@@ -5481,6 +5494,7 @@ def index_folder(
                 publication_stats=_publication_stats,
                 file_blob_shas=_save_file_blob_shas,
                 github_writes=_github_writes,
+                replace_newer=_may_replace,
             )
 
         if paths is None:
@@ -5553,5 +5567,7 @@ def index_folder(
         _maybe_apply_adaptive(folder_path, result)
         return result
 
+    except NewerIndexFormat as e:  # a newer version rebuilt the index during this run
+        return {"success": False, "error": str(e), "skipped": NEWER_FORMAT}
     except Exception as e:
         return {"success": False, "error": f"Indexing failed: {str(e)}"}

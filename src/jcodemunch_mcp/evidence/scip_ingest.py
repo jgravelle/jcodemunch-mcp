@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..runtime.resolve import resolve_to_symbol_id
-from ..storage.generation import connect_readonly
+from ..storage.generation import connect_readonly, refuse_newer_format
 from .scip import (
     SYMBOL_ROLE_DEFINITION,
     SYMBOL_ROLE_IMPORT,
@@ -250,6 +250,7 @@ def _persist(
     conn = sqlite3.connect(str(db_path), isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
+        refuse_newer_format(conn)
         _ensure_scip_tables(conn)
         conn.execute("BEGIN")
         conn.executemany(
