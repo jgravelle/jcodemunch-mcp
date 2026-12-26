@@ -34,7 +34,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +166,7 @@ def _head_signature(git_dir: Path) -> Optional[tuple]:
 def _git_head_uncached(source_root: Path) -> Optional[str]:
     try:
         result = subprocess.run(
-            [resolve_program("git"), "rev-parse", "HEAD"],
+            git_read(str(source_root), "rev-parse", "HEAD"), env=git_env(),
             cwd=str(source_root),
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",

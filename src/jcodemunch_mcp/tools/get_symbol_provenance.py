@@ -28,7 +28,7 @@ from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 from ..storage.generation import connect_readonly
 from ._utils import resolve_repo
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read, renames_note, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, str, str]:
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args,
+            git_read(cwd, *args), env=git_env(),
             cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -304,7 +304,9 @@ def get_symbol_provenance(
     rc2, log_out, log_err = _run_git(log_args, cwd=cwd, timeout=30)
 
     # git log -L may fail on some git versions or binary files; fall back
+    not_read = ""
     if rc2 != 0 and use_line_log:
+        not_read = why_not_read(cwd)
         use_line_log = False
         log_args = [
             "log",
@@ -317,7 +319,7 @@ def get_symbol_provenance(
         rc2, log_out, log_err = _run_git(log_args, cwd=cwd, timeout=30)
 
     if rc2 != 0:
-        return {"error": f"git log failed: {log_err}"}
+        return {"error": f"git log failed: {log_err} {why_not_read(cwd)}".rstrip()}
 
     # Parse commits from delimited output
     lineage: list[dict] = []
@@ -373,6 +375,8 @@ def get_symbol_provenance(
             elif not filtered:
                 # Always include the first (most recent) commit as context
                 filtered.append(entry)
+            if rc3 != 0 and not not_read:
+                not_read = why_not_read(cwd)
         # If filtering removed everything, keep the originals
         if filtered:
             lineage = filtered
@@ -471,6 +475,11 @@ def get_symbol_provenance(
             ),
         },
     }
+    if not_read:
+        # In the body: which commits touched the symbol was not established.
+        response["history_note"] = not_read
+    else:
+        response.update(renames_note(cwd))
     if stack_freq is not None:
         response["stack_frequency"] = stack_freq
 

@@ -28,11 +28,16 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import re
+import stat
 import subprocess
 import time
+from concurrent.futures import Executor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
+from ..path_names import join_local
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +47,10 @@ logger = logging.getLogger(__name__)
 _TREE_CACHE_TTL_S = 2.0
 _tree_cache: dict[str, tuple[Optional[tuple[str, tuple]], float]] = {}
 
+#: How long one reading may take, however many submodules there are.
+_TREE_SECONDS = 10.0
+#: Stands among the changed paths for what could not be read. No file has this name.
+_UNREAD = "/"
 
 _prefix_cache: dict[str, str] = {}
 
@@ -111,7 +120,7 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
         if lead is None:
             # Fixed for a given root, so read once per process, not per TTL.
             prefix = subprocess.run(
-                [resolve_program("git"), "rev-parse", "--show-prefix"],
+                git_read(source_root, "rev-parse", "--show-prefix"), env=git_env(),
                 cwd=source_root,
                 capture_output=True,
                 timeout=10,
@@ -121,26 +130,126 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
             if prefix.returncode == 0:
                 lead = prefix.stdout.decode("utf-8", errors="replace").strip()
                 _prefix_cache[source_root] = lead
+        if lead is not None:
+            reading = _read_tree(source_root, lead)
+    except (OSError, subprocess.SubprocessError):
+        logger.debug("Working-tree probe failed for %s", source_root, exc_info=True)
+    # Stamped when it is done: one that took longer than the cache holds was read twice.
+    _tree_cache[source_root] = (reading, time.monotonic())
+    return reading
+
+
+def _read_tree(source_root: str, lead: str) -> tuple[str, tuple]:
+    """The reading of a tree Git does know, `_UNREAD` among its paths where it could not all be read.
+
+    `git_read` tells Git not to look into submodules: it would do so with the
+    settings of each, which name programs. So each is asked by itself here, and
+    one that cannot be asked, or found, makes the reading incomplete.
+    """
+    until = time.monotonic() + _TREE_SECONDS
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="jcodemunch-git") as pool:
+        top = pool.submit(_status_of, source_root, until)
+        folders, all_read = _submodules(source_root, until, pool)
+        said_inside = list(pool.map(lambda f: _status_of(str(join_local(source_root, f)), until), folders))
+    said = top.result()
+    if said is None:
+        return "unread", (_UNREAD,)
+    paths = _parse_porcelain(said)
+    if lead:
+        paths = tuple(p[len(lead):] if p.startswith(lead) else p for p in paths)
+    digest = hashlib.sha256(said)
+    for folder, inside in zip(folders, said_inside):
+        if inside is None:
+            all_read = False
+            continue
+        digest.update(inside)
+        paths += tuple(f"{folder}/{p}" for p in _parse_porcelain(inside))
+    return digest.hexdigest()[:16], paths if all_read else paths + (_UNREAD,)
+
+
+def _ask(folder: str, until: float, *args: str) -> Optional[bytes]:
+    """What Git answers in *folder*, or None when it fails or has no answer by *until*."""
+    try:
+        if (left := until - time.monotonic()) <= 0:
+            return None
+        command = git_read(folder, *args, seconds=left)
+        if (left := until - time.monotonic()) <= 0:
+            return None
         out = subprocess.run(
-            [resolve_program("git"), "status", "--porcelain", "-z", "--untracked-files=normal", "--", "."],
-            cwd=source_root,
+            command,
+            env=git_env(),
+            cwd=folder,
             capture_output=True,
-            timeout=10,
+            timeout=left,
             check=False,
             stdin=subprocess.DEVNULL,
         )
-        if out.returncode == 0 and lead is not None:
-            paths = _parse_porcelain(out.stdout)
-            if lead:
-                paths = tuple(p[len(lead):] if p.startswith(lead) else p for p in paths)
-            reading = (
-                hashlib.sha256(out.stdout).hexdigest()[:16],
-                paths,
-            )
     except (OSError, subprocess.SubprocessError):
-        logger.debug("Working-tree probe failed for %s", source_root, exc_info=True)
-    _tree_cache[source_root] = (reading, now)
-    return reading
+        logger.debug("git %s was not answered in %s", args[0], folder, exc_info=True)
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def _status_of(folder: str, until: float) -> Optional[bytes]:
+    return _ask(folder, until, "status", "--porcelain", "-z", "--untracked-files=normal", "--", ".")
+
+
+#: An entry for a submodule: Git compares `mode & 0170000` with 0160000, and prints the mode as it stands.
+_SUBMODULE = re.compile(rb"(?:^|\0)[0-7]*[1357]6[0-7]{4} [^\t]*\t([^\0]+)")
+
+
+def _submodules(source_root: str, until: float, pool: Executor) -> tuple[list[str], bool]:
+    """The submodules under *source_root* that are filled in, and theirs, relative to it.
+
+    And whether that is all of them: False when a list, or a place, could not be read by *until*.
+    """
+    found: list[str] = []
+    all_read, level = True, [""]
+    while level:
+        places = [str(join_local(source_root, folder)) if folder else source_root for folder in level]
+        lists = list(pool.map(lambda at: _ask(at, until, "ls-files", "--stage", "-z", "--", "."), places))
+        inner: list[str] = []
+        for folder, listed in zip(level, lists):
+            if listed is None:
+                all_read = False
+                continue
+            for raw in _SUBMODULE.findall(listed):
+                name, filled = "", None
+                try:
+                    name = raw.decode("utf-8", errors="strict" if os.name == "nt" else "surrogateescape")
+                    name = f"{folder}/{name}" if folder else name
+                    filled = _is_filled_in(source_root, name)
+                except ValueError:  # Windows keeps a name that is not text under another one
+                    logger.debug("A submodule's name is not text: %r", raw)
+                if filled is None:
+                    all_read = False
+                elif filled:
+                    inner.append(name)
+        found += inner
+        level = inner if time.monotonic() < until else []
+        all_read = all_read and (bool(level) or not inner)
+    return found, all_read
+
+
+def _is_filled_in(source_root: str, name: str) -> Optional[bool]:
+    """Whether the submodule *name* holds a repository. None: not to be said for certain."""
+    at = join_local(source_root, name)
+    if at is None or (os.name == "nt" and len(str(at)) > 240):  # another computer, or Python may not see it
+        return None
+    try:
+        kind = os.lstat(at / ".git").st_mode
+        if os.path.islink(at) or not (stat.S_ISDIR(kind) or stat.S_ISREG(kind)):
+            return None
+        if stat.S_ISREG(kind):  # one line, that says where the repository is
+            with open(at / ".git", "rb") as file:
+                said = file.read(4096).decode("utf-8", errors="replace")
+            if join_local(at, said.removeprefix("gitdir:").strip()) is None:
+                return None
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return None
 
 
 def working_tree_fingerprint(source_root: Optional[str]) -> Optional[str]:
@@ -259,10 +368,14 @@ def working_tree_state(
         clean                nothing uncommitted anywhere
         dirty_outside_scope  uncommitted work exists, none of it in this scope
         dirty_in_scope       uncommitted work exists inside this scope
-        unknown              the tree could not be read
+        unknown              the tree could not be read, or not all of it
         not_applicable       the subject has no revision control at all
 
-    Only `dirty_in_scope` can block, and only when at least one of those files
+    `unknown` blocks where Git knows the tree and could not say all of it: what
+    is missing may be the answer. Where Git knows no tree, nothing was ever
+    knowable, and it does not block.
+
+    `dirty_in_scope` blocks only when at least one of those files
     is ALSO missing from the index or older in it than on disk. A watcher that
     has already re-indexed the edit leaves the corpus current, and refusing
     there would fire on every developer with unsaved work in a repo whose index
@@ -275,6 +388,8 @@ def working_tree_state(
     if reading is None:
         return {"state": "unknown", "blocks": False}
     _fp, dirty = reading
+    if _UNREAD in dirty:
+        return {"state": "unknown", "blocks": True, "reason": "git could not read all of this project's changes"}
     if not dirty:
         return {"state": "clean", "blocks": False}
     in_scope = [p for p in dirty if _in_scope(p, scope)]

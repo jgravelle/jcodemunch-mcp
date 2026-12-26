@@ -23,6 +23,7 @@ import math
 import time
 from typing import Optional
 
+from ..git_read import is_not_read
 from ..parser.symbols import STATE_KINDS
 from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
 from ..runtime.confidence import symbol_hit_count
@@ -118,6 +119,9 @@ def _churn_for_symbol(
     history = out.get("git_history")
     if isinstance(history, dict) and history.get("complete") is not True:
         return None, "history_incomplete"
+    if out.get("history_note"):
+        # A partial clone: a file that was renamed and changed counts from there.
+        return None, "history_incomplete"
     return out["commits"], None
 
 
@@ -143,10 +147,11 @@ def _churn_fields(churn: Optional[int], reason: Optional[str], churn_days: int) 
     }
 
 
-def _last_breaking_change(symbol_id: str, owner: str, name: str, storage_path: Optional[str]) -> Optional[str]:
-    """Best-effort date of the first dated refactor/rename/revert/feature lineage row.
+def _last_breaking_change(symbol_id: str, owner: str, name: str, storage_path: Optional[str]) -> dict:
+    """The record's field for the first dated refactor/rename/revert/feature lineage row, if there is one.
 
     Uses returned newest-first provenance and commit-subject categories; single-line symbols may inherit file-level context.
+    A partial clone cannot say which commits changed the symbol, and that is not "none did".
     """
     try:
         from .get_symbol_provenance import get_symbol_provenance  # noqa: PLC0415
@@ -154,14 +159,16 @@ def _last_breaking_change(symbol_id: str, owner: str, name: str, storage_path: O
             f"{owner}/{name}", symbol=symbol_id, storage_path=storage_path,
         )
         lineage = out.get("lineage", []) if isinstance(out, dict) else []
+        if isinstance(out, dict) and (is_not_read(out.get("error")) or out.get("history_note")):
+            return {"last_breaking_change_unmeasured": "history_incomplete"}
         for entry in lineage:
             category = (entry.get("category") or "").lower()
             if category in {"refactor", "rename", "revert", "feature"} and entry.get("date"):
-                return entry["date"]
+                return {"last_breaking_change": entry["date"]}
     except Exception as exc:  # noqa: BLE001
         logger.debug("get_group_contracts: provenance lookup failed for %s: %s",
                      symbol_id, exc, exc_info=True)
-    return None
+    return {}
 
 
 def _runtime_hits_for(
@@ -197,7 +204,7 @@ def get_group_contracts(
     other group members, returns a classified contract entry with stability,
     commit-subject provenance hints, and runtime evidence.
 
-    Optional ``last_breaking_change`` is a best-effort heuristic: the first dated refactor/rename/revert/feature row in returned newest-first provenance. Omitted when no row qualifies; single-line symbols may inherit file-level context.
+    Optional ``last_breaking_change`` is a best-effort heuristic: the first dated refactor/rename/revert/feature row in returned newest-first provenance. Omitted when no row qualifies; ``last_breaking_change_unmeasured`` when a partial clone cannot say; single-line symbols may inherit file-level context.
 
     Args:
         repos: List of indexed repo IDs (owner/name or bare names). Treated as the
@@ -407,8 +414,7 @@ def get_group_contracts(
             "specifier_roots": sorted(specifier_roots.get((exporting_repo_id, sym_name), [])),
             **_churn_fields(churn, churn_reason, churn_days),
         }
-        if last_break:
-            record["last_breaking_change"] = last_break
+        record.update(last_break)
         if runtime_hits is not None:
             record["runtime_hits"] = runtime_hits
         if version_skew_flag and verdict != "version_skew":

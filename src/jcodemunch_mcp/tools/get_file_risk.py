@@ -32,7 +32,7 @@ from typing import Optional
 from ..storage import IndexStore
 from ._utils import index_status_to_tool_error, resolve_repo
 from ._test_paths import is_test_file
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -106,11 +106,15 @@ def _count_incoming(index, file_path: str) -> int:
     return count
 
 
+class _HistoryNotInClone(Exception):
+    """A partial clone lacks what the count needs. No commits counted is not no commits."""
+
+
 def _churn_for_file(file_path: str, source_root: str, days: int = 30) -> int:
-    """git log --since=Ndays -- <file> | wc -l. Returns 0 on any failure."""
+    """git log --since=Ndays -- <file> | wc -l. Returns 0 on a failure, except in a partial clone."""
     try:
         r = subprocess.run(
-            [resolve_program("git"), "log", f"--since={days} days ago", "--oneline", "--", file_path],
+            git_read(source_root, "log", f"--since={days} days ago", "--oneline", "--", file_path), env=git_env(),
             cwd=source_root,
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
@@ -118,6 +122,8 @@ def _churn_for_file(file_path: str, source_root: str, days: int = 30) -> int:
             stdin=subprocess.DEVNULL,
         )
         if r.returncode != 0:
+            if why := why_not_read(source_root):
+                raise _HistoryNotInClone(f"Git history unavailable: git log exited {r.returncode}. {why}")
             return 0
         return sum(1 for line in r.stdout.splitlines() if line.strip())
     except (subprocess.TimeoutExpired, OSError, FileNotFoundError):
@@ -186,10 +192,10 @@ def get_file_risk(
     # File-level metrics — computed once, shared across every symbol.
     incoming = _count_incoming(index, file_path)
     has_tests = _file_has_tests(index, file_path)
-    churn = (
-        _churn_for_file(file_path, index.source_root, days=30)
-        if index.source_root else 0
-    )
+    try:
+        churn = _churn_for_file(file_path, index.source_root, days=30) if index.source_root else 0
+    except _HistoryNotInClone as exc:
+        return {"error": str(exc)}
 
     exposure_score = _score_exposure(incoming)
     churn_score = _score_churn(churn)

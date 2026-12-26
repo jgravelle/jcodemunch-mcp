@@ -38,7 +38,7 @@ from ..storage import IndexStore
 from ._git_log_paths import git_log_meta_format, parse_commits_with_meta
 from ._utils import resolve_repo
 from .get_symbol_provenance import _classify_commit
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read, renames_note, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes, 
     """(returncode, raw stdout, stderr text); stdout stays bytes so pathnames are not re-decoded."""
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args,
+            git_read(cwd, *args), env=git_env(),
             cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -171,7 +171,7 @@ def get_delivery_metrics(
         timeout=45,
     )
     if rc2 != 0:
-        return {"error": f"git log failed: {err2 or 'unknown error'}"}
+        return {"error": f"git log failed: {err2 or 'unknown error'} {why_not_read(cwd)}".rstrip()}
 
     truncated = False
     commits: list[dict] = []
@@ -317,6 +317,7 @@ def get_delivery_metrics(
         "files_touched": len(file_events),
         "by_category": dict(by_category.most_common()),
         "assessment": assessment,
+        **renames_note(cwd),
         "_meta": {
             "timing_ms": round((time.perf_counter() - t0) * 1000, 1),
             "note": "Numerator for cost-per-outcome is commits_durable; divide AI "
