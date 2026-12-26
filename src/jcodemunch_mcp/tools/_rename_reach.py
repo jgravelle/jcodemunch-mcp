@@ -82,6 +82,8 @@ _PART = re.compile(r"[\w$]+")
 #: `{ a, b: c } = x.y`
 _TAKEN_APART = re.compile(r"\{([^{}]*)\}\s*=\s*([\w$]+(?:\s*\??\.\s*[\w$]+)*)(?!\s*\()")
 
+#: The file hands on an object, so a key written in it can be what others read.
+_HANDS_OBJECT = re.compile(r"\bexports\b|\bexport\s*(?:default\b|=)")
 _BRACED = re.compile(r"\{([^{}]*)\}\s*=(?!=)")
 
 UNFOLLOWED = "reexport_not_followed"
@@ -189,12 +191,18 @@ def uses_of(held: Held, text: str, language: str, name: str, member: bool) -> tu
                 unsure.append(occ.line)
         return edit, unsure
     places = _Places(held, Scopes(root, text, language), name)
+    # ⚠ By what the file does, not by how the key is spelled: `{ NAME: NAME }`,
+    # `Object.freeze({ NAME })`, `{ NAME() {} }` and `static NAME = NAME` each
+    # left a caller that is edited with a supplier that is not.
+    hands = language != "python" and bool(places.good) and _HANDS_OBJECT.search(text) is not None
     for occ in found:
         answer = places.bare(occ) if occ.kind == BARE else places.member(occ)
         if answer is None:
             unsure.append(occ.line)
         elif answer is not False:
             edit[occ.at] = f"{name}: " if answer == "key" else ""
+        if hands and (answer == "key" or (answer is False and occ.origin == "")):
+            unsure.append(occ.line)
     if held.modules:
         # `ns["NAME"]`, `{ "NAME": x } = ns`
         quoted = f"'{name}'", f'"{name}"'

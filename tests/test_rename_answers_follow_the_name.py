@@ -509,6 +509,23 @@ def test_a_javascript_edit_leaves_another_thing_of_the_name_alone(ask, app, want
     assert _planned(got, files, "app.js") == wanted
 
 
+@pytest.mark.parametrize("out", [
+    "module.exports = { helper: helper };",
+    "const api = { helper: helper };\nmodule.exports = api;",
+    "let api;\napi = { helper };\nmodule.exports = api;",
+    "module.exports = Object.freeze({ helper });",
+    "module.exports = { helper() { return helper(); } };",
+    "module.exports = { get helper() { return helper; } };",
+    "class T { static helper = helper; }\nmodule.exports = T;",
+    "export default { helper: helper };",
+], ids=["key and value", "through a variable", "set later", "frozen", "a method", "a getter", "a static", "export default"])
+def test_a_key_that_callers_may_read_is_named_however_it_is_written(ask, out):
+    take = "import { helper } from './a/index.js';\n" if out.startswith("export") else "const { helper } = require('./a/index.js');\n"
+    got = ask({**FAR_JS, "b.js": take + out + "\n", "app.js": "const b = require('./b.js');\nb.helper();\n"},
+              "a/c.js::helper#function")
+    assert [p.split(":")[0] for p in _warned(got)["uses_not_certain"]] == ["b.js"], got.plan["warnings"]
+
+
 def test_a_javascript_member_where_it_is_declared_is_no_use_and_no_doubt(ask):
     app = "import { helper } from './a/index.js';\nclass X { helper() { return this.helper; } }\nhelper(new X());\n"
     got = ask({**FAR_JS, "app.js": app}, "a/c.js::helper#function")
@@ -532,9 +549,10 @@ def test_another_thing_handed_on_under_the_name_is_not_it(ask):
     ("const k = require('./a/index.js');\nfunction f({ helper } = k) { return helper(); }\n", 2),
     ("const k = require('./a/index.js');\nconst { 'helper': h } = k;\nh();\n", 2),
     ("const k = require('./a/index.js');\nk.inner = { helper: 5 };\nconst { inner: { helper } } = k;\n", 3),
-    ("const k = require('./a/index.js');\nconst [{ helper }] = [k];\n", None),
+    ("const k = require('./a/index.js');\nconst [{ helper }] = [k];\n", 2),
+    ("const k = require('./a/index.js');\nfunction f({ helper } = {}) { return helper; }\n", None),
 ], ids=["a string beside a use", "another name", "a string", "a field", "a key", "taken apart under another name",
-        "a parameter's default", "a string in a pattern", "a pattern in a pattern", "a list written there"])
+        "a parameter's default", "a string in a pattern", "a pattern in a pattern", "a list written there", "an empty default"])
 def test_a_use_of_the_module_by_a_way_not_followed_is_named(ask, app, line):
     got = ask({**FAR_JS, "app.js": app}, "a/c.js::helper#function")
     assert ("app.js" in got.edited) is ("k.helper();\nk[" in app)

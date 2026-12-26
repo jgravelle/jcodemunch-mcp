@@ -256,6 +256,8 @@ def _source(root, lo: int, hi: int, line: int, broken: dict[Any, Any]) -> Option
         if value is None:
             return None
         return Occurrence(line, SOURCE, origin=_origin(value), origin_at=value.start_byte)
+    if parent.type == "pair" and field == "key" and node.type == "property_identifier":
+        return Occurrence(line, MEMBER, origin="")  # `{ NAME: x }`, a key where it is written
     if parent.type == "nested_type_identifier" and field == "name":
         # `core.NAME` where a type is written. ⚠ The clash check asks without
         # ``sources`` and counts it as the bare name, which is the careful side there.
@@ -740,13 +742,14 @@ def _python_scopes(nodes: list) -> list[tuple[bool, bool]]:
     """``(means the module-level name, binds it there)`` for each occurrence of ONE name."""
     placed = []
     roles: dict[int, set[str]] = {}
+    above: dict[int, Any] = {}
     for node in nodes:
         role = _python_role(node)
-        scope = _python_scope(node)
+        scope = _python_scope(node, above)
         if role == "walrus":
             # `[(n := f(x)) for x in xs]` binds n outside the comprehension.
             while scope.type in _COMPREHENSIONS:
-                scope = _python_scope(scope)
+                scope = _python_scope(scope, above)
             role = "bind"
         roles.setdefault(scope.id, set()).add(role)
         placed.append((scope, role))
@@ -754,13 +757,13 @@ def _python_scopes(nodes: list) -> list[tuple[bool, bool]]:
     known: dict[int, bool] = {}
     for scope, role in placed:
         if scope.id not in known:
-            known[scope.id] = _means_module(scope, roles)
+            known[scope.id] = _means_module(scope, roles, above)
         module = known[scope.id]
         out.append((module, module and role == "bind"))
     return out
 
 
-def _means_module(scope, roles: dict[int, set[str]]) -> bool:
+def _means_module(scope, roles: dict[int, set[str]], above: dict[int, Any]) -> bool:
     here, first = scope, True
     while here.parent is not None:
         known = roles.get(here.id, ())
@@ -769,17 +772,39 @@ def _means_module(scope, roles: dict[int, set[str]]) -> bool:
         # A class body's names are seen in that body only.
         if "bind" in known and (first or here.type != "class_definition"):
             return False
-        here, first = _python_scope(here), False
+        here, first = _python_scope(here, above), False
     return True
 
 
-def _python_scope(node):
+_PY_PARAMETERS = frozenset({"default_parameter", "typed_default_parameter", "typed_parameter"})
+_PY_SCOPING = _PY_PARAMETERS | _COMPREHENSIONS | {"function_definition", "lambda", "class_definition"}
+
+
+def _python_next(node, above: dict[int, Any]) -> tuple:
+    """``(child, up)`` for the first node around *node* that says anything of scopes, or the root.
+
+    *above* keeps it for each node passed, so names deep in brackets share one climb.
+    """
+    path, child, up = [], node, node.parent
+    while up is not None:
+        if child.id in above:
+            child, up = above[child.id]
+            break
+        path.append(child.id)
+        if up.type in _PY_SCOPING or up.parent is None:
+            break
+        child, up = up, up.parent
+    above.update(dict.fromkeys(path, (child, up)))
+    return child, up
+
+
+def _python_scope(node, above: dict[int, Any]):
     """The scope *node* is evaluated in: a function, lambda, class, comprehension or the module."""
-    child, up = node, node.parent
+    child, up = _python_next(node, above)
     outside = False  # inside a parameter's default or annotation
     while up is not None:
         kind = up.type
-        if kind in ("default_parameter", "typed_default_parameter", "typed_parameter"):
+        if kind in _PY_PARAMETERS:
             outside = outside or child.type == "type" or _field_of(child) == "value"
         elif kind in ("function_definition", "lambda"):
             field = _field_of(child)
@@ -798,7 +823,7 @@ def _python_scope(node):
                 return up
         elif up.parent is None:
             return up
-        child, up = up, up.parent
+        child, up = _python_next(up, above)
     return child
 
 

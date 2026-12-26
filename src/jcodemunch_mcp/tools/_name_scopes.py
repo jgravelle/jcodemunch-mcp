@@ -120,10 +120,10 @@ class Scopes:
             if (node.start_byte, node.end_byte) != m.span():
                 continue
             if self.python:
-                role, scope = _python_role(node), _python_scope(node)
+                role, scope = _python_role(node), _python_scope(node, self._above)
                 if role == "walrus":
                     while scope.type.endswith(("_comprehension", "_expression")):
-                        scope = _python_scope(scope)
+                        scope = _python_scope(scope, self._above)
                     role = "bind"
                 if role in ("nonlocal", "global"):
                     (through if role == "nonlocal" else at_top).add(scope.id)
@@ -164,7 +164,7 @@ class Scopes:
                 break
             if not passes:
                 path.append(here.id)
-            here = _python_scope(here) if self.python else self._js_scope(here)
+            here = _python_scope(here, self._above) if self.python else self._js_scope(here)
         homes.update(dict.fromkeys(path, found))
         return found
 
@@ -232,7 +232,7 @@ class Scopes:
             if field in ("value", "type"):
                 return scope, None, False
             instead = instead or up.child_by_field_name("value")
-            if original is not None and instead is not None and instead.type not in ("object", "array"):
+            if original is not None and instead is not None and not _is_empty(instead):
                 return scope, Bind(unknown=True, spells=key), True  # `({ NAME } = ns) =>`
             return scope, _then(up, word, original, key, levels), True
         if kind == "for_in_statement" and field == "left" and up.child_by_field_name("kind") is not None:
@@ -280,6 +280,11 @@ def _then(up, word: str, original: Optional[str], key: bool, levels: int) -> Bin
     return Bind(origin, original, whole=original is None, spells=key)
 
 
+def _is_empty(value) -> bool:
+    """`{}` or `[]`: what most defaults are, and nothing comes out of one."""
+    return value.type in ("object", "array") and value.named_child_count == 0
+
+
 def _value(value, word: str, original: Optional[str], key: bool, levels: int = 0) -> Bind:
     """What `word = value`, or `{ word } = value`, binds.
 
@@ -291,10 +296,10 @@ def _value(value, word: str, original: Optional[str], key: bool, levels: int = 0
     if value is None:
         return Bind()
     if levels > 1:
-        return Bind(spells=key, unknown=value.type not in ("object", "array"))
+        return Bind(spells=key, unknown=not _is_empty(value))
     if original is not None:
         return Bind(
-            _origin(value), original, spells=key, unknown=value.type not in ("object", "array"), at=value.start_byte,
+            _origin(value), original, spells=key, unknown=not _is_empty(value), at=value.start_byte,
         )
     if value.type in ("member_expression", "attribute"):
         name = _text(value.child_by_field_name("property") or value.child_by_field_name("attribute"))
