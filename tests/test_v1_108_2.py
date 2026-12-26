@@ -96,33 +96,35 @@ class TestGitBlameBounds:
             GitBlameProvider,
         )
 
-        captured: dict = {}
+        seen: list = []
 
         def fake_run(cmd, **kwargs):
-            captured["cmd"] = cmd
-            captured["timeout"] = kwargs.get("timeout")
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            seen.append((cmd, kwargs.get("timeout")))
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
         with mock.patch("subprocess.run", side_effect=fake_run):
             GitBlameProvider().load(tmp_path)
 
-        cmd = captured["cmd"]
-        assert "-n" in cmd
-        assert str(GIT_BLAME_COMMIT_LIMIT) in cmd
+        # Git is asked for other things too: the walk is the one that lists files.
+        ((cmd, timeout),) = [(cmd, timeout) for cmd, timeout in seen if "--name-only" in cmd]
+        assert cmd[cmd.index("-n") + 1] == str(GIT_BLAME_COMMIT_LIMIT)
         assert any(arg.startswith("--since=") and GIT_BLAME_SINCE in arg for arg in cmd)
-        assert captured["timeout"] == GIT_BLAME_TIMEOUT_S
+        assert timeout == GIT_BLAME_TIMEOUT_S
 
     def test_timeout_handled_gracefully(self, tmp_path: Path, caplog):
         """Subprocess timeout must NOT raise; provider just emits empty blame map."""
         from jcodemunch_mcp.parser.context.git_blame import GitBlameProvider
 
-        def fake_run(*args, **kwargs):
-            raise subprocess.TimeoutExpired(cmd=args[0], timeout=10.0)
+        def fake_run(cmd, **kwargs):
+            if "--name-only" not in cmd:  # the settings and the date of HEAD are asked first
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=10.0)
 
         provider = GitBlameProvider()
         with mock.patch("subprocess.run", side_effect=fake_run):
             # Should not raise
             provider.load(tmp_path)
+        assert "git log exceeded" in caplog.text
 
         # Blame map empty, get_file_context returns None
         assert provider.get_file_context("any.py") is None

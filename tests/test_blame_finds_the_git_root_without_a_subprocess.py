@@ -30,6 +30,11 @@ def _repo_with_subfolder(root: Path) -> Path:
     return sub
 
 
+def _is_git(command) -> bool:
+    """The package starts Git by its full path (L-431)."""
+    return Path(command[0]).stem.lower() == "git"
+
+
 @pytest.fixture
 def blame_on(monkeypatch):
     monkeypatch.setitem(config_module._GLOBAL_CONFIG, "git_blame_enabled", True)  # type: ignore[attr-defined]
@@ -40,7 +45,7 @@ def git_times_out(monkeypatch):
     real_run = subprocess.run
 
     def slow_run(args, *a, **k):
-        if args and args[0] == "git":
+        if args and _is_git(args):
             raise subprocess.TimeoutExpired(args, k.get("timeout", 5))
         return real_run(args, *a, **k)
 
@@ -93,4 +98,4 @@ def test_the_provider_spawns_no_process_to_find_the_root(tmp_path, blame_on, mon
     monkeypatch.setattr(git_blame.subprocess, "run", recording_run)
     sub = _repo_with_subfolder(tmp_path / "repo")
     GitBlameProvider().detect(sub)
-    assert not [a for a in spawned if a and a[0] == "git" and "rev-parse" in a]
+    assert not [a for a in spawned if a and _is_git(a)]
