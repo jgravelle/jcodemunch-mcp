@@ -103,6 +103,10 @@ NOT_LEDGERS: dict[tuple[str, str], str] = {
         "NOT_RUN",
     ): "tools that need a network or a model, or change settings",
     (
+        "test_git_reads_start_no_program_of_the_project.py",
+        "NOT_A_READ",
+    ): "where Git is started without the helper, each with its reason",
+    (
         "test_path_arguments.py",
         "NOT_MAPPED",
     ): "parameters that name no indexed path, each with its reason; the two that hide one inside an object are L-503",
