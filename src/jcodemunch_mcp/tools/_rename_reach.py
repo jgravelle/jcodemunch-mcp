@@ -63,6 +63,8 @@ _JS_HOLDS = (
 _JS_THEN = re.compile(
     r"""import(?<![\w$]import)\s*\(\s*['"]([^'"\n]+)['"]\s*\)\s*\.\s*then\s*\(\s*(?:async\s+)?\(?\s*(?:([\w$]+)|\{([^{}]*)\})"""
 )
+#: `{ name } = await import('./x')`: the record of a dynamic import holds no names.
+_JS_AWAITED = re.compile(r"""\{([^{}]*)\}\s*=\s*await\s+import\s*\(\s*['"]([^'"\n]+)['"]\s*\)""")
 #: `require('./x').name`, `(await import('./x')).name`
 _JS_INLINE = re.compile(
     r"""\b(?:require|import)\s*\(\s*['"]([^'"\n]+)['"]\s*\)\s*\)?\s*\??\.\s*([\w$]+)"""
@@ -91,18 +93,25 @@ class Reach(NamedTuple):
     unfollowed: Optional[dict]
     #: file -> how it holds the name.
     how: dict[str, Held]
+    #: Files that hold the module and write the name off something else
+    #: (`q = core; q.NAME()`): file -> the first such line.
+    beside: dict[str, int]
 
 
 class Held:
     """How one file holds the name."""
 
-    __slots__ = ("bare", "sources", "direct", "via", "every", "hands_on", "looked")
+    __slots__ = ("bare", "star", "sources", "modules", "direct", "via", "every", "hands_on", "looked")
 
     def __init__(self, every: set[str]):
         #: The bare name in this file IS the one renamed.
         self.bare = False
+        #: It comes with everything a module gives, and nothing here spells it.
+        self.star = False
         #: The specifiers it is taken through.
         self.sources: set[str] = set()
+        #: The specifiers a module that gives it, or leads to one, is taken through.
+        self.modules: set[str] = set()
         #: What `X.NAME` may start with: a module that gives the name.
         self.direct: set[tuple[str, ...]] = set()
         #: ... and one that gives a module that does.
@@ -138,43 +147,131 @@ def rename_reach(index, sym: dict, read: Callable[[str], Optional[str]]) -> Reac
     """The files a rename of top-level *sym* (or of the class that holds it) meets."""
     parent = index.get_symbol(sym["parent"]) if sym.get("parent") else None
     if parent is not None and parent.get("kind") in ("function", "method"):
-        return Reach([], None, {})  # written inside a function: no other file can name it
+        return Reach([], None, {}, {})  # written inside a function: no other file can name it
     owner = _top_level(index, sym)
     language = sym.get("language") or _languages(index).get(sym.get("file"))
     if language not in _FOLLOWED or not getattr(index, "imports", None):
-        return Reach([], None, {})
+        return Reach([], None, {}, {})
     walk = _Walk(index, sym["file"], owner.get("name") or "", read)
-    return Reach(walk.run(), walk.unfollowed(), walk.how)
+    return Reach(walk.run(), walk.unfollowed(), walk.how, walk.beside(sym.get("name") or ""))
 
 
-def uses_of(held: Held, text: str, language: str, name: str, member: bool) -> tuple[set[int], list[int]]:
+def uses_of(held: Held, text: str, language: str, name: str, member: bool) -> tuple[dict[int, str], list[int]]:
     """``(where to edit, lines not sure)`` for *name* in a file that holds it as *held*.
 
-    The first are character offsets. A file can write the name for something
-    else beside this one (`args.helper`, a `def helper` of its own under an
-    import that is renamed), so a line is not enough to go by. ``member``: the
-    name is a method's and *held* is how the file holds its class; what an
-    object is an instance of is not read, so every `x.NAME` counts, as in a
-    file that imports the class directly.
+    The first maps a character offset to what goes in front of the new name
+    there: `{ helper }` in an object is `{ helper: compute }` after the rename.
+    A file can write the name for something else beside this one
+    (`args.helper`, a parameter called `helper` under an import that is
+    renamed), so each occurrence is read by its scope. ``member``: the name is
+    a method's and *held* is how the file holds its class; what an object is an
+    instance of is not read, so every `x.NAME` counts, as in a file that
+    imports the class directly.
     """
-    from ._name_nodes import BARE, MEMBER, occurrences  # noqa: PLC0415
+    from ._name_nodes import BARE, MEMBER, _parse, occurrences  # noqa: PLC0415
+    from ._name_scopes import Scopes  # noqa: PLC0415
 
-    edit, unsure = set(), []
-    for occ in occurrences(text, language, name, sources=True):
-        if member:
-            mine = occ.kind == MEMBER or not occ.certain or (occ.defines and occ.class_body is not None)
-            if mine:
-                edit.add(occ.at)
-        elif occ.kind == BARE:
-            if held.bare:
-                edit.add(occ.at)
-            elif not occ.certain:
+    edit: dict[int, str] = {}
+    unsure: list[int] = []
+    root = _parse(text, language)
+    found = occurrences(text, language, name, sources=True, root=root)
+    if member or root is None:
+        for occ in found:
+            if member and (
+                occ.kind == MEMBER or not occ.certain or (occ.defines and occ.class_body is not None)
+            ):
+                edit[occ.at] = ""
+            elif not member:
                 unsure.append(occ.line)
-        elif held.means_it(occ.origin):
-            edit.add(occ.at)
-        elif occ.kind == MEMBER and not occ.on_self:
+        return edit, unsure
+    places = _Places(held, Scopes(root, text, language), name)
+    for occ in found:
+        answer = places.bare(occ) if occ.kind == BARE else places.member(occ)
+        if answer is None:
             unsure.append(occ.line)
-    return edit, unsure
+        elif answer is not False:
+            edit[occ.at] = f"{name}: " if answer == "key" else ""
+    if held.modules:
+        m = re.search(rf"""\[\s*['"]{re.escape(name)}['"]\s*\]""", text)
+        if m:
+            unsure.append(text.count("\n", 0, m.start()) + 1)
+    return edit, sorted(unsure)
+
+
+#: How many names of modules are looked up in one file.
+_HOLDERS = 50
+
+
+class _Places:
+    """Is an occurrence in one file the name renamed? Yes, no, or None for not known."""
+
+    def __init__(self, held: Held, scopes, name: str):
+        self.held = held
+        self.scopes = scopes
+        self.name = name
+        self.names = scopes.names(name)
+        self.asked: set[str] = set()
+        top = scopes.root.id
+        self.good = {s for s, binds in self.names.binds.items() if any(map(self._ours, binds))}
+        if held.star and top not in self.names.binds:
+            self.good.add(top)
+        #: Scopes where it may be this name, by a way that is not read.
+        self.open = {s for s, binds in self.names.binds.items() if any(b.unknown for b in binds)}
+        if held.bare and not self.good:
+            self.open.add(top)
+        self.top = top
+
+    def _ours(self, bind) -> bool:
+        return not bind.whole and bind.original == self.name and self._means_it(bind.origin, bind.at)
+
+    def _means_it(self, origin: Optional[str], at: int) -> bool:
+        """`origin.NAME`, with the scope the receiver is read in asked too."""
+        if not self.held.means_it(origin):
+            return False
+        first = _PART.match(origin or "")
+        if (
+            at < 0 or first is None or "(" in (origin or "") or origin in self.held.sources
+            or first.group() in ("exports", "module")
+        ):
+            return True
+        word = first.group()
+        if word not in self.asked and len(self.asked) >= _HOLDERS:
+            return False
+        self.asked.add(word)
+        names = self.scopes.names(word)
+        use = names.uses.get(at)
+        return use is not None and any(map(self._a_module, names.binds.get(use.scope, ())))
+
+    def _a_module(self, bind) -> bool:
+        origin = bind.origin or ""
+        quoted = re.search(r"""\b(?:require|import)\(['"]([^'"]+)['"]\)\)?$""", origin)
+        origin = quoted.group(1) if quoted else origin
+        last = bind.original or ""
+        return not {origin, f"{origin}.{last}", origin + last}.isdisjoint(self.held.modules)
+
+    def bare(self, occ):
+        use = self.names.uses.get(occ.byte) if occ.certain else None
+        if use is None:
+            return None
+        bind = use.bind
+        if use.short == "from":
+            return True if self._ours(bind) else (None if bind.unknown else False)
+        if use.scope in self.good:
+            if bind is not None and bind.spells and not self._ours(bind):
+                return None  # `except ImportError: from .other import NAME`
+            return "key" if use.short == "key" else True
+        if (bind is not None and bind.unknown) or use.scope in self.open:
+            return None
+        return False
+
+    def member(self, occ):
+        if self._means_it(occ.origin, occ.origin_at):
+            return True
+        if occ.origin in ("exports", "module.exports") and self.top in self.good:
+            return True
+        if occ.kind == "source" and occ.origin_at < 0:
+            return False
+        return False if occ.origin == "" or occ.on_self else None
 
 
 def _languages(index) -> dict:
@@ -241,6 +338,8 @@ class _Text:
         if _CALLS_REQUIRE.search(text) or _CALLS_IMPORT.search(text):
             for m in _JS_INLINE.finditer(text):
                 self.inline.setdefault(m.group(1), set()).add(m.group(2))
+            for m in _JS_AWAITED.finditer(text):
+                self.inline.setdefault(m.group(2), set()).update(_PART.findall(m.group(1)))
             for m in _JS_THEN.finditer(text):
                 if m.group(2):
                     self.holds.setdefault(m.group(1), set()).add(m.group(2))
@@ -375,7 +474,7 @@ class _Walk:
                     held.bare = True
                     self.gives.add(src)
             elif self.takes_all(src, imp):
-                held.bare = True
+                held.bare = held.star = True
                 if text.has_name:
                     self.uses.add(src)
                 self.gives.add(src)
@@ -386,6 +485,7 @@ class _Walk:
         taken = self._modules_taken(imp, target)
         holders = self._holders(src, imp, target)
         if holders or taken:
+            held.modules.add(imp["specifier"])
             names = {h for h in holders | taken if "." not in h}
             self.spaces.setdefault(src, set()).update(names)
             self.every |= names
@@ -418,9 +518,12 @@ class _Walk:
         names = imp.get("names") or ()
         if self.name not in names:
             return False, False
-        origins = [o for o in imp.get("re_export_origins") or () if self.name in (o.get("original"), o.get("exposed"))]
-        if origins:
-            return True, any(o.get("exposed") == self.name for o in origins)
+        exposed = imp.get("re_export_origins") or ()
+        if exposed:
+            # `export { other as NAME }` is another thing under the name.
+            origins = [o for o in exposed if o.get("original") in (self.name, "default")]
+            named = any(o.get("exposed") == self.name for o in origins)
+            return named or any(o.get("original") == self.name for o in origins), named
         renamed = sum(
             original == self.name and alias != self.name for alias, original in (imp.get("aliases") or {}).items()
         )
@@ -473,6 +576,19 @@ class _Walk:
                 for alias, original in (record.get("aliases") or {}).items():
                     text.aliases.setdefault(original, set()).add(alias)
         return text.aliases
+
+    def beside(self, name: str) -> dict[str, int]:
+        """The files that hold the module and write *name* off something the walk does not know."""
+        word = word_pattern(name)
+        written = re.compile(rf"""\.\s*{word}|\[\s*['"]{re.escape(name)}['"]\s*\]""")
+        out = {}
+        for src, held in self.how.items():
+            if held.modules and src not in self.uses and src != self.start:
+                body = self.text(src).body or ""
+                m = written.search(body)
+                if m:
+                    out[src] = body.count("\n", 0, m.end()) + 1
+        return out
 
     # ── A file whose supply of the name is not known ──────────────────────
 
@@ -532,7 +648,10 @@ class _Walk:
         if not text.has_name:
             return False
         for imp in self.imports.get(path, ()):
-            if self.name in (imp.get("aliases") or {}) or self._asks(imp)[1]:
+            if (
+                self.name in (imp.get("aliases") or {}) or self._asks(imp)[1]
+                or any(o.get("exposed") == self.name for o in imp.get("re_export_origins") or ())
+            ):
                 return True  # taken from somewhere, and that step is asked about itself
         from ._name_nodes import BARE, occurrences  # noqa: PLC0415
 
@@ -585,6 +704,7 @@ def _module_name(path: str) -> str:
 
 _GO_SKIP = re.compile(r"\s+|//[^\n]*|/\*.*?\*/", re.S)
 _GO_PACKAGE = re.compile(r"package\s+(\w+)")
+_GO_DOT = re.compile(r"""^[ \t]*(?:import[ \t]+)?\.[ \t]*["`]([^"`\n]+)["`]""", re.M)
 _GO_IGNORE = re.compile(r"^//(?:go:build[ \t]+ignore|[ \t]*\+build[ \t]+ignore)\b", re.M)
 
 
@@ -604,6 +724,37 @@ def go_package_files(index, sym_file: str, read: Callable[[str], Optional[str]])
         if f != sym_file and f.endswith(".go") and posixpath.dirname(f) == folder
         and _go_package(read(f)) in ((package, False), (None, False))
     ]
+
+
+def go_dot_importers(index, sym_file: str, read: Callable[[str], Optional[str]]) -> list[str]:
+    """Files of OTHER packages that `import . "x"` where x is *sym_file*'s folder.
+
+    A test in `package lib_test` beside the code is the common one. The path is
+    matched by its end: the module's own name is in a `go.mod`, which is not
+    read, so one that fits by chance is named as well. ⚠ The import extractor
+    has no record of a dot import on a line of its own (ledger L-512), so the
+    files of the folder are read whatever the records say.
+    """
+    if not sym_file.endswith(".go"):
+        return []
+    folder = posixpath.dirname(sym_file)
+    package = _go_package(read(sym_file))[0]
+    records = getattr(index, "imports", None) or {}
+
+    def is_it(path: str) -> bool:
+        return not folder or path == folder or path.endswith("/" + folder)
+
+    out = []
+    for f in sorted(index.source_files):
+        if not f.endswith(".go"):
+            continue
+        beside = posixpath.dirname(f) == folder
+        if not beside and (not folder or not any(is_it(imp["specifier"]) for imp in records.get(f, ()))):
+            continue
+        text = read(f) or ""
+        if any(is_it(m.group(1)) for m in _GO_DOT.finditer(text)) and _go_package(text)[0] != package:
+            out.append(f)
+    return out
 
 
 def _go_package(text: Optional[str]) -> tuple[Optional[str], bool]:

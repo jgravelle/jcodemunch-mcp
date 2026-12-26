@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import logging
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from heapq import heappop, heappush
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
@@ -30,8 +31,8 @@ from ..parser.symbols import MEMBER_KINDS
 from ..refresh_on_read import live_tree_check, live_tree_scoped
 from ._corpus_adequacy import NO_STORED_TEXT, partial_index, text_blockers
 from ._identifier_rules import check_identifier
-from ._rename_reach import go_package_files, rename_reach, uses_of
-from ._ruby_reach import NOWHERE, RubyReach, full_name, ruby_reach
+from ._rename_reach import go_dot_importers, go_package_files, rename_reach, uses_of
+from ._ruby_reach import NOWHERE, RubyReach, full_name, inside, merged, ruby_reach
 
 logger = logging.getLogger(__name__)
 
@@ -1969,6 +1970,12 @@ def _count_symbol_occurrences(content: str, symbol_name: str) -> int:
     return len(pattern.findall(content))
 
 
+def _is_repeated(content: str, text: str) -> bool:
+    """``content.count(text) > 1``, without reading on once a second one is found."""
+    first = content.find(text)
+    return first >= 0 and content.find(text, first + max(len(text), 1)) >= 0
+
+
 def _ensure_unique_context_smart(
     content: str, 
     lines: list[str], 
@@ -1978,11 +1985,13 @@ def _ensure_unique_context_smart(
     symbol_name: str,
     new_name: str,
     new_line: Optional[str] = None,
+    symbol_count: Optional[int] = None,
 ) -> Tuple[str, str]:
     """Expand old_text/new_text only when necessary for uniqueness.
 
     ``new_line``: the match line as it is to be; every match on it replaced
-    when None.
+    when None. ``symbol_count``: how often the name is in the file, when the
+    caller counted.
     
     Fix C: This is smarter than the original - it tracks symbol occurrences.
     - If symbol name appears only once, no expansion needed (symbol is unique)
@@ -1991,19 +2000,20 @@ def _ensure_unique_context_smart(
     """
     # Fix C: If symbol name is unique in the file, no expansion needed
     # (even if the line text is duplicated, the edit will still work correctly)
-    symbol_count = _count_symbol_occurrences(content, symbol_name)
+    if symbol_count is None:
+        symbol_count = _count_symbol_occurrences(content, symbol_name)
     if symbol_count <= 1:
         return old_text, new_text
     
     # If old_text is already unique, no expansion needed
-    if content.count(old_text) == 1:
+    if not _is_repeated(content, old_text):
         return old_text, new_text
     
     # Need to expand - do it smartly by including context that makes it unique
     line_sep = _detect_line_sep(content)
     above, below = 0, 0
     max_expand = 5
-    while content.count(old_text) > 1 and (above + below) < max_expand:
+    while _is_repeated(content, old_text) and (above + below) < max_expand:
         # Fix 4: Prefer direction with more available content to avoid wasting budget
         above_room = match_line_idx - above - 1
         below_room = len(lines) - (match_line_idx + below + 1)
@@ -2253,8 +2263,8 @@ def _add_files_that_meet(index, read, sym, affected: list) -> tuple[dict, list, 
     reach = _reach(index, sym, read)
     languages = getattr(index, "file_languages", None) or {}
     seen = {sym["file"], *affected}
-    only: dict[str, set[int]] = {}
-    unsure: dict[str, int] = {}
+    only: dict[str, dict[int, str]] = {}
+    unsure: dict[str, int] = {f: line for f, line in reach.beside.items() if f not in seen}
     for fpath in reach.files:
         content = read(fpath)
         if fpath in seen or (content is not None and not _name_in_content(content, sym["name"])):
@@ -2304,8 +2314,11 @@ def _ruby(index, sym, read) -> RubyReach:
     return ruby_reach(index, sym, read)
 
 
-def _inside(line: int, spans) -> bool:
-    return any(lo <= line <= hi for lo, hi in spans)
+def _overridden(name: str) -> str:
+    return (
+        f"A class below defines {name!r} itself and keeps that name, so it no longer overrides this "
+        "method, and a `super` in it finds nothing. Rename it too, or read it first."
+    )
 
 
 def _ruby_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
@@ -2316,7 +2329,7 @@ def _ruby_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
     from ._name_nodes import occurrences  # noqa: PLC0415
 
     reach, name = _ruby(index, sym, read), sym["name"]
-    places: dict[str, set[int]] = {}
+    places: dict[str, dict[int, str]] = {}
     unsure: dict[str, int] = {}
     # A top-level method is every object's; a file with its own is not asked.
     own = {s.get("file") for s in index.symbols if s.get("name") == name} if not sym.get("parent") else set()
@@ -2324,13 +2337,13 @@ def _ruby_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
         content = read(fpath) or ""
         if name not in content:
             continue
-        sure, maybe = reach.sure.get(fpath, ()), reach.maybe.get(fpath, ())
-        for occ in occurrences(content, "ruby", name):
+        sure, maybe = reach.sure.get(fpath, {}), reach.maybe.get(fpath, [])
+        for occ in occurrences(content, "ruby", name, sources=True):
             if occ.defines or not (occ.ruby == "call" or occ.on_self or not occ.certain):
                 continue
-            if occ.certain and not occ.maybe_key and _inside(occ.line, sure):
-                places.setdefault(fpath, set()).add(occ.at)
-            elif fpath in reach.loose or _inside(occ.line, maybe):
+            if occ.certain and not occ.maybe_key and occ.origin != "super" and inside(occ.line, sure.get(occ.side or "", [])):
+                places.setdefault(fpath, {})[occ.at] = ""
+            elif fpath in reach.loose or inside(occ.line, maybe):
                 unsure.setdefault(fpath, occ.line)
     warnings = []
     if reach.overriding:
@@ -2338,9 +2351,7 @@ def _ruby_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
         for s in reach.overriding:
             first.setdefault(s["file"], s.get("line") or 0)
         warnings.append(_places_warning(
-            "overridden_method", first,
-            f"A class below defines {name!r} itself and keeps that name, so it no longer overrides this "
-            "method, and a `super` in it finds nothing. Rename it too, or read it first.",
+            "overridden_method", first, _overridden(name),
         ))
     return places, unsure, warnings
 
@@ -2357,7 +2368,7 @@ def _go_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
     """
     from ._name_nodes import BARE, MEMBER, occurrences  # noqa: PLC0415
 
-    places: dict[str, set[int]] = {}
+    places: dict[str, dict[int, str]] = {}
     unsure: dict[str, int] = {}
     methods: dict[str, int] = {}
     if sym["name"] == "init":
@@ -2370,8 +2381,12 @@ def _go_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
                 if occ.kind == MEMBER or occ.maybe_key:
                     methods.setdefault(fpath, occ.line)
             elif occ.kind == BARE and occ.certain and not occ.maybe_key:
-                places.setdefault(fpath, set()).add(occ.at)
+                places.setdefault(fpath, {})[occ.at] = ""
             elif occ.kind == BARE or is_type:
+                unsure.setdefault(fpath, occ.line)
+    for fpath in () if member else go_dot_importers(index, sym["file"], read):
+        for occ in occurrences(read(fpath) or "", "go", sym["name"]):
+            if occ.kind == BARE:
                 unsure.setdefault(fpath, occ.line)
     warnings = [_places_warning(
         "method_uses_not_followed", methods,
@@ -2384,13 +2399,15 @@ def _go_uses(index, sym, read, seen) -> tuple[dict, dict, list]:
 def _generate_rename_blocks(content, old_name, new_name, language, only=None):
     """Generate {old_text, new_text, category} blocks for all matches in a file.
 
-    ``only``: the places to edit, as character offsets, and nothing else on
-    their lines; every match on every line when None.
+    ``only``: the places to edit, as character offsets, each with the text to
+    put in front of the new name, and nothing else on their lines; every match
+    on every line when None.
     """
     lines = content.splitlines()
     pattern = re.compile(word_pattern(old_name))
     blocks = []
     here = _by_line(content, only) if only is not None else None
+    count = _count_symbol_occurrences(content, old_name)
 
     for i, line in enumerate(lines):
         if not pattern.search(line) or (here is not None and i not in here):
@@ -2408,7 +2425,7 @@ def _generate_rename_blocks(content, old_name, new_name, language, only=None):
 
         # Fix C: Use smart unique context that tracks symbol occurrences
         old_text, new_text = _ensure_unique_context_smart(
-            content, lines, i, old_text, new_text, old_name, new_name, new_line
+            content, lines, i, old_text, new_text, old_name, new_name, new_line, count
         )
 
         blocks.append({"old_text": old_text, "new_text": new_text, "category": category})
@@ -2416,22 +2433,22 @@ def _generate_rename_blocks(content, old_name, new_name, language, only=None):
     return blocks
 
 
-def _by_line(content: str, places) -> dict[int, list[int]]:
-    """Character offsets in *content* as ``{index in splitlines(): [offset in the line]}``."""
+def _by_line(content: str, places: dict[int, str]) -> dict[int, list[tuple[int, str]]]:
+    """``{index in splitlines(): [(offset in the line, text in front)]}`` of offsets in *content*."""
     starts = [0]
     for line in content.splitlines(keepends=True):
         starts.append(starts[-1] + len(line))
-    out: dict[int, list[int]] = {}
+    out: dict[int, list[tuple[int, str]]] = {}
     for at in sorted(places):
         i = bisect_right(starts, at) - 1
-        out.setdefault(i, []).append(at - starts[i])
+        out.setdefault(i, []).append((at - starts[i], places[at]))
     return out
 
 
-def _replaced_at(line: str, places: list[int], old_name: str, new_name: str) -> str:
+def _replaced_at(line: str, places: list[tuple[int, str]], old_name: str, new_name: str) -> str:
     out, done = [], 0
-    for at in places:
-        out += [line[done:at], new_name]
+    for at, front in places:
+        out += [line[done:at], front, new_name]
         done = at + len(old_name)
     return "".join([*out, line[done:]])
 
@@ -2582,6 +2599,19 @@ def name_in_use(
         if hit is None:
             continue
         return _in_use(new_name, fpath, hit.line, content, bool(symbols))
+    if language == "go" and not member:
+        for fpath in go_dot_importers(index, sym["file"], read):
+            content = read(fpath) or ""
+            if any(occ.kind == BARE for occ in occurrences(content, "go", sym.get("name") or "")):
+                hit = next((occ for occ in occurrences(content, "go", new_name) if occ.kind == BARE), None)
+                if hit is not None:
+                    return _in_use(new_name, fpath, hit.line, content, True)
+    if ruby.overriding:
+        first = ruby.overriding[0]
+        return {
+            "reason": "overridden_method", "file": first["file"], "line": first.get("line") or 1,
+            "note": _overridden(sym.get("name") or ""),
+        }
     return None
 
 
@@ -2706,20 +2736,37 @@ def _bare_hit(found: list, spans: list, uses: list[int], bound: bool = True):
     """
     from ._name_nodes import BARE  # noqa: PLC0415
 
-    for occ in found:
-        if occ.kind != BARE:
-            continue
-        around = [sp for sp in spans if sp[0] <= occ.line <= sp[1]]
-        if not occ.certain or (bound and (not around or occ.module_name)):
+    bare = [occ for occ in found if occ.kind == BARE]
+    around = _innermost(spans, {occ.line for occ in bare}, sorted(uses))
+    for occ in bare:
+        shares = around.get(occ.line)
+        if not occ.certain or (bound and (shares is None or occ.module_name)):
             return occ
-        if not around:
-            continue
-        size = min(hi - lo for lo, hi in around)
-        # Two symbols on one line are equally innermost: either one counts.
-        inner = [sp for sp in around if sp[1] - sp[0] == size]
-        if any(lo <= used <= hi for lo, hi in inner for used in uses):
+        if shares:
             return occ
     return None
+
+
+def _innermost(spans: list, lines: set[int], uses: list[int]) -> dict[int, bool]:
+    """For each of *lines* that is in a span: is one of *uses* in the innermost?
+
+    Two symbols on one line are equally innermost: either one counts.
+    """
+    out: dict[int, bool] = {}
+    # The narrowest on top; of two as wide, one that holds a use.
+    ordered = sorted({(lo, hi, bisect_left(uses, lo) == bisect_right(uses, hi)) for lo, hi in spans})
+    open_: list[tuple[int, bool, int]] = []
+    at = 0
+    for line in sorted(lines):
+        while at < len(ordered) and ordered[at][0] <= line:
+            lo, hi, empty = ordered[at]
+            heappush(open_, (hi - lo, empty, hi))
+            at += 1
+        while open_ and open_[0][2] < line:
+            heappop(open_)
+        if open_:
+            out[line] = not open_[0][1]
+    return out
 
 
 #: What defines a method from the name it is given.
@@ -2734,19 +2781,20 @@ def _ruby_hit(found: list, spans: list, uses: list[int], owners: list, content: 
 
     ``owners``: the lines of the classes that have the method.
     """
-    found = [occ for occ in found if _inside(occ.line, owners)]
+    found = [occ for occ in found if inside(occ.line, owners)]
     lines = content.split("\n") if found else []
     for occ in found:
         if occ.ruby == "call" or occ.on_self:
             return occ
         if occ.ruby is None and occ.kind == "bare" and _RUBY_DEFINERS.search(lines[occ.line - 1]):
             return occ
-    uses = [line for line in uses if _inside(line, owners)]
+    uses = [line for line in uses if inside(line, owners)]
+    covered = merged(spans)
     held = [occ for occ in found if occ.ruby == "local"]
     # A script, or a block of a spec: one run of code no symbol covers.
-    if not all(_inside(line, spans) for line in uses):
+    if not all(inside(line, covered) for line in uses):
         for occ in held:
-            if not _inside(occ.line, spans):
+            if not inside(occ.line, covered):
                 return occ
     return _bare_hit(held, spans, uses, bound=False)
 

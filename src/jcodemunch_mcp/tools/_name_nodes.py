@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, NamedTuple, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 from ..word_rule import word_pattern
 
@@ -86,23 +86,32 @@ class Occurrence(NamedTuple):
     #: Where the name starts in the text, in characters.
     at: int = -1
     #: What a MEMBER is read from (`a.b` in `a.b.NAME`) or a SOURCE is taken
-    #: from (`./core`), with no spaces; None when it is long.
+    #: from (`./core`), with no spaces; None when it is long, `""` for a member
+    #: where it is declared.
     origin: Optional[str] = None
+    #: Where that receiver, or the object a SOURCE is taken from, starts, in bytes.
+    origin_at: int = -1
+    #: Where the name starts, in bytes.
+    byte: int = -1
+    #: Ruby, with ``sources``: the side a call here is answered on, ``object`` or
+    #: ``class``; None where a block may run on something else, or none is known.
+    side: Optional[str] = None
     #: BARE, but it may only spell a key: `T{NAME: 1}` in Go where `T` is
     #: declared in another file, `{ NAME: }` in Ruby.
     maybe_key: bool = False
 
 
-def occurrences(text: str, language: str, name: str, sources: bool = False) -> list[Occurrence]:
+def occurrences(text: str, language: str, name: str, sources: bool = False, root=None) -> list[Occurrence]:
     """Every occurrence of *name* in *text* that could matter to a rename, in order.
 
-    ``sources``: also the import sources, as :data:`SOURCE`.
+    ``sources``: also the import sources, as :data:`SOURCE`. ``root``: the
+    file's tree, when the caller has it.
     """
     matches = list(re.finditer(word_pattern(name), text))
     if not matches:
         return []
-    root = _parse(text, language)
-    broken: dict[int, bool] = {}
+    root = root or _parse(text, language)
+    broken: dict[Any, Any] = {}
     structs = _go_structs(root) if language == "go" and root is not None else {}
     out: list[Occurrence] = []
     bare: list[tuple[int, Any]] = []
@@ -119,13 +128,19 @@ def occurrences(text: str, language: str, name: str, sources: bool = False) -> l
         occ = _source(root, byte, byte + size, line, broken) if sources else None
         occ = occ or _classify(root, byte, byte + size, language, line, broken, structs)
         if occ is not None:
-            occ = occ._replace(at=m.start())
+            occ = occ._replace(at=m.start(), byte=byte)
             if occ.kind == BARE and occ.certain:
                 bare.append((len(out), root.descendant_for_byte_range(byte, byte + size)))
             out.append(occ)
     if language == "python":
         for (i, _node), found in zip(bare, _python_scopes([node for _i, node in bare])):
             out[i] = out[i]._replace(module_name=found[0], binds_module=found[1])
+    if language == "ruby" and sources and root is not None:
+        sides: dict[int, Optional[str]] = {}
+        out = [
+            occ._replace(side=_ruby_side(root.descendant_for_byte_range(occ.byte, occ.byte + 1), sides))
+            if occ.certain else occ for occ in out
+        ]
     if language == "ruby":
         for (i, node), found in zip(bare, _ruby_roles([n for _i, n in bare], name)):
             out[i] = out[i]._replace(ruby=found, maybe_key=node.type == "hash_key_symbol")
@@ -134,14 +149,16 @@ def occurrences(text: str, language: str, name: str, sources: bool = False) -> l
 
 def _parse(text: str, language: str):
     """The root node, or None when the file cannot be read as a tree."""
+    from ..parser import parse_budget  # noqa: PLC0415
     from ..parser.grammar_pack import get_parser  # noqa: PLC0415
     from ..parser.languages import LANGUAGE_REGISTRY  # noqa: PLC0415
 
     if language not in _GRAMMARS:
         return None
     try:
-        parser = get_parser(LANGUAGE_REGISTRY[language].ts_language)
-        return parser.parse(text.encode("utf-8", "replace")).root_node
+        with parse_budget.armed(language, len(text)):
+            parser = get_parser(LANGUAGE_REGISTRY[language].ts_language)
+            return parser.parse(text.encode("utf-8", "replace")).root_node
     except Exception:
         logger.debug("no syntax tree for a %s file; every match counts", language, exc_info=True)
         return None
@@ -179,7 +196,7 @@ def _is_deep(root, byte: int) -> bool:
     return True
 
 
-def _is_broken(node, broken: dict[int, bool]) -> bool:
+def _is_broken(node, broken: dict[Any, Any]) -> bool:
     """Is *node* in a part of the file that did not parse?
 
     ``broken`` holds the answer for every node passed on the way, so names
@@ -205,10 +222,10 @@ _LONG = 300
 def _origin(node) -> Optional[str]:
     if node is None or node.end_byte - node.start_byte > _LONG:
         return None
-    return re.sub(r"\s+", "", _text(node)).replace("?.", ".")
+    return re.sub(r"\bawait\s+|\s+", "", _text(node)).replace("?.", ".")
 
 
-def _source(root, lo: int, hi: int, line: int, broken: dict[int, bool]) -> Optional[Occurrence]:
+def _source(root, lo: int, hi: int, line: int, broken: dict[Any, Any]) -> Optional[Occurrence]:
     """The occurrence as an import source, or None when it is not one."""
     node = root.descendant_for_byte_range(lo, hi)
     parent = node.parent if node is not None else None
@@ -232,12 +249,21 @@ def _source(root, lo: int, hi: int, line: int, broken: dict[int, bool]) -> Optio
         # `const { NAME: x } = core`, or `= require("./core")`
         up = parent.parent.parent if parent.parent is not None else None
         value = up.child_by_field_name("value") if up is not None and up.type == "variable_declarator" else None
-        return Occurrence(line, SOURCE, origin=_origin(value)) if value is not None else None
+        if value is not None and value.type == "await_expression" and value.named_children:
+            value = value.named_children[0]
+        if value is None:
+            return None
+        return Occurrence(line, SOURCE, origin=_origin(value), origin_at=value.start_byte)
+    if parent.type == "nested_type_identifier" and field == "name":
+        # `core.NAME` where a type is written. ⚠ The clash check asks without
+        # ``sources`` and counts it as the bare name, which is the careful side there.
+        module = parent.child_by_field_name("module")
+        return Occurrence(line, MEMBER, origin=_origin(module), origin_at=module.start_byte)
     return None
 
 
 def _classify(
-    root, lo: int, hi: int, language: str, line: int, broken: dict[int, bool], structs: dict[str, bool]
+    root, lo: int, hi: int, language: str, line: int, broken: dict[Any, Any], structs: dict[str, bool]
 ) -> Optional[Occurrence]:
     node = root.descendant_for_byte_range(lo, hi)
     if node is None or _is_broken(node, broken):
@@ -272,30 +298,30 @@ def _classify(
             return Occurrence(line, BARE, maybe_key=True) if is_key is None else None
 
     if kind in ("instance_variable", "class_variable"):
-        return Occurrence(line, MEMBER, owner=_enclosing_class(node, language))
+        return Occurrence(line, MEMBER, owner=_enclosing_class(node, language, broken))
     receiver = _receiver(node, field, language)
     if receiver is not None:
         return Occurrence(
-            line, MEMBER, owner=_receiver_owner(node, receiver, language),
+            line, MEMBER, owner=_receiver_owner(node, receiver, language, broken),
             on_self=_text(receiver) in _SELF_WORDS and (node.start_byte, node.end_byte) == (lo, hi),
-            origin=_origin(receiver),
+            origin=_origin(receiver), origin_at=receiver.start_byte,
         )
     if kind in ("property_identifier", "private_property_identifier", "field_identifier"):
         # A field or method name where it is declared, or a key.
-        return Occurrence(line, MEMBER, owner=_enclosing_class(node, language))
+        return Occurrence(line, MEMBER, owner=_enclosing_class(node, language, broken), origin="")
     if (
         ptype in ("required_parameter", "optional_parameter")
         and any(c.type in ("accessibility_modifier", "readonly", "override_modifier") for c in parent.children)
     ):
         # `constructor(private count: number)` declares a field.
-        return Occurrence(line, BARE, class_body=_enclosing_class(node, language))
+        return Occurrence(line, BARE, class_body=_enclosing_class(node, language, broken))
 
     return Occurrence(
         line,
         BARE,
         defines=(field == "name" and ptype not in ("aliased_import", "import_specifier"))
         or (field == "left" and ptype.startswith("assignment")),
-        class_body=_direct_class(node, language),
+        class_body=_direct_class(node, language, broken),
     )
 
 
@@ -342,10 +368,10 @@ def go_package_use(text: str, name: str) -> Optional[int]:
     `odd`: the package behind some import has that name. None when the file has
     no import that could be it.
     """
-    root = _parse(text, "go")
-    if root is None or not re.search(word_pattern(name) + r"\s*\.", text):
+    if not re.search(word_pattern(name) + r"\s*\.", text) or not re.search(r"^[ \t]*import\b", text, re.M):
         return None
-    if not re.search(r"^[ \t]*import\b", text, re.M):
+    root = _parse(text, "go")
+    if root is None:
         return None
     raw = text.encode("utf-8", "replace")
     nodes = []
@@ -478,18 +504,16 @@ def _receiver(node, field: Optional[str], language: str):
     return None
 
 
-def _receiver_owner(node, receiver, language: str) -> str:
+def _receiver_owner(node, receiver, language: str, known: dict[Any, Any]) -> str:
     word = _text(receiver)
     if word.startswith("super("):
         word = "super"
     if language == "go":
-        method = node.parent
-        while method is not None and method.type != "method_declaration":
-            method = method.parent
+        method = _climb(node, known, "method", lambda up: (up,) if up.type == "method_declaration" else None)
         name, owner = _go_receiver(method)
         return owner if word and word == name else word
     if word in _SELF_WORDS:
-        return _enclosing_class(node, language) or ""
+        return _enclosing_class(node, language, known) or ""
     return word if re.fullmatch(r"\w+", word) else ""
 
 
@@ -499,18 +523,39 @@ def _go_receiver(method) -> tuple[str, str]:
     return (m.group(1), m.group(2)) if m else ("", "")
 
 
-def _enclosing_class(node, language: str) -> Optional[str]:
-    up = node.parent
+def _climb(node, known: dict[Any, Any], asked: str, answer: Callable[[Any], Optional[tuple]]):
+    """What *answer* first gives, as a one-tuple, for a node around *node*; None when none does.
+
+    Every node passed on the way keeps it in *known*: a step up costs a walk
+    from the root, so many names at the bottom of one deep tree took minutes.
+    """
+    path, got, up = [], None, node.parent
     while up is not None:
+        key = asked, up.id
+        if key in known:
+            got = known[key]
+            break
+        path.append(key)
+        got = answer(up)
+        if got is not None:
+            break
+        up = up.parent
+    known.update(dict.fromkeys(path, got))
+    return got[0] if got else None
+
+
+def _enclosing_class(node, language: str, known: dict[Any, Any]) -> Optional[str]:
+    def answer(up) -> Optional[tuple]:
         if language == "go":
             if up.type == "method_declaration":
-                return _go_receiver(up)[1] or None
+                return (_go_receiver(up)[1] or None,)
             if up.type == "type_spec":
-                return _text(up.child_by_field_name("name")) or None
+                return (_text(up.child_by_field_name("name")) or None,)
         elif up.type in _CLASS_NODES and up.parent is not None:
-            return _class_name(up)
-        up = up.parent
-    return None
+            return (_class_name(up),)
+        return None
+
+    return _climb(node, known, "class", answer)
 
 
 def _class_name(node) -> str:
@@ -522,16 +567,15 @@ def _class_name(node) -> str:
     return words[-1] if words else UNNAMED
 
 
-def _direct_class(node, language: str) -> Optional[str]:
+def _direct_class(node, language: str, known: dict[Any, Any]) -> Optional[str]:
     """The class whose body holds *node* with no function between them."""
-    up = node.parent
-    while up is not None:
+
+    def answer(up) -> Optional[tuple]:
         if up.type in _FUNCTION_NODES:
-            return None
-        if up.type in _CLASS_NODES and up.parent is not None:
-            return _class_name(up)
-        up = up.parent
-    return None
+            return (None,)
+        return (_class_name(up),) if up.type in _CLASS_NODES and up.parent is not None else None
+
+    return _climb(node, known, "class body", answer)
 
 
 # ── Is a bare Ruby word a local or a call? ────────────────────────────────
@@ -580,6 +624,54 @@ def _ruby_roles(nodes: list, name: str) -> list[Optional[str]]:
     return [role(node, key) for node, key in placed]
 
 
+#: Their block runs on another object, or makes a method or a class of its own.
+_RUBY_TURNS = frozenset({
+    "instance_eval", "instance_exec", "class_eval", "class_exec", "module_eval", "module_exec",
+    "define_method", "define_singleton_method", "new", "define",
+})
+_RUBY_BLOCKS = frozenset({"block", "do_block"})
+
+
+def _ruby_side(node, known: dict[int, Optional[str]]) -> Optional[str]:
+    """``object`` when `self` at *node* is an object of the class around it, ``class`` when it is the class."""
+    start = node.parent if node is not None else None
+    if start is None:
+        return None
+    if start.id not in known:
+        known[start.id] = _ruby_self(start)
+    return known[start.id]
+
+
+def _ruby_self(up) -> Optional[str]:
+    in_block = False
+    while up is not None:
+        kind = up.type
+        if kind in _RUBY_BLOCKS:
+            call = up.parent
+            if call is not None and call.type == "call" and _text(call.child_by_field_name("method")) in _RUBY_TURNS:
+                return None
+            in_block = True
+        elif kind == "singleton_method":
+            return "class" if _text(up.child_by_field_name("object")) == "self" else None
+        elif kind == "method":
+            holder = up.parent
+            while holder is not None:
+                if holder.type in ("class", "module"):
+                    return "object"
+                if holder.type == "singleton_class":
+                    return "class" if _text(holder.child_by_field_name("value")) == "self" else None
+                if holder.type in _RUBY_BLOCKS or holder.type in ("method", "singleton_method"):
+                    return None
+                holder = holder.parent
+            return None
+        elif kind in ("class", "module"):
+            return None if in_block else "class"
+        elif kind == "singleton_class":
+            return None
+        up = up.parent
+    return None
+
+
 # ── Which scope a Python name means ───────────────────────────────────────
 
 _COMPREHENSIONS = frozenset({
@@ -612,8 +704,11 @@ def _python_scopes(nodes: list) -> list[tuple[bool, bool]]:
         roles.setdefault(scope.id, set()).add(role)
         placed.append((scope, role))
     out = []
+    known: dict[int, bool] = {}
     for scope, role in placed:
-        module = _means_module(scope, roles)
+        if scope.id not in known:
+            known[scope.id] = _means_module(scope, roles)
+        module = known[scope.id]
         out.append((module, module and role == "bind"))
     return out
 

@@ -37,15 +37,26 @@ _MIXED_INTO = re.compile(rf"(?<![\w:.@])([\w:]+)\.(?:(?:public_)?send[ \t]*\(?[ 
 _CLASS_NEW = re.compile(rf"(?<![\w:.])(?:::)?Class\.new[ \t]*\(?[ \t]*({_REF})")
 _CLASS_EVAL = re.compile(rf"(?<![\w:.])({_REF})\.(?:class_eval|class_exec|instance_eval|instance_exec)\b")
 _COMMENT = re.compile(r"(?:^|(?<=[ \t;,(]))#(?!\{)[^\n]*", re.M)
-_CLASS_SELF = re.compile(r"\bclass[ \t]*<<[ \t]*self\b")
+_CLASS_SELF = re.compile(r"\bclass[ \t]*<<")
+#: What defines a method from the name it is given, and which of the names on the line it defines.
+_DEFINES_FIRST = re.compile(
+    r"\b(?:define_method|define_singleton_method|alias_method)\b[ \t(]*[:'\"]([\w?!=]+)|\balias[ \t]+:?([\w?!=]+)"
+)
+_DEFINES_ALL = re.compile(r"\b(?:delegate|def_\w*delegators?|attr_\w+)\b(.*)")
+_SYMBOL = re.compile(r"(?<![\w:]):([A-Za-z_]\w*[?!=]?)")
+
+#: A bare call means a method of the objects of a class, or one of the class itself.
+OBJECT, CLASS = "object", "class"
+_BOTH = (OBJECT, CLASS)
 
 Span = tuple[int, int]
+State = tuple[str, str]
 
 
 class RubyReach(NamedTuple):
-    #: file -> the lines where a bare call IS this method.
-    sure: dict[str, list[Span]]
-    #: file -> the lines where it can be, ``sure`` among them.
+    #: file -> side -> the lines where a bare call on that side IS this method.
+    sure: dict[str, dict[str, list[Span]]]
+    #: file -> the lines where it can be, on either side. Spans are in order and apart.
     maybe: dict[str, list[Span]]
     #: Files that take it outside any class the index holds: anywhere in them.
     loose: frozenset[str]
@@ -105,10 +116,15 @@ class _Classes:
                     self.ending.setdefault(".".join(parts[-n:]), set()).add(name)
         self.segments = {f: _segments(classes) for f, classes in self.by_file.items()}
         self._chains: dict[str, tuple[str, ...]] = {}
-        self._resolved: dict[tuple, frozenset[str]] = {}
-        #: given -> takers; a taker ``*M`` stands for whatever takes M
-        self.takers: dict[str, set[str]] = {}
-        self.sure_takers: dict[str, set[str]] = {}
+        self._resolved: dict[tuple, Optional[str]] = {}
+        #: given -> {(taker, how, is it sure)}. A taker that is no class: ``*M`` is
+        #: whatever takes M, ``?X`` a name that fits several classes X, ``!X`` each
+        #: of those, ``@path`` the classes a file reopens. One node for many edges:
+        #: a line for each pair made a file of such lines quadratic.
+        self.takers: dict[str, set[tuple[str, str, bool]]] = {}
+        #: method -> the classes a line of text defines it in: (class, file, line)
+        self.made: dict[str, list[tuple[str, str, int]]] = {}
+        self._opens: dict[str, bool] = {}
         self.loose_in: dict[str, set[str]] = {}
         #: Handed to something no text names, so any class may have it.
         self.anywhere: set[str] = set()
@@ -135,26 +151,39 @@ class _Classes:
             self._chains[symbol["id"]] = tuple(out)
         return self._chains[symbol["id"]]
 
-    def resolve(self, ref: str, chain: tuple[str, ...]) -> frozenset[str]:
-        """The classes *ref* can be; one when it is known."""
+    def resolve(self, ref: str, chain: tuple[str, ...]) -> Optional[str]:
+        """The class *ref* is, ``?ref`` when it can be several, None when it is none of the index."""
         key = ref, chain
         if key not in self._resolved:
             self._resolved[key] = self._resolve(ref, chain)
         return self._resolved[key]
 
-    def _resolve(self, ref: str, chain: tuple[str, ...]) -> frozenset[str]:
+    def _resolve(self, ref: str, chain: tuple[str, ...]) -> Optional[str]:
         path = ref.strip(":").replace("::", ".")
         for scope in () if ref.startswith("::") else chain:
             if f"{scope}.{path}" in self.known:
-                return frozenset({f"{scope}.{path}"})
-        return frozenset({path} if path in self.known else self.ending.get(path, ()))
+                return f"{scope}.{path}"
+        if path in self.known:
+            return path
+        fits = self.ending.get(path, ())
+        if len(fits) < 2:
+            return next(iter(fits), None)
+        for one in fits if f"!{path}" not in self.takers else ():
+            self._edge(one, f"?{path}", "inherit", False)
+            self._edge(f"!{path}", one, "inherit", False)
+        return f"?{path}"
+
+    def _edge(self, given: str, taker: str, how: str, sure: bool) -> None:
+        self.takers.setdefault(given, set()).add((taker, how, sure))
 
     # ── The text ──────────────────────────────────────────────────────────
 
     def _read_relations(self, path: str) -> None:
-        statements = _statements(self.read(path) or "")
+        body = self.read(path) or ""
+        statements = _statements(body)
         if not statements:
             return
+        opens = self._opens_self(path)
         at_line = {(s["line"], full_name(s).rpartition(".")[2]): s for s in self.by_file.get(path, ())}
         firsts, found = self.segments.get(path, ([], []))
 
@@ -163,54 +192,60 @@ class _Classes:
             return found[i][2] if i >= 0 and found[i][1] >= line else None
 
         def loose(ref: str, chain: tuple[str, ...]) -> None:
-            for given in self.resolve(ref, chain):
+            given = self.resolve(ref, chain)
+            if given is not None:
                 self.loose_in.setdefault(given, set()).add(path)
 
-        def takes(taker: str, given: frozenset[str], sure: bool = True) -> None:
-            for one in given:
-                self.takers.setdefault(one, set()).add(taker)
-                if sure and len(given) == 1:
-                    self.sure_takers.setdefault(one, set()).add(taker)
+        def takes(taker: str, given: Optional[str], how: str, sure: bool = True) -> None:
+            if given is not None:
+                self._edge(given, taker, how, sure and given[0] != "?")
 
-        reopened = {
-            name for line, text in statements for m in _CLASS_EVAL.finditer(text)
-            for name in self.resolve(m.group(1), self.chain(around(line)))
-        }
+        for line, text in statements:
+            for m in _CLASS_EVAL.finditer(text):
+                name = self.resolve(m.group(1), self.chain(around(line)))
+                if name is not None:
+                    self._edge(f"@{path}", name.replace("?", "!"), "inherit", False)
         for line, text in statements:
             it = around(line)
             chain = self.chain(it)
+            if it is not None:
+                for name in _defined_by(text):
+                    self.made.setdefault(name, []).append((chain[0], path, line))
             for m in _CLASS.finditer(text):
                 made = at_line.get((line, m.group(1).rpartition(":")[2]))
                 if made is None:
                     loose(m.group(2), ())
                 else:
                     # A superclass is looked up from outside the class that names it.
-                    takes(full_name(made), self.resolve(m.group(2), self.chain(made)[1:]))
+                    takes(full_name(made), self.resolve(m.group(2), self.chain(made)[1:]), "inherit")
             for m in _MIXED_IN.finditer(text):
+                how = "extend" if "extend" in m.group() else "include"
                 for ref in _split(m.group(1)):
                     if it is not None:
-                        takes(full_name(it), self.resolve(ref, chain))
+                        # In a `class << self` an `include` is an `extend`.
+                        takes(chain[0], self.resolve(ref, chain), how, sure=not opens)
                         continue
                     loose(ref, ())
-                    for name in reopened:
-                        takes(name, self.resolve(ref, ()), sure=False)
+                    if f"@{path}" in self.takers:
+                        takes(f"@{path}", self.resolve(ref, ()), how, sure=False)
             for m in _CLASS_NEW.finditer(text):
                 loose(m.group(1), chain)
             for m in _MIXED_INTO.finditer(text):
                 who = m.group(1)
+                how = "extend" if "extend" in m.group() else "include"
                 for ref in _split(m.group(2)):
                     given = self.resolve(ref, chain)
                     if who == "self":
                         continue
                     if who[0] == ":" or who[0].isupper():
                         into = self.resolve(who, chain)
-                        for name in into:
-                            takes(name, given, sure=len(into) == 1)
+                        if into is not None:
+                            takes(into.replace("?", "!"), given, how, sure=into[0] != "?")
                     elif it is not None:
                         # `def self.included(base) base.extend ClassMethods`
-                        takes("*" + chain[0], given, sure=False)
-                    else:
-                        self.anywhere |= given
+                        takes("*" + chain[0], given, how, sure=False)
+                    elif given is not None:
+                        self.anywhere.add(given)
 
     # ── One method ────────────────────────────────────────────────────────
 
@@ -227,65 +262,151 @@ class _Classes:
             if s.get("name") == name and s.get("parent") in self.by_id and s["id"] != sym["id"]:
                 defining.setdefault(full_name(self.by_id[s["parent"]]), []).append(s)
         others = {c: found for c, found in defining.items() if c != start}
+        made = [m for m in self.made.get(name or "", ()) if m[0] != start]
         # A `def self.helper` does not stand in the way of an instance's own.
         stops = {
             c for c, found in others.items()
-            if any(_is_own(s) == _is_own(sym) for s in found) and not self._class_self(found)
+            if any(_is_own(s) == _is_own(sym) for s in found) and not any(self._opens_self(s["file"]) for s in found)
         }
-        below = self._down({start}, self.takers)
-        related = self._down({start}, self.takers, stops)
-        surely = self._down({start}, self.sure_takers, set(others))
+        side = self._side_of(sym)
+        # Where another method of the name answers, by class and side.
+        taken = {(c, one) for c, found in others.items() for s in found for one in self._sides(s)}
+        below = self._down({start})
+        related = self._down({start}, stops)
+        surely = self._states((start, side), taken) if side else set()
         family = below | self._up(related)
         # Another module with the method, mixed into the same class: which one
         # answers depends on an order that is not read.
-        surely -= self._down(set(others) - self._up({start}), self.takers) - {start}
+        doubtful = self._down((set(others) | {m[0] for m in made}) - self._up({start})) - {start}
+        surely = {state for state in surely if state[0] not in doubtful}
         loose = set().union(*(self.loose_in.get(c, ()) for c in related))
         if related & self.anywhere:
             loose |= set(self.files)
-        return RubyReach(
-            self._spans(surely), self._spans(related), frozenset(loose), frozenset(family),
-            [s for c in sorted(others) if c in below for s in others[c]],
-        )
+        meets = self._states((start, side), (), sure=False) if side else {(c, one) for c in below for one in _BOTH}
+        over = [
+            s for c in sorted(others) if c in below for s in others[c]
+            if any((c, one) in meets for one in self._sides(s))
+        ]
+        over += [{"file": f, "line": line} for c, f, line in made if c in below]
+        sure: dict[str, dict[str, list[Span]]] = {}
+        for one in _BOTH:
+            for path, spans in self._spans({c for c, its in surely if its == one}).items():
+                sure.setdefault(path, {})[one] = spans
+        return RubyReach(sure, self._spans(related), frozenset(loose), frozenset(family), over)
 
-    def _class_self(self, symbols: Iterable[dict]) -> bool:
-        return any(_CLASS_SELF.search(self.read(s["file"]) or "") for s in symbols)
+    def _opens_self(self, path: str) -> bool:
+        """Is there a `class << x` in *path*? What is in one is of the other side."""
+        if path not in self._opens:
+            self._opens[path] = _CLASS_SELF.search(self.read(path) or "") is not None
+        return self._opens[path]
 
-    def _down(self, start: set[str], edges: dict[str, set[str]], stops: Iterable[str] = ()) -> set[str]:
+    def _sides(self, symbol: dict) -> tuple[str, ...]:
+        if _is_own(symbol):
+            return (CLASS,)
+        return _BOTH if self._opens_self(symbol["file"]) else (OBJECT,)
+
+    def _side_of(self, sym: dict) -> Optional[str]:
+        """The side the renamed method is on, None when it cannot be told."""
+        sides = self._sides(sym)
+        if len(sides) == 1:
+            return sides[0]
+        from ._name_nodes import occurrences  # noqa: PLC0415
+
+        body = self.read(sym["file"]) or ""
+        found = {
+            occ.side for occ in occurrences(body, "ruby", sym.get("name") or "", sources=True)
+            if occ.defines and occ.line == sym.get("line")
+        }
+        return found.pop() if len(found) == 1 else None
+
+    def _states(self, start: State, stops: Iterable[State], sure: bool = True) -> set[State]:
+        """Each class that has the method, with the side it has it on.
+
+        `include` gives a module's methods to the objects, `extend` to the class.
+        """
+        seen, queue = {start}, deque([start])
+        while queue:
+            here, side = queue.popleft()
+            for taker, how, known in self.takers.get(here.lstrip("*"), ()):
+                if sure and not known:
+                    continue
+                its = side
+                if how != "inherit" and here[0] != "*":
+                    if side == CLASS:
+                        continue
+                    its = CLASS if how == "extend" else OBJECT
+                state = taker, its
+                if state not in seen and state not in stops:
+                    seen.add(state)
+                    queue.append(state)
+        return {s for s in seen if s[0][0] not in _NO_CLASS}
+
+    def _down(self, start: set[str], stops: Iterable[str] = ()) -> set[str]:
         """*start* and everything that takes from it, however many steps away."""
         seen, queue = set(start), deque(start)
         while queue:
             here = queue.popleft()
             # `*M` is whatever takes M.
-            for taker in edges.get(here.lstrip("*"), ()):
+            for taker, _how, _sure in self.takers.get(here.lstrip("*"), ()):
                 if taker not in seen and taker not in stops:
                     seen.add(taker)
                     queue.append(taker)
-        return {c for c in seen if c[0] != "*"}
+        return seen
 
     def _up(self, start: set[str]) -> set[str]:
         """*start* and everything it takes from."""
         if not self._from:
             for given, takers in self.takers.items():
-                for taker in takers:
+                for taker, _how, _sure in takers:
                     self._from.setdefault(taker, set()).add(given)
         seen, queue = set(start), deque(start)
         while queue:
             here = queue.popleft()
-            above = self._from.get(here, set())
-            # What a module hands to whatever takes it.
-            for given in [*above, *(g for a in above for g in self._from.get("*" + a, ()))]:
-                if given not in seen:
-                    seen.add(given)
-                    queue.append(given)
+            for above in self._from.get(here, ()):
+                # `*M` is what a module hands to whatever takes it.
+                for given in (above, "*" + above):
+                    if given not in seen:
+                        seen.add(given)
+                        queue.append(given)
         return seen
 
     def _spans(self, names: set[str]) -> dict[str, list[Span]]:
         out: dict[str, list[Span]] = {}
         for path, (_starts, found) in self.segments.items():
-            spans = [(lo, hi) for lo, hi, s in found if full_name(s) in names]
+            spans = merged((lo, hi) for lo, hi, s in found if full_name(s) in names)
             if spans:
                 out[path] = spans
         return out
+
+
+#: The first character of a node that stands for something else than one class.
+_NO_CLASS = "*?!@"
+
+
+def merged(spans: Iterable[Span]) -> list[Span]:
+    """*spans* in order and apart, for :func:`inside`."""
+    out: list[Span] = []
+    for lo, hi in sorted(spans):
+        if out and lo <= out[-1][1] + 1:
+            out[-1] = out[-1][0], max(hi, out[-1][1])
+        else:
+            out.append((lo, hi))
+    return out
+
+
+def inside(line: int, spans: list[Span]) -> bool:
+    """Is *line* in one of *spans*, which :func:`merged` made?"""
+    i = bisect_right(spans, (line, 1 << 60)) - 1
+    return i >= 0 and spans[i][1] >= line
+
+
+def _defined_by(text: str) -> list[str]:
+    """The methods a line defines from their names: `define_method(:x)`, `delegate :x, to: :y`."""
+    out = [m.group(1) or m.group(2) for m in _DEFINES_FIRST.finditer(text)]
+    m = _DEFINES_ALL.search(text)
+    if m:
+        out += _SYMBOL.findall(m.group(1).partition(" to:")[0])
+    return out
 
 
 def _split(refs: str) -> list[str]:
@@ -293,7 +414,7 @@ def _split(refs: str) -> list[str]:
 
 
 #: One of these is in every line that says what a class takes.
-_WORDS = ("class", "Class.new", "include", "extend", "prepend", "_eval", "_exec")
+_WORDS = ("class", "Class.new", "include", "extend", "prepend", "_eval", "_exec", "define_", "alias", "delegat", "attr_")
 
 
 def _statements(body: str) -> list[tuple[int, str]]:
