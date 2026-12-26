@@ -10,11 +10,11 @@ A project's Git settings and hooks can name programs: a filter, a file system mo
 
 **Who is affected:** 1.7.0 through 1.108.567, for a project whose Git data came with it. A clone does not bring its settings or hooks. An archive or a copied folder can, and a clone can hold a bare repository in a subfolder, which counts when you index that subfolder. SECURITY.md has named this limit since 1.108.565.
 
-Now every read from Git goes through one place (`git_read.py`) that turns those programs off and lets Git download nothing. If a setting cannot be turned off, Git is not asked at all. A test fails on a Git call that goes another way. What you set for all your projects still applies. Two things are outside this: making or removing a worktree when you ask for one, and the `observatory` command, which clones the projects you list. A project's Git data can still name paths, and Git opens them, so index only a project whose Git data you trust.
+Now every read from Git goes through one place (`git_read.py`) that turns those programs off and lets Git download nothing. If a setting cannot be turned off, Git is not asked which files changed. A test fails on a Git call that goes another way. What you set for all your projects still applies. Two things are outside this: making or removing a worktree when you ask for one, and the `observatory` command, which clones the projects you list. A project's Git data can still name paths, and Git opens them, so index only a project whose Git data you trust.
 
 ### Security - one ignore line can no longer stop the server
 
-A line with several `*` in one name, such as `*a*a*a*a*a*a*a*a*zz`, could take practically forever on one long file name. Until it ended, the server answered nothing else. Such a line can stand in any `.gitignore` of a project you index, or in `extra_ignore_patterns`. No data can be read or changed this way. Every version before this one is affected.
+A line with several `*` in one name could take very long on one long file name (no end within 25 seconds in our check). Until it ended, the server answered nothing else. Such a line can stand in any `.gitignore` of a project you index, or in `extra_ignore_patterns`. No data can be read or changed this way. Every version before this one is affected.
 
 Now such a line is followed in steady time (`ignore_lines.py`). It ignores the same files as before, and no line is refused: 40,000 random sets of lines gave the same answers both ways.
 
@@ -27,9 +27,11 @@ In an ordinary clone nothing stops working. An answer changes there only in thes
 - **Your project's own Git settings name a filter program** (git-crypt, for example): the program is not run. After such a file is written again with the same content, Git reads it as changed until you run `git status` yourself, and an empty search then says "not proven" where it said "does not exist". What `git lfs install --local` writes still works.
 - **A setting cannot be turned off** (Git LFS extensions, for example), **or Git gives no answer within 10 seconds:** an empty search says "not proven".
 - **Your project has its own file system monitor script:** it is not asked. Git looks at the files itself, which is slower on a very large project. Git's built-in monitor still works.
-- **Your project has submodules:** an edit inside one is named by its own file, where it was named by the submodule's folder. If a submodule cannot be asked, an empty search says "not proven".
+- **Your project has submodules:** an edit inside one is named by its own file, where it was named by the submodule's folder, even when the submodule is marked `ignore = all`. If a submodule cannot be asked, an empty search says "not proven".
 
-In a partial clone, a file that was renamed and changed in the same commit counts as a new file from there on, and the answers say so. `get_group_contracts` returns `last_breaking_change_unmeasured` where a partial clone cannot tell the last breaking change.
+A search that finds nothing takes a little longer in a Git project: 46-51 ms before, 70-77 ms after, in our checks on Windows with a project of 30 files.
+
+In a partial clone, a file that was renamed and changed in the same commit counts as a new file from there on, and most answers say so. `get_group_contracts` returns `last_breaking_change_unmeasured` where a partial clone cannot tell the last breaking change.
 
 ## [1.108.567] - 2026-12-26 - a file path written with ./, .., a backslash or in full finds the indexed file
 
