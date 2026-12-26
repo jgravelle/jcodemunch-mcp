@@ -18,6 +18,7 @@ import pathspec
 logger = logging.getLogger(__name__)
 
 from .. import config as _config
+from .. import ignore_lines
 from ..path_names import join_local, leaves_its_folder, on_another_host
 from ..parser import cached_parse_file as parse_file, LANGUAGE_EXTENSIONS, get_language_for_path
 from ..parser import grammar_pack
@@ -843,7 +844,7 @@ def _load_gitignore(folder_path: Path) -> Optional[pathspec.PathSpec]:
     if gitignore_path.is_file():
         try:
             content = gitignore_path.read_text(encoding="utf-8", errors="replace")
-            return pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+            return ignore_lines.from_lines(content.splitlines())
         except Exception:
             pass
     return None
@@ -868,7 +869,7 @@ def _load_all_gitignores(root: Path) -> dict[Path, pathspec.PathSpec]:
             gitignore_path = Path(dirpath) / ".gitignore"
             try:
                 content = gitignore_path.read_text(encoding="utf-8", errors="replace")
-                spec = pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+                spec = ignore_lines.from_lines(content.splitlines())
                 specs[gitignore_path.parent.resolve()] = spec
             except Exception:
                 pass
@@ -1173,7 +1174,7 @@ def _walk_filter_config(
     extra_spec = None
     if effective_extra:
         try:
-            extra_spec = pathspec.PathSpec.from_lines("gitignore", effective_extra)
+            extra_spec = ignore_lines.from_lines(effective_extra)
         except Exception:
             logger.debug("Invalid extra_ignore_patterns for %s", repo, exc_info=True)
     return _build_index_filters(
@@ -1347,7 +1348,7 @@ def _load_dir_gitignore(dirpath: str, filenames, specs: list) -> None:
         return
     try:
         content = (Path(dirpath) / ".gitignore").read_text(encoding="utf-8", errors="replace")
-        spec = pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+        spec = ignore_lines.from_lines(content.splitlines())
         specs.append((_dir_prefix(str(Path(dirpath).resolve())), spec))
     except Exception:
         logger.debug("unreadable .gitignore in %s", dirpath, exc_info=True)
@@ -2417,8 +2418,7 @@ def _root_profile_spec(
     if not profile_patterns:
         return None
     try:
-        return pathspec.PathSpec.from_lines(
-            "gitignore",
+        return ignore_lines.from_lines(
             get_extra_ignore_patterns(
                 extra_ignore_patterns,
                 repo=str(walk_root),
@@ -3348,9 +3348,7 @@ def index_folder(
             _fast_extra_spec = None
             if _fast_effective_extra:
                 try:
-                    _fast_extra_spec = pathspec.PathSpec.from_lines(
-                        "gitignore", _fast_effective_extra
-                    )
+                    _fast_extra_spec = ignore_lines.from_lines(_fast_effective_extra)
                 except Exception:
                     _fast_extra_spec = None
 

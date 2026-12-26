@@ -27,6 +27,7 @@ src/jcodemunch_mcp/
   key_files.py         # Which key text a reply can hold: `mask_reply_keys` reads the files a reply names (index copy and disk, cached by file state) and masks their key text in it; no tool masks by itself. A named file it cannot read is `unread`, never "no key": the caller masks more and says so
   http_guard.py        # Host/Origin check for an HTTP server without a token: `refusal()` is the decision, `HostGuardMiddleware` reads the headers; setting `allowed_hosts`
   bounded_regex.py     # A caller's regex inside a time budget: cheap patterns run in-process, one that could run long in a child that ends itself
+  ignore_lines.py      # `.gitignore` lines and `extra_ignore_patterns` through pathspec, same answers, each in bounded time; the only place that builds a `PathSpec`
   config.py            # JSONC config: global + per-project layering, env var fallback, language/tool gating
   agent_selector.py    # Complexity scoring + model routing (off/manual/auto); default provider batting orders
   cli/
