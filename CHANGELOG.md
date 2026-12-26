@@ -6,7 +6,7 @@
 
 ### Fixed - a file path written another way finds the file (#1807)
 
-A tool that takes a path compared its text exactly with the index. `./pkg/gen.py`, `pkg/common/../gen.py`, `pkg\gen.py` and the full path all missed the indexed `pkg/gen.py`. Three tools hid that: `get_file_outline` answered with an empty list, `get_runtime_coverage` with zeros, and `find_importers` with `importer_count: 0`, which reads as "nobody uses this file". Reported by @MariusAdrian88 with a tested patch, which this fix started from.
+Most tools that take a path compared its text exactly with the index. `./pkg/gen.py`, `pkg/common/../gen.py`, `pkg\gen.py` and the full path all missed the indexed `pkg/gen.py`. Three tools hid that: `get_file_outline` answered with an empty list, `get_runtime_coverage` with zeros, and `find_importers` with `importer_count: 0`, which reads as "nobody uses this file". Reported by @MariusAdrian88 with a tested patch, which this fix started from.
 
 Now one step reads a path in any of these spellings before a tool sees it. A test reads every tool's parameters and fails on a new path parameter that nobody has decided about. A path that names an indexed file today is used as you wrote it. One case still needs the plain form: a `file_pattern` or `scope` that points at a file at the top of the project. Written as the full path or as `pkg/../gen.py`, it is reported in `path_not_found`, because reading it as `gen.py` would match that name in every folder.
 
