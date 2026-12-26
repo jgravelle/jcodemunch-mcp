@@ -142,9 +142,12 @@ A private key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH
 and PGP blocks, encrypted ones too, also when the source writes the key as
 escaped text or as strings joined line by line. A reply that shows only a part
 of a key is checked against the key text of the files the reply names, so that
-part is masked too. When a file it names cannot be read for this, every long run
-of characters that looks like key text is masked, except the file paths the reply
-names, and when that masks something `masking_notice` in the reply says so.
+part is masked too.
+When no copy of a file it names holds the text that was indexed (the file
+changed and the index kept no copy, or it cannot be read), every run of
+characters that looks like a part of a key is masked, except the file paths and
+the symbol names of under 40 characters that the reply gives, and when that
+masks something `masking_notice` in the reply says so.
 When masking itself fails, the reply is not sent. The number of lines stays the
 same. Public keys and certificates come back as written, and so
 does ordinary code between two markers.
@@ -185,6 +188,11 @@ what this server does with it. Among them are private keys in forms with no
 again as base64, as a Kubernetes secret holds it. So are the SSH2 form, whose
 markers have four dashes, and markers in lower case. A part of a key also passes
 when the reply does not name the file it came from, or when it is very short.
+When the file's indexed text is no longer known, a piece of a key can pass that
+stands alone and is under 16 characters, or under 40 without a capital, a small
+letter and a digit in it. When a reply also shows another project that the call
+did not name, the check does not see that project's index being saved again
+between the answer and its masking.
 A file that a link leads to is not read for its key text: a reply that names it
 is treated like one whose file cannot be read, except for a file name with no dot.
 Error messages are not masked.

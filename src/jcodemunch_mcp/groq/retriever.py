@@ -6,7 +6,7 @@ import sys
 from typing import Optional
 
 from ..tools.list_repos import list_repos
-from ..key_files import mask_reply_keys
+from ..key_files import index_marks, mask_reply_keys
 from ..tools.get_ranked_context import get_ranked_context
 from ..tools.index_folder import index_folder
 
@@ -115,6 +115,7 @@ def retrieve_context(
     storage_path: Optional[str] = None,
 ) -> tuple[str, dict]:
     """Retrieve ranked context for a query. Returns (formatted_context, raw_result)."""
+    marks = index_marks({"repo": repo_id}, storage_path)
     result = get_ranked_context(
         repo=repo_id,
         query=query,
@@ -128,7 +129,7 @@ def retrieve_context(
         return "", result
 
     # Sent to Groq, so masked whatever the setting for replies says.
-    result = mask_reply_keys(result, {"repo": repo_id}, storage_path, sent=True)[0]
+    result = mask_reply_keys(result, {"repo": repo_id}, storage_path, sent=True, before=marks)[0]
     items = result.get("context_items", [])
     if not items:
         return "", result

@@ -104,8 +104,10 @@ def summarize_repo(
     report: dict = {}
     symbols = summarize_symbols(
         symbols, use_ai=True, repo=_index_source_root,
-        # summarizer_body_chars sends the index's own text, not the file on disk.
-        source_for=lambda rel: store.read_cached_source(owner, name, rel),
+        # The text each symbol was taken from, never a newer or older one.
+        source_for=lambda rel: store.text_as_indexed(
+            owner, name, rel, (index.file_hashes or {}).get(rel), _index_source_root
+        ),
         report=report,
     )
 

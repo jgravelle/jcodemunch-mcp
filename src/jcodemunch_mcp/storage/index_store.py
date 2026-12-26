@@ -1609,6 +1609,27 @@ class IndexStore:
         """A file's text from the content cache (path-contained); None if absent."""
         return self._sqlite.read_cached_source(owner, name, file_path)
 
+    def content_mark(self, owner: str, name: str) -> Optional[str]:
+        """A value that every save of this index's files or symbols changes."""
+        return self._sqlite.content_mark(owner, name)
+
+    def text_as_indexed(
+        self, owner: str, name: str, file_path: str, digest: Optional[str], root: Optional[str]
+    ) -> Optional[str]:
+        """A file's text, from the content cache or else from ``root``, but only
+        the text its index row was made from (``digest``, the row's hash). None:
+        no copy holds it any more. A stored copy can be old or missing, and the
+        file on disk can have changed since."""
+        from ..key_files import read_own_file
+
+        if not digest:
+            return None
+        for read in (lambda: self.read_cached_source(owner, name, file_path), lambda: read_own_file(root, file_path)):
+            text = read()
+            if text is not None and _file_hash(text) == digest:
+                return text
+        return None
+
     def missing_cached_copies(self, owner: str, name: str, file_paths) -> list[str]:
         """The listed files whose cached text is absent."""
         return self._sqlite.missing_cached_copies(owner, name, file_paths)

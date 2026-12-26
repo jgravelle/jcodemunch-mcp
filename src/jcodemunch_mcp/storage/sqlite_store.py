@@ -4284,6 +4284,19 @@ class SQLiteIndexStore:
 
         return self._read_cached_text(content_path)
 
+    def content_mark(self, owner: str, name: str) -> Optional[str]:
+        """The content generation on disk now, whichever process wrote it."""
+        from .generation import connect_readonly
+
+        db_path = self._db_path(owner, name)
+        if not db_path.exists():
+            return None
+        conn = connect_readonly(db_path)
+        try:
+            return _content_generation(conn)
+        finally:
+            conn.close()
+
     def read_cached_source(self, owner: str, name: str, file_path: str) -> Optional[str]:
         """A file's text from the content cache, without requiring a saved index row
         (a full index writes the cache before it saves). None when the path leaves the
