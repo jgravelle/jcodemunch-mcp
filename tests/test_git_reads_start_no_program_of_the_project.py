@@ -195,7 +195,7 @@ def test_git_is_never_told_to_look_into_a_submodule_by_itself(tmp_path, monkeypa
 
     outer = _outer_with_sub(tmp_path)
     real, asked = subject_state.git_read, []
-    monkeypatch.setattr(subject_state, "git_read", lambda *a: asked.append(real(*a)) or asked[-1])
+    monkeypatch.setattr(subject_state, "git_read", lambda *a, **k: asked.append(real(*a, **k)) or asked[-1])
     (outer / "sub" / "b.py").write_text("new = 1\n", encoding="utf-8")
     assert _tree(outer) == ("sub/b.py",)
     looks = [command for command in asked if "status" in command]
@@ -222,8 +222,8 @@ def test_two_submodules_with_one_git_file_are_both_asked(tmp_path):
 def test_a_submodule_is_known_by_what_git_goes_by():
     from jcodemunch_mcp.retrieval import subject_state
 
-    listed = b"\0".join([b"100644 ab 0\tplain", b"160000 ab 0\tsub", b"160644 ab 0\todd", b"120000 ab 0\tlink", b""])
-    assert subject_state._SUBMODULE.findall(listed) == [b"sub", b"odd"]
+    listed = b"\0".join([b"100644 ab 0\tplain", b"160000 ab 0\tsub", b"160644 ab 0\todd", b"360000 ab 0\thigh", b"060000 ab 0\tno", b"120000 ab 0\tlink", b""])
+    assert subject_state._SUBMODULE.findall(listed) == [b"sub", b"odd", b"high"]
 
 
 @pytest.mark.parametrize("what", ["nothing", "pipe", "no path"])
@@ -308,6 +308,28 @@ def test_submodules_share_one_time_limit(tmp_path, monkeypatch):
     assert _state(outer)["blocks"]
 
 
+def test_nothing_is_started_when_the_time_is_up(tmp_path, monkeypatch):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    outer, given = _outer_with_sub(tmp_path), []
+    assert _state(outer) == {"state": "clean", "blocks": False}
+    real = module._config
+    monkeypatch.setattr(module, "_config", lambda *a, seconds: given.append(seconds) or real(*a, seconds=seconds))
+    _state(outer)
+    assert len(given) == 2 and all(0 < seconds <= subject_state._TREE_SECONDS for seconds in given)
+    given.clear()
+    monkeypatch.setattr(subject_state, "_TREE_SECONDS", 0)
+    assert _state(outer)["blocks"] and not given
+
+
+def test_a_file_that_only_git_config_reads_does_not_hide_the_settings(tmp_path, monkeypatch):
+    root = _repo(tmp_path / "r")
+    _git(root, "config", "filter.f.clean", "touch planted")
+    (tmp_path / "empty").touch()
+    monkeypatch.setenv("GIT_CONFIG", str(tmp_path / "empty"))
+    assert "filter.f.clean=" in git_read(root, "status")
+
+
 def test_a_submodule_name_that_is_not_text_does_not_stop_the_search(tmp_path):
     root = _repo(tmp_path / "r")
     head = _git(root, "rev-parse", "HEAD").strip()
@@ -390,7 +412,7 @@ def test_a_setting_that_cannot_be_turned_off_stops_the_read(tmp_path, name):
 
 @pytest.mark.parametrize("code, stops", [(0, False), (1, True), (128, True), (3, True)])
 def test_an_answer_git_config_does_not_give_stops_the_read(tmp_path, monkeypatch, code, stops):
-    monkeypatch.setattr(module, "_config", lambda *_a: (code, b""))
+    monkeypatch.setattr(module, "_config", lambda *_a, **_k: (code, b""))
     if stops:
         with pytest.raises(FileNotFoundError):
             git_read(tmp_path, "status")
@@ -402,7 +424,7 @@ def test_an_old_git_is_asked_for_the_projects_own_file(tmp_path, monkeypatch):
     root = _repo(tmp_path / "r")
     _git(root, "config", "filter.f.clean", "touch planted")
     real = module._config
-    monkeypatch.setattr(module, "_config", lambda git, cwd, *a: (129, b"") if "--show-scope" in a else real(git, cwd, *a))
+    monkeypatch.setattr(module, "_config", lambda git, cwd, *a, **k: (129, b"") if "--show-scope" in a else real(git, cwd, *a, **k))
     assert "filter.f.clean=" in git_read(root, "status")
 
 
@@ -512,8 +534,56 @@ def test_a_remote_name_that_a_shell_would_read_is_not_put_into_a_command(tmp_pat
         _git(root, "config", by.format(name), "true")
     else:
         _git(root, "config", by, name)
+    if "\n" not in name:
+        _git(root, "config", f"remote.{name}.url", "file:///nowhere")
     said = module.why_not_read(root)
-    assert name not in said and "`git fetch --refetch <remote>`" in said and "<remote> stands for" in said
+    assert name not in said and "`git fetch --refetch REMOTE_NAME`" in said and "REMOTE_NAME stands for" in said
+
+
+def test_only_a_remote_that_is_there_is_named(tmp_path):
+    """Git reads another name as a folder, and with two remotes one alone may not be enough."""
+    root = _repo(tmp_path / "r")
+    _git(root, "config", "extensions.partialclone", "a/../b")
+    assert "REMOTE_NAME stands for" in module.why_not_read(root)
+    module._partial_remote.cache_clear()
+    _git(root, "config", "remote.a/../b.url", "file:///nowhere")
+    assert "`git fetch --refetch a/../b`" in module.why_not_read(root)
+    module._partial_remote.cache_clear()
+    _git(root, "config", "remote.fork.promisor", "true")
+    assert "REMOTE_NAME stands for" in module.why_not_read(root)
+
+
+def test_history_that_is_not_in_the_clone_is_not_an_empty_one(tmp_path):
+    """In a treeless clone each of these answered as if nothing had ever changed."""
+    from jcodemunch_mcp.tools.decision_context import resolve_decision_context
+    from jcodemunch_mcp.tools.get_file_risk import get_file_risk
+    from jcodemunch_mcp.tools.get_tectonic_map import get_tectonic_map
+    from jcodemunch_mcp.tools.index_folder import index_folder
+
+    source = _repo(tmp_path / "source")
+    _git(source, "config", "uploadpack.allowFilter", "true")
+    (source / "c.py").write_text("from b import b\n\n\ndef use():\n    return b\n", encoding="utf-8")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "revert: the third")
+    (source / "c.py").write_text("from b import b\n\n\ndef use():\n    return (b, 1)\n", encoding="utf-8")
+    _git(source, "commit", "-qam", "revert: the fourth")
+    _git(tmp_path, "clone", "-q", "--filter=tree:0", source.as_uri(), str(tmp_path / "less"))
+    said = {}
+    for root in (source, tmp_path / "less"):
+        store = str(tmp_path / f"store-{root.name}")
+        repo = index_folder(str(root), use_ai_summaries=False, storage_path=store)["repo"]
+        said[root.name] = (
+            get_file_risk(repo, "c.py", storage_path=store),
+            resolve_decision_context(str(root), ["c.py"]),
+            get_tectonic_map(repo, storage_path=store),
+        )
+    risk, decisions, tectonic = said["source"]
+    assert risk["file_metrics"]["churn_30d"] == 2 and decisions["decision_count"] == 2
+    assert "signals_withheld" not in tectonic, tectonic
+    risk, decisions, tectonic = said["less"]
+    assert "git fetch --refetch origin" in risk["error"]
+    assert not decisions["available"] and "git fetch --refetch origin" in decisions["hint"]
+    assert "git fetch --refetch origin" in tectonic["signals_withheld"]["temporal"]["reason"], tectonic
 
 
 def test_a_partial_clone_starts_no_helper_the_project_names(partial, monkeypatch, tmp_path):

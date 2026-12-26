@@ -26,7 +26,7 @@ import logging
 from collections import Counter
 from typing import Iterable, Optional
 
-from ..git_read import renames_note
+from ..git_read import renames_note, why_not_read
 from .get_symbol_provenance import _run_git, _classify_commit, _extract_intent
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,10 @@ _DECISION_CATEGORIES = frozenset({"revert", "perf", "refactor", "rename", "bugfi
 _CATEGORY_WEIGHT = {"revert": 5, "refactor": 4, "perf": 4, "rename": 3, "bugfix": 2}
 
 _DELIM = "---DECISION_DELIM---"
+
+
+class _HistoryNotInClone(Exception):
+    """A partial clone lacks what the answer needs. No decisions read is not no decisions."""
 
 
 def _git_available(cwd: str) -> bool:
@@ -65,6 +69,8 @@ def _decisions_for_file(
         rel_file,
     ]
     rc, out, _ = _run_git(log_args, cwd=cwd, timeout=20)
+    if rc != 0 and (why := why_not_read(cwd)):
+        raise _HistoryNotInClone(why)
     if rc != 0 or not out:
         return []
 
@@ -167,6 +173,8 @@ def resolve_decision_context(
     for rel in examined:
         try:
             rows = _decisions_for_file(cwd, rel, window_days, max_per_file)
+        except _HistoryNotInClone as exc:
+            return {"available": False, "reason": "git_history_unavailable", "hint": str(exc)}
         except Exception:
             logger.debug("decision scan failed for %s", rel, exc_info=True)
             rows = []

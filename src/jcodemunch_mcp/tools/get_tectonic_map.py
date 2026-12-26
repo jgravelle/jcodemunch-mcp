@@ -35,7 +35,7 @@ from ._git_history import history_coverage, history_coverage_is_complete
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from ._utils import resolve_repo
 from .get_dependency_graph import _build_adjacency
-from ..git_read import git_env, git_read, renames_note
+from ..git_read import git_env, git_read, renames_note, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -538,6 +538,8 @@ def get_tectonic_map(
                         evidence_filtering["temporal"] = temporal_filtering
                     if temporal:
                         signals_used.append("temporal")
+                    elif not temporal_filtering and (why := why_not_read(index.source_root)):
+                        signals_withheld["temporal"] = {"reason": why}  # Git failed: it is not "no co-changes"
                 else:
                     signals_withheld["temporal"] = coverage
         except Exception:

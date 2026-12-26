@@ -48,12 +48,15 @@ _RENAMES = (
     "there on. "
 )
 _REPAIR = (
-    "To bring in what is missing, if you trust this project, run `git config --unset "
-    "remote.{0}.partialclonefilter` and then `git fetch --refetch {0}` in it (Git 2.36 or later). That changes "
-    "this clone's Git setting and downloads its full history, which can be large."
+    "To bring in what is missing, run `git config --unset remote.{0}.partialclonefilter` and then `git fetch "
+    "--refetch {0}` in the project (Git 2.36 or later). Do this only if you trust the project: the fetch runs "
+    "programs that its Git settings name. It also changes this clone's Git setting and downloads its full "
+    "history, which can be large."
 )
-#: Stands for a remote whose name is not put into a command.
-_SOME_REMOTE = "<remote>"
+#: Stands for a remote whose name is not put into a command. (A shell reads `<remote>` as a file.)
+_SOME_REMOTE = "REMOTE_NAME"
+#: `git config` reads the file this names and nothing else; the other commands do not know it.
+_ONLY_FOR_CONFIG = "GIT_CONFIG"
 
 
 class GitNotStarted(FileNotFoundError):
@@ -67,11 +70,15 @@ def git_env(env: Optional[Mapping[str, str]] = None) -> dict[str, str]:
     helper or a program the project names. A setting cannot stop it: a project's
     own `protocol.<name>.allow` wins, and the project chooses the name.
     """
-    return {**(os.environ if env is None else env), "GIT_ALLOW_PROTOCOL": _NO_PROTOCOL, "GIT_NO_LAZY_FETCH": "1"}
+    kept = {k: v for k, v in (os.environ if env is None else env).items() if k.upper() != _ONLY_FOR_CONFIG}
+    return {**kept, "GIT_ALLOW_PROTOCOL": _NO_PROTOCOL, "GIT_NO_LAZY_FETCH": "1"}
 
 
-def git_read(cwd, *args: str) -> list[str]:
-    """The command line for ``git <args>`` in ``cwd``, which only reads. Run it with ``env=git_env()``."""
+def git_read(cwd, *args: str, seconds: float = 10) -> list[str]:
+    """The command line for ``git <args>`` in ``cwd``, which only reads. Run it with ``env=git_env()``.
+
+    *seconds*: how long the question about the project's settings may take.
+    """
     git, at = resolve_program("git"), 2 if args[0] == "-C" else 0
     command, off = args[at], list(_ALWAYS)
     if command in ("status", "diff", "ls-files"):  # they compare files on disk
@@ -79,7 +86,7 @@ def git_read(cwd, *args: str) -> list[str]:
         if command == "ls-files" and "--others" not in args:
             off += ["-c", "core.fsmonitor=false"]  # it reads only the list Git keeps
         else:
-            off += _project_programs_off(git, cwd)
+            off += _project_programs_off(git, cwd, seconds)
     plain = ["--no-ext-diff", "--no-textconv", "--submodule=short"] if command in ("diff", "show", "log") else []
     if command in ("status", "diff"):
         # Git would look into each submodule with that submodule's own settings,
@@ -114,10 +121,10 @@ def _answers(command: list[str], cwd) -> bool:
     return done.returncode == 0
 
 
-def _project_programs_off(git: str, cwd) -> list[str]:
-    code, said = _config(git, cwd, "--list", "-z", "--show-scope")
+def _project_programs_off(git: str, cwd, seconds: float) -> list[str]:
+    code, said = _config(git, cwd, "--list", "-z", "--show-scope", seconds=seconds)
     if code == 129:  # before Git 2.26 there is no scope: what this project's own file says
-        code, said = _config(git, cwd, "--local", "--includes", "--list", "-z")
+        code, said = _config(git, cwd, "--local", "--includes", "--list", "-z", seconds=seconds)
         said = b"".join(b"local\0" + entry + b"\0" for entry in said.split(b"\0") if entry)
     if code:
         raise GitNotStarted(f"git config answered {code}, so the project's own settings are not known")
@@ -143,11 +150,11 @@ def _project_programs_off(git: str, cwd) -> list[str]:
     return off
 
 
-def _config(git: str, cwd, *args: str) -> tuple[int, bytes]:
+def _config(git: str, cwd, *args: str, seconds: float = 10) -> tuple[int, bytes]:
     try:
         said = subprocess.run(
             [git, "config", *args], env=git_env(),
-            cwd=str(cwd), capture_output=True, stdin=subprocess.DEVNULL, timeout=10,
+            cwd=str(cwd), capture_output=True, stdin=subprocess.DEVNULL, timeout=seconds,
         )
     except subprocess.SubprocessError as exc:
         raise GitNotStarted("git config did not answer") from exc
@@ -156,23 +163,34 @@ def _config(git: str, cwd, *args: str) -> tuple[int, bytes]:
 
 @lru_cache(maxsize=256)
 def _partial_remote(cwd) -> Optional[str]:
-    """The remote a partial clone gets the rest from, None for a whole clone.
+    """The remote a partial clone gets the rest from, `_SOME_REMOTE` for one that is not shown, None for a whole clone.
 
     By its settings and not by Git's message, which Git translates.
     """
     try:
-        code, said = _config(
-            resolve_program("git"), cwd, "-z", "--get-regexp",
-            r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$",
-        )
+        code, said = _config(resolve_program("git"), cwd, "--list", "-z")
     except OSError:
         return None
     if code:
         return None
-    entry, _, value = said.split(b"\0")[0].partition(b"\n")
-    name = value if entry.startswith(b"extensions.") else entry[len(b"remote.") :].rpartition(b".")[0]
+    partial, known = set(), set()
+    for entry in said.split(b"\0"):
+        setting, _, value = entry.partition(b"\n")
+        name, _, what = setting.removeprefix(b"remote.").rpartition(b".")
+        if setting == b"extensions.partialclone":
+            partial.add(value)
+        elif setting.startswith(b"remote.") and what in (b"promisor", b"partialclonefilter"):
+            partial.add(name)
+        elif setting.startswith(b"remote.") and what == b"url":
+            known.add(name)
+    if not partial:
+        return None
+    name = partial.pop()
     # The project chose the name, and a person or an agent may run the command as it is shown.
-    return name.decode() if re.fullmatch(rb"\w[\w./-]*", name) else _SOME_REMOTE
+    # Git reads the name of a remote that is not there as a folder.
+    if partial or name not in known or not re.fullmatch(rb"\w[\w./-]*", name):
+        return _SOME_REMOTE
+    return name.decode()
 
 
 def is_partial(cwd) -> bool:
@@ -188,7 +206,9 @@ def why_not_read(cwd) -> str:
 
 def _repair(remote: str) -> str:
     said = _REPAIR.format(remote)
-    return f"{said} Here {_SOME_REMOTE} stands for the name of the clone's remote." if remote == _SOME_REMOTE else said
+    if remote == _SOME_REMOTE:
+        said += f" Here {_SOME_REMOTE} stands for the name of the clone's remote; if it has more than one, do it for each."
+    return said
 
 
 def renames_note(cwd) -> dict[str, str]:

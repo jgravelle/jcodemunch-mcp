@@ -170,12 +170,17 @@ def _read_tree(source_root: str, lead: str) -> tuple[str, tuple]:
 def _ask(folder: str, until: float, *args: str) -> Optional[bytes]:
     """What Git answers in *folder*, or None when it fails or has no answer by *until*."""
     try:
+        if (left := until - time.monotonic()) <= 0:
+            return None
+        command = git_read(folder, *args, seconds=left)
+        if (left := until - time.monotonic()) <= 0:
+            return None
         out = subprocess.run(
-            git_read(folder, *args),
+            command,
             env=git_env(),
             cwd=folder,
             capture_output=True,
-            timeout=max(0.1, until - time.monotonic()),
+            timeout=left,
             check=False,
             stdin=subprocess.DEVNULL,
         )
@@ -189,8 +194,8 @@ def _status_of(folder: str, until: float) -> Optional[bytes]:
     return _ask(folder, until, "status", "--porcelain", "-z", "--untracked-files=normal", "--", ".")
 
 
-#: An entry for a submodule: its mode is 0160000, and Git does not look at the last three digits.
-_SUBMODULE = re.compile(rb"(?:^|\0)16\d{4} [^\t]*\t([^\0]+)")
+#: An entry for a submodule: Git compares `mode & 0170000` with 0160000, and prints the mode as it stands.
+_SUBMODULE = re.compile(rb"(?:^|\0)[0-7]*[1357]6[0-7]{4} [^\t]*\t([^\0]+)")
 
 
 def _submodules(source_root: str, until: float, pool: Executor) -> tuple[list[str], bool]:
