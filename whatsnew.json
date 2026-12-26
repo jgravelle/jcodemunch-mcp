@@ -5,7 +5,7 @@
       "version": "1.108.567",
       "date": "2026-12-26",
       "title": "a file path written with ./, .., a backslash or in full finds the indexed file",
-      "summary": "A file path written with ./, .., a backslash or in full now finds the indexed file. Before, such a path matched nothing, and some tools answered as if the file were empty or nobody used it. A file that is not in the index is now an error in get_file_outline, find_importers and get_runtime_coverage, and a folder or pattern that matches no indexed file is named in path_not_found or in the note. get_ranked_context with a folder as its scope now reads that folder. A name with brackets, such as app/[id]/page.ts, works as a file_pattern. The changelog lists one case that still needs the plain path. You don't need to index again. Reported by @MariusAdrian88."
+      "summary": "A file path written with ./, .., a backslash or in full now finds the indexed file. Before, such a path matched nothing, and some tools answered as if the file were empty or nobody used it. A file that is not in the index is now an error in get_file_outline, find_importers and get_runtime_coverage, and a folder or pattern that matches no indexed file is named in path_not_found, or by search_text in its note. get_ranked_context with a folder as its scope now reads that folder. A name with brackets, such as app/[id]/page.ts, works as a file_pattern or scope. The changelog lists one case that still needs the plain path. You don't need to index again. Reported by @MariusAdrian88."
     },
     {
       "version": "1.108.566",
