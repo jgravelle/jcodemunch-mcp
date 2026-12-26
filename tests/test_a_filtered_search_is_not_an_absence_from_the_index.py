@@ -25,6 +25,8 @@ def repo(tmp_path, monkeypatch):
     src.mkdir()
     (src / "a.py").write_text("def alpha_beta():\n    return 1\n", encoding="utf-8")
     (src / "b.js").write_text("function alphaGamma() { return 2; }\n", encoding="utf-8")
+    # A file for `*.go` to match: a scope with no file in it proves nothing (#1807).
+    (src / "c.go").write_text("package c\n\nfunc Zeta() {}\n", encoding="utf-8")
     store = tmp_path / "store"
     r = index_folder(str(src), use_ai_summaries=False, storage_path=str(store))
     assert r.get("success"), r

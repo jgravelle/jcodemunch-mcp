@@ -26,8 +26,10 @@ from typing import Any, Callable, Iterable, Optional
 #: Parameters that name one indexed file, or a list of them. `target` may also
 #: be a symbol id (`get_churn_rate`); one is never an indexed file, so it stays.
 FILES = frozenset({"file_path", "file_paths", "file", "module_path", "target"})
-#: Parameters that name a folder; `scope` may also be a glob.
+#: Parameters that name a folder; `scope` may also be a glob (`_answers`).
 FOLDERS = frozenset({"path_prefix", "scope_path", "source_path", "target_path", "scope"})
+#: Parameters that are a glob and never a folder's name.
+PATTERNS = frozenset({"file_pattern"})
 #: Parameters that name a file the call is about to create.
 NEW_FILES = frozenset({"new_file"})
 #: The parameter that names the project a path belongs to, where it is not `repo`.
@@ -37,7 +39,12 @@ _REPO_OF = {"source_path": "source_repo", "target_path": "target_repo"}
 #: `get_project_intel` reads the folder, which may hold no indexed file.
 ON_DISK = frozenset({"register_edit", "get_project_intel"})
 
+#: Tools whose own answer says that the pattern matched no file.
+_SAYS_SO_ITSELF = frozenset({"search_text"})
+
 _DRIVE = re.compile(r"[A-Za-z]:")
+#: What Windows puts before a full path to lift its length limit.
+_LONG_PATH = re.compile(r"//[?.]/(?=[A-Za-z]:)")
 
 
 def in_project(path: str, root: str = "") -> Optional[str]:
@@ -46,7 +53,9 @@ def in_project(path: str, root: str = "") -> Optional[str]:
     ``""`` is the project folder itself. A full path counts when it starts with
     *root*, compared as this system compares names.
     """
-    text = path.replace("\\", "/")
+    text = _LONG_PATH.sub("", path.replace("\\", "/"), count=1)
+    # A doubled separator is one; two at the start name another computer.
+    text = text[:1] + re.sub("//+", "/", text[1:])
     if text.startswith("/") or _DRIVE.match(text):
         base = root.replace("\\", "/").rstrip("/")
         if not base or os.path.normcase(text[: len(base) + 1].rstrip("/")) != os.path.normcase(base):
@@ -65,13 +74,18 @@ def in_project(path: str, root: str = "") -> Optional[str]:
     return "/".join(parts)
 
 
-def _folder_answers(files: Iterable[str], folder: str) -> bool:
-    """Whether a tool that takes *folder* as written finds a file with it."""
-    from .path_glob import matches
+def _answers(files: Iterable[str], key: str, text: str) -> bool:
+    """Whether the tools find a file with *text* in *key*: each kind of parameter by the tools' own rule."""
+    from .path_glob import any_match, in_scope
 
-    if any(f.startswith(folder) for f in files):
-        return True
-    return any(c in folder for c in "*?[") and any(matches(f, folder) for f in files)
+    if key in PATTERNS:
+        return any_match(files, text)
+    if key == "scope":
+        return any(in_scope(f, text) for f in files)
+    if key == "path_prefix":  # any start of a path, `pk` as well
+        return any(f.startswith(text) for f in files)
+    folder = text.rstrip("/")
+    return any(f == folder or f.startswith(folder + "/") for f in files)
 
 
 def _holds(index: Any, path: str) -> bool:
@@ -85,7 +99,7 @@ def _holds(index: Any, path: str) -> bool:
 def _written(arguments: dict) -> list[tuple[str, str]]:
     """Each (parameter, path) in *arguments* that this module may change."""
     out = []
-    for key in (FILES | FOLDERS | NEW_FILES) & arguments.keys():
+    for key in (FILES | FOLDERS | PATTERNS | NEW_FILES) & arguments.keys():
         value = arguments[key]
         out += [(key, v) for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v]
     return out
@@ -101,7 +115,7 @@ def respell(tool: str, arguments: dict, index_of: Callable[[str], Any]) -> dict:
         return arguments
     changed: dict[tuple[str, str], str] = {}
     for key, path in _written(arguments):
-        if in_project(path) == path:
+        if in_project(path) == (path.rstrip("/") if key in FOLDERS else path):
             continue
         repo = arguments.get(_REPO_OF.get(key, "repo"))
         index = index_of(repo) if isinstance(repo, str) and repo else None
@@ -110,10 +124,18 @@ def respell(tool: str, arguments: dict, index_of: Callable[[str], Any]) -> dict:
         form = in_project(path, getattr(index, "source_root", "") or "")
         if form is None or form == path:
             continue
-        if key in FOLDERS:
-            files = index.source_files
-            if _folder_answers(files, path) or not (form == "" or _folder_answers(files, form)):
+        if key in PATTERNS:
+            # Nothing under the project matches a full path or a `..`, so the
+            # other form is right whether or not it matches a file.
+            if not form or _answers(index.source_files, key, path):
                 continue
+        elif key in FOLDERS:
+            # `.` is the project folder, also where a file's name starts with a dot.
+            files = index.source_files
+            if form and (_answers(files, key, path) or not _answers(files, key, form)):
+                continue
+            if form and path[-1] in "/\\":
+                form += "/"  # `pkg/` is not `pkg2/`, and `get_file_tree` reads only the start
         elif _holds(index, path) or not form or not (key in NEW_FILES or _holds(index, form)):
             continue
         changed[key, path] = form
@@ -131,13 +153,13 @@ def respell(tool: str, arguments: dict, index_of: Callable[[str], Any]) -> dict:
 
 
 def folders_not_found(tool: str, arguments: dict, index_of: Callable[[str], Any]) -> list[str]:
-    """One sentence for each folder in *arguments* that no indexed file is under."""
+    """One sentence for each folder or pattern in *arguments* that no indexed file answers to."""
     out = []
     for key, path in _written(arguments) if tool not in ON_DISK else ():
-        if key not in FOLDERS:
+        if key not in FOLDERS and (key not in PATTERNS or tool in _SAYS_SO_ITSELF):
             continue
         repo = arguments.get(_REPO_OF.get(key, "repo"))
         index = index_of(repo) if isinstance(repo, str) and repo else None
-        if index is not None and index.source_files and not _folder_answers(index.source_files, path):
-            out.append(f"No indexed file is under {key} {path!r}.")
+        if index is not None and index.source_files and not _answers(index.source_files, key, path):
+            out.append(f"No indexed file {'matches' if key in PATTERNS else 'is under'} {key} {path!r}.")
     return sorted(out)

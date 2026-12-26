@@ -8385,7 +8385,8 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
                     result = {**result, "path_not_found": " ".join(_no_folder)}
             except Exception:
                 logger.debug("Folder check failed", exc_info=True)
-        if _index_refresh and isinstance(result, dict) and "error" not in result:
+        # With an error too: "File not found" may be about a file the refresh did not take in.
+        if _index_refresh and isinstance(result, dict):
             result = {**result, "index_refresh": _index_refresh}
 
         # (2026-10-28, jjg option B) The license notice, once per machine, on

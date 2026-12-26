@@ -3,6 +3,7 @@
 import time
 from typing import Optional
 
+from ..retrieval.verdict import withheld_file_info
 from ..storage import IndexStore
 from ..parser.imports import (
     build_re_export_maps,
@@ -87,6 +88,9 @@ def _not_indexed(entry: dict, index, file_path: str) -> dict:
     if entry["importers"] or index.has_source_file(file_path):
         return entry
     kept = {k: v for k, v in entry.items() if k not in ("importers", "importer_count")}
+    withheld = withheld_file_info(index, file_path)
+    if withheld:
+        kept["withheld"] = withheld
     return {"error": f"File not found in index: {file_path}", **kept}
 
 
@@ -100,13 +104,13 @@ def _find_importers_single(
 ) -> dict:
     """Core logic for a single file_path query. Returns the original flat shape."""
     if index.imports is None:
-        return {
+        return _not_indexed({
             "repo": f"{owner}/{name}",
             "file_path": file_path,
             "importers": [],
             "note": "No import data available. Re-index with jcodemunch-mcp >= 1.3.0 to enable find_importers.",
             "_meta": {"timing_ms": round((time.perf_counter() - start) * 1000, 1)},
-        }
+        }, index, file_path)
 
     source_files = frozenset(index.source_files)
     alias_map = index.alias_map
@@ -196,11 +200,11 @@ def _find_importers_batch(
         return {
             "repo": f"{owner}/{name}",
             "results": [
-                {
+                _not_indexed({
                     "file_path": fp,
                     "importers": [],
                     "note": "No import data available. Re-index with jcodemunch-mcp >= 1.3.0 to enable find_importers.",
-                }
+                }, index, fp)
                 for fp in file_paths
             ],
             "_meta": {"timing_ms": round((time.perf_counter() - start) * 1000, 1)},

@@ -91,3 +91,19 @@ def matches(path: str, pattern: str) -> bool:
     A backslash in either is read as `/`.
     """
     return _compiled((pattern,)).match(path.replace("\\", "/")) is not None
+
+
+def in_scope(path: str, scope: str) -> bool:
+    """Is ``path`` in ``scope``, a glob or the name of a folder?
+
+    The one rule for a parameter called `scope`. `get_ranked_context` took only
+    the glob, so `scope="pkg"` read nothing and answered "not there" (#1807).
+    """
+    folder = scope.rstrip("/")
+    return path.startswith(folder + "/") or bool(_compiled((scope, folder + "/**")).match(path.replace("\\", "/")))
+
+
+def any_match(paths: Iterable[str], pattern: str) -> bool:
+    """Whether ``pattern`` matches at least one of ``paths``."""
+    match = _compiled((pattern,)).match
+    return any(match(p.replace("\\", "/")) for p in paths)

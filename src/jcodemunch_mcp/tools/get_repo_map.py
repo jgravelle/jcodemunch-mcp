@@ -6,7 +6,7 @@ by file rank under the token budget.
 """
 
 import time
-from ..path_glob import matches as _glob_match
+from ..path_glob import in_scope
 from typing import Optional
 
 from ..parser.symbols import REPRESENTATIVE_KIND_RANK
@@ -81,11 +81,7 @@ def get_repo_map(
     # Apply scope filter to the file list used for graph computation
     source_files = index.source_files
     if scope:
-        scope_prefix = scope.rstrip("/") + "/"
-        source_files = [
-            f for f in source_files
-            if _glob_match(f, scope) or f.startswith(scope_prefix) or _glob_match(f, scope + "/**")
-        ]
+        source_files = [f for f in source_files if in_scope(f, scope)]
 
     if not source_files:
         elapsed = (time.perf_counter() - start) * 1000
