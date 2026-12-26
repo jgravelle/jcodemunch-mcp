@@ -114,7 +114,7 @@ def test_a_changed_signature_is_not_asked_about_another_name(project):
 
 def test_a_file_that_cannot_be_read_is_undecided(project, monkeypatch):
     project.index({"big.py": "x = 1\n"})
-    monkeypatch.setattr(_left_out, "_bytes_of", lambda path: None)
+    monkeypatch.setattr(_left_out, "_bytes_of", lambda path, room: None)
     check, plan = project.ask()
     assert check["safe"] is None and check["unresolvable"]["reason"] == UNREAD
     assert check["unresolvable"]["not_read"] == ["big.py"]
@@ -167,10 +167,52 @@ def test_a_left_out_file_that_is_gone_uses_nothing(tmp_path):
 @pytest.mark.parametrize("name", ["../secret.py", "C:/secret.py", "//host/share/secret.py", "/secret.py"])
 def test_a_recorded_path_outside_the_project_is_not_opened(tmp_path, monkeypatch, name):
     opened = []
-    monkeypatch.setattr(_left_out, "_bytes_of", lambda path: opened.append(str(path)) or b"helper")
+    monkeypatch.setattr(_left_out, "_bytes_of", lambda path, room: opened.append(str(path)) or b"helper")
     why = _left_out.named_in_left_out_files(_index(tmp_path, **_listed(name)), ["helper"])
     assert all(p.startswith(str(tmp_path.resolve())) for p in opened)
     assert opened or why["not_read"] == [name]
+
+
+def test_a_file_that_is_a_folder_now_cannot_be_read_and_is_undecided(tmp_path):
+    (tmp_path / "a.py").mkdir()
+    why = _left_out.named_in_left_out_files(_index(tmp_path, **_listed("a.py")), ["helper"])
+    assert why["reason"] == UNREAD and why["not_read"] == ["a.py"]
+
+
+def test_the_files_of_one_call_share_one_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(_left_out, "SEARCH_MAX_BYTES", 250)
+    for n in "abc":
+        (tmp_path / f"{n}.py").write_bytes(b"helperX " * 12 + b"\0" * 4)
+    why = _left_out.named_in_left_out_files(_index(tmp_path, **_listed("a.py", "b.py", "c.py")), ["helper"])
+    assert why["reason"] == UNREAD and why["not_read"] == ["c.py"]
+
+
+def test_a_project_folder_that_is_gone_is_not_a_project_of_deleted_files(tmp_path):
+    why = _left_out.named_in_left_out_files(_index(tmp_path / "moved", **_listed("a.py")), ["helper"])
+    assert why["reason"] == UNREAD and why["not_read"] == ["a.py"]
+
+
+def test_a_file_the_index_could_not_read_is_asked_and_counted(tmp_path):
+    (tmp_path / "a.py").write_text("helper()\n")
+    why = _left_out.named_in_left_out_files(_index(tmp_path, unreadable_files=["a.py"]), ["helper"])
+    assert why["reason"] == FOUND and why["files"][0]["file"] == "a.py"
+    counted = _index(tmp_path, withheld={"unreadable": 3}, unreadable_files=["a.py"])
+    assert _left_out.named_in_left_out_files(counted, ["other"])["not_named"] == 2
+
+
+@pytest.mark.parametrize("name, body", [(".btn", "x = 'btn'\n"), ("add/2", "add(1, 2)\n")])
+def test_a_name_is_searched_as_a_use_writes_it(tmp_path, name, body):
+    (tmp_path / "a.py").write_text(body)
+    assert _left_out.named_in_left_out_files(_index(tmp_path, **_listed("a.py")), [name])["reason"] == FOUND
+
+
+@pytest.mark.parametrize("coverage", [
+    {"withheld": ["too_large"]}, {"withheld": {"too_large": "many"}}, {"withheld_files": ["a.py"]},
+    {"unreadable_files": 5}, {"unreadable_files": [None]}, {"withheld_files_total": float("inf")},
+], ids=str)
+def test_a_record_that_makes_no_sense_is_undecided_and_not_an_error(tmp_path, coverage):
+    why = _left_out.named_in_left_out_files(_index(tmp_path, **coverage), ["helper"])
+    assert why["reason"] == UNREAD and "index_folder" in why["note"]
 
 
 def test_the_lists_are_cut_and_the_totals_are_not(tmp_path):

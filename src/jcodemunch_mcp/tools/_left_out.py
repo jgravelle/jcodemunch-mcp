@@ -26,21 +26,24 @@ from ._corpus_adequacy import DATA_LANGUAGES
 
 logger = logging.getLogger(__name__)
 
-#: A file over this is not searched, and says so.
-SEARCH_MAX_BYTES = 64 * 1024 * 1024
+#: What one call reads of these files, all together. Past it a file is not
+#: searched, and says so: 200 files of any size would hold a tool call for minutes.
+SEARCH_MAX_BYTES = 128 * 1024 * 1024
 #: How many files an answer names; the totals count every one.
 _NAMED = 20
 
 
-def _bytes_of(path: Path) -> Optional[bytes]:
-    """The bytes of *path*, or None when it cannot be read. Raises FileNotFoundError when it is gone.
+def _bytes_of(path: Path, room: int) -> Optional[bytes]:
+    """The bytes of *path*, or None when it is over *room* or cannot be read.
+
+    Raises FileNotFoundError when it is gone.
 
     NUL bytes are dropped, which leaves the ASCII names of a UTF-16 file readable.
     """
     try:
         with open(path, "rb") as fh:
             # Asked first: `read(limit)` sets the whole limit aside for each file.
-            if os.fstat(fh.fileno()).st_size > SEARCH_MAX_BYTES:
+            if os.fstat(fh.fileno()).st_size > room:
                 return None
             raw = fh.read()
     except FileNotFoundError:
@@ -79,6 +82,29 @@ def _spelling(name: str) -> str:
     return name
 
 
+def _record(index) -> Optional[tuple[set[str], int]]:
+    """The files the index says it left out, and how many more it only counted.
+
+    None when the record is not of the form index_folder writes: then nobody
+    knows what was left out, which is not the same as nothing.
+    """
+    from .index_folder import UNREADABLE_FILES_KEY  # noqa: PLC0415
+
+    cov = getattr(index, "coverage", None) or {}
+    if not isinstance(cov, dict):
+        return None
+    withheld = cov.get("withheld") or {}
+    large, unread = cov.get(WITHHELD_FILES_KEY) or {}, cov.get(UNREADABLE_FILES_KEY) or []
+    if not (isinstance(withheld, dict) and isinstance(large, dict) and isinstance(unread, (list, tuple))):
+        return None
+    total = cov.get("withheld_files_total")
+    counts = [(withheld.get("too_large") if total is None else total) or 0, withheld.get("unreadable") or 0]
+    if not all(isinstance(n, int) for n in counts) or not all(isinstance(f, str) for f in [*large, *unread]):
+        return None
+    not_named = max(0, counts[0] - len(large)) + max(0, counts[1] - len(set(unread)))
+    return set(large) | set(unread), not_named
+
+
 def named_in_left_out_files(index, names: Iterable[str]) -> Optional[dict]:
     """Why a rename of these *names* is undecided for the files left out, or None.
 
@@ -86,17 +112,14 @@ def named_in_left_out_files(index, names: Iterable[str]) -> Optional[dict]:
     ``left_out_files_not_searched``: none was found, but ``not_read`` could not
     be searched, or ``not_named`` files are only counted in the index.
     """
-    from .index_folder import UNREADABLE_FILES_KEY  # noqa: PLC0415
-
-    cov = getattr(index, "coverage", None) or {}
-    withheld = cov.get("withheld") or {}
-    large = cov.get(WITHHELD_FILES_KEY)
-    large = set(large) if isinstance(large, dict) else set()
-    unread = set(cov.get(UNREADABLE_FILES_KEY) or ())
-    total = cov.get("withheld_files_total")
-    not_named = max(0, int((withheld.get("too_large") if total is None else total) or 0) - len(large))
-    not_named += max(0, int(withheld.get("unreadable") or 0) - len(unread))
-    listed = sorted(f for f in large | unread if get_language_for_path(f) not in DATA_LANGUAGES)
+    record = _record(index)
+    if record is None:
+        return {
+            "reason": "left_out_files_not_searched",
+            "note": "The index's record of the files it left out cannot be read. Run index_folder on the whole folder.",
+        }
+    left_out, not_named = record
+    listed = sorted(f for f in left_out if get_language_for_path(f) not in DATA_LANGUAGES)
     if not listed and not not_named:
         return None
 
@@ -120,15 +143,17 @@ def named_in_left_out_files(index, names: Iterable[str]) -> Optional[dict]:
     there = os.path.isdir(base)
     found: list[dict] = []
     not_read: list[str] = []
+    room = SEARCH_MAX_BYTES
     for rel in listed:
         path = resolve_within(base, rel, base_resolved=base_resolved) if there else None
         try:
-            raw = _bytes_of(path) if path is not None else None
+            raw = _bytes_of(path, room) if path is not None else None
         except FileNotFoundError:
             continue
         if raw is None:
             not_read.append(rel)
             continue
+        room -= len(raw)
         for name, word in words:
             line = _line_of(raw, word)
             if line is not None:
