@@ -1,7 +1,7 @@
 """Get most architecturally important symbols by PageRank or in-degree centrality."""
 
 import time
-from ..path_glob import matches as _glob_match
+from ..path_glob import in_scope
 from typing import Optional
 
 from ..parser.symbols import REPRESENTATIVE_KIND_RANK
@@ -66,11 +66,7 @@ def get_symbol_importance(
     # Apply scope filter to the file list used for graph computation
     source_files = index.source_files
     if scope:
-        scope_prefix = scope.rstrip("/") + "/"
-        source_files = [
-            f for f in source_files
-            if _glob_match(f, scope) or f.startswith(scope_prefix) or _glob_match(f, scope + "/**")
-        ]
+        source_files = [f for f in source_files if in_scope(f, scope)]
 
     _psr4 = getattr(index, "psr4_map", None)
     in_deg, out_deg = compute_in_out_degrees(index.imports, source_files, index.alias_map, _psr4)

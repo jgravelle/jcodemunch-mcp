@@ -213,9 +213,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.567](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.567)** (2026-12-26) — a file path written with `./`, `..`, a backslash or in full finds the indexed file, and a file or folder that is not in the index is reported as missing where the answer used to be empty
 - **[v1.108.566](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.566)** (2026-12-26) — security: a web page can no longer use an HTTP server that has no token, and a slow search pattern stops at its time limit; if you run `serve` over HTTP without a token and reach it through a proxy, a tunnel or a container name, list that name in `JCODEMUNCH_ALLOWED_HOSTS`
 - **[v1.108.565](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.565)** (2026-12-25) — security: private keys in source are now masked whole, where only their first line was, and a Windows network-path issue is closed; if a private key stood in source you indexed, replace it (the changelog says when)
-- **[v1.108.564](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.564)** (2026-12-25) — `index_repo` names the files it could not download from GitHub and the delete, rename, edit and dead-code checks call nothing safe until it has them; if you index from GitHub, run `index_repo` once more, then check again what you changed on their answers
 <!-- WHATSNEW:END -->
 
 ---

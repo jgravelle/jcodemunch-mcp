@@ -4081,3 +4081,9 @@ The 1.108.562 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.563 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.563):** **delete, rename and dead-code checks read the files on disk before they answer**: six safety checks compare the index with the disk before every answer and certify nothing they cannot show matches. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-26, release 1.108.567)
+
+The 1.108.564 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.564):** **index_repo says which files it could not download, and nothing is called safe without them** (L-493): a failed download is counted, named and asked for again, and the six safety checks certify nothing until it is there. Full text: `CHANGELOG.md`.

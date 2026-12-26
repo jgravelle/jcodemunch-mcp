@@ -2,7 +2,7 @@
 
 import threading
 import time
-from ..path_glob import matches as _glob_match
+from ..path_glob import in_scope
 from typing import Optional
 
 from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided as _cost_avoided
@@ -200,7 +200,7 @@ def _exact_seed_symbols(
         cands = [
             s for s in cands
             if (not include_kinds or s.get("kind") in include_kinds)
-            and (not scope or _glob_match(s.get("file", ""), scope))
+            and (not scope or in_scope(s.get("file", ""), scope))
         ]
         if tok.get("parent"):
             want = f"{tok['parent']}.{tok['name']}".lower()
@@ -368,7 +368,7 @@ def get_ranked_context(
     for sym in candidates:
         if include_kinds and sym.get("kind") not in include_kinds:
             continue
-        if scope and not _glob_match(sym.get("file", ""), scope):
+        if scope and not in_scope(sym.get("file", ""), scope):
             continue
 
         raw_bm25 = _bm25_score(sym, query_terms, idf, avgdl, raw_query=query)
@@ -391,6 +391,8 @@ def get_ranked_context(
     exact_ids = {s["id"] for s in seeded}
 
     if not raw_scores and not seeded:
+        if scope and not any(in_scope(f, scope) for f in {s.get("file", "") for s in index.symbols}):
+            return _empty_scope_answer(index, query_terms, token_budget, scope, start, _state_before)
         elapsed = (time.perf_counter() - start) * 1000
         # Negative evidence: signal that nothing matched
         related_existing = [
@@ -653,6 +655,51 @@ def get_ranked_context(
     return result
 
 
+def _empty_scope_answer(
+    index, query_terms, token_budget, scope, start, state_before, *, fusion: bool = False
+) -> dict:
+    """The answer when the scope selected nothing, so not a byte was read.
+
+    v1.108.185: a bare empty result reads like a completed search that found
+    nothing (#377 hardening item 9). The verdict says the scan was empty, so no
+    ranking mode may cite it as absence (#1807: the default one did).
+    """
+    from ..retrieval.verdict import retrieval_verdict_for_index as _rv
+
+    meta: dict = {
+        "timing_ms": round((time.perf_counter() - start) * 1000, 1),
+        "tokens_saved": 0,
+        "total_tokens_saved": 0,
+    }
+    if fusion:
+        meta.update(fusion=True, search_mode="fusion")
+    meta["verdict"] = _rv(
+        index,
+        result_count=0,
+        query_terms=query_terms,
+        scope=scope,
+        state_before=state_before,
+        incomplete={
+            "reason": "empty_scope",
+            "files_eligible": 0,
+            "note": (
+                "No indexed symbol matched this scope, so nothing was "
+                "scanned. An empty eligible set proves nothing about "
+                "the corpus."
+            ),
+        },
+    )["verdict"]
+    _attach_index_truncation(meta, index)
+    return {
+        "context_items": [],
+        "total_tokens": 0,
+        "budget_tokens": token_budget,
+        "items_included": 0,
+        "items_considered": 0,
+        "_meta": meta,
+    }
+
+
 def _get_ranked_context_fusion(
     *,
     index,
@@ -687,49 +734,13 @@ def _get_ranked_context_fusion(
         candidates = [
             sym for sym in candidates
             if (not include_kinds or sym.get("kind") in include_kinds)
-            and (not scope or _glob_match(sym.get("file", ""), scope))
+            and (not scope or in_scope(sym.get("file", ""), scope))
         ]
 
     if not candidates:
-        # v1.108.185. The scope selected nothing, so not a byte was read — and
-        # this returned a bare empty result, which reads like a completed search
-        # that found nothing (#377 hardening item 9). Same shape as the
-        # no-candidate early return the non-fusion path got a verdict for in
-        # v1.108.179; this is the exit that was missed.
-        from ..retrieval.verdict import retrieval_verdict_for_index as _rv
-        elapsed = (time.perf_counter() - start) * 1000
-        _empty_scope = {
-            "context_items": [],
-            "total_tokens": 0,
-            "budget_tokens": token_budget,
-            "items_included": 0,
-            "items_considered": 0,
-            "_meta": {
-                "timing_ms": round(elapsed, 1),
-                "tokens_saved": 0,
-                "total_tokens_saved": 0,
-                "fusion": True,
-                "search_mode": "fusion",
-                "verdict": _rv(
-                    index,
-                    result_count=0,
-                    query_terms=query_terms,
-                    scope=scope,
-                    state_before=state_before,
-                    incomplete={
-                        "reason": "empty_scope",
-                        "files_eligible": 0,
-                        "note": (
-                            "No indexed symbol matched this scope, so nothing was "
-                            "scanned. An empty eligible set proves nothing about "
-                            "the corpus."
-                        ),
-                    },
-                )["verdict"],
-            },
-        }
-        _attach_index_truncation(_empty_scope["_meta"], index)
-        return _empty_scope
+        return _empty_scope_answer(
+            index, query_terms, token_budget, scope, start, state_before, fusion=True
+        )
 
     # Centrality for BM25 tiebreaker
     cache = index._bm25_cache

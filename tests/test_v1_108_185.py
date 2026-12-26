@@ -376,6 +376,8 @@ class TestNoExitIsLeftWithoutAVerdict:
                 encoding="utf-8"
             )
             head = source.split("if not candidates:")[1][:1600]
+            if "_empty_scope_answer(" in head:  # the exit's body, shared by both ranking modes
+                head = source.split("def _empty_scope_answer(")[1][:1600]
             assert "verdict" in head, module
 
 

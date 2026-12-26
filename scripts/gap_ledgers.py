@@ -103,6 +103,10 @@ NOT_LEDGERS: dict[tuple[str, str], str] = {
         "NOT_RUN",
     ): "tools that need a network or a model, or change settings",
     (
+        "test_path_arguments.py",
+        "NOT_MAPPED",
+    ): "parameters that name no indexed path, each with its reason; the two that hide one inside an object are L-503",
+    (
         "test_csharp_type_edges.py",
         "NOT_USES",
     ): "fixture, not a ledger: names that are no use of the type, each asserted to make no edge",
