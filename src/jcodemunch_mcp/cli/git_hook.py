@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import shlex
-from ..git_read import git_read
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ _GIT_TIMEOUT = 30
 def _git(cwd: str, *args: str) -> Optional[str]:
     try:
         out = subprocess.run(
-            git_read(cwd, *args),
+            git_read(cwd, *args), env=git_env(),
             cwd=cwd,
             capture_output=True,
             text=True,

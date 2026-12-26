@@ -42,7 +42,7 @@ from ..path_glob import matches as _glob_match
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from .pagerank import compute_pagerank
 from ._git_history import GitHistoryQueryError, history_query_succeeded
-from ..git_read import git_read
+from ..git_read import git_env, git_read, renames_note
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ REGEX_BUDGET_SEC = 2.0
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes]:
     try:
         r = subprocess.run(
-            git_read(cwd, *args),
+            git_read(cwd, *args), env=git_env(),
             cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -410,6 +410,7 @@ def winnow_symbols(
         "truncated": len(survivors) > capped,
         "git_available": git_available,
         "results": results,
+        **(renames_note(index.source_root) if git_available else {}),
         "_meta": {
             "timing_ms": round((time.perf_counter() - t0) * 1000, 1),
             "tokens_saved": tokens_saved,

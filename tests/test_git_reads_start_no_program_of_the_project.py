@@ -13,12 +13,13 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import jcodemunch_mcp
 from jcodemunch_mcp import git_read as module
-from jcodemunch_mcp.git_read import git_read
+from jcodemunch_mcp.git_read import git_env, git_read
 
 SRC = Path(jcodemunch_mcp.__file__).parent
 
@@ -107,6 +108,12 @@ def hostile(tmp_path):
     return root, log
 
 
+def _ask(root, *args):
+    return subprocess.run(
+        git_read(root, *args), env=git_env(), cwd=root, capture_output=True, stdin=subprocess.DEVNULL
+    )
+
+
 def _started(log):
     return sorted(set(log.read_text().split())) if log.exists() else []
 
@@ -115,7 +122,7 @@ def test_no_read_starts_a_program_the_project_names(hostile):
     root, log = hostile
     for args in READS:
         _touch(root)
-        done = subprocess.run(git_read(root, *args), cwd=root, capture_output=True, stdin=subprocess.DEVNULL)
+        done = _ask(root, *args)
         assert not _started(log), args
         assert done.returncode == 0 or args[0] == "config", (args, done.stderr)
     # The project does what it says when Git is started without the helper.
@@ -144,18 +151,168 @@ def test_a_submodule_with_such_settings_is_asked_safely(tmp_path):
     assert _started(log), "a plain `git status` starts what the submodule names"
 
 
+def _outer_with_sub(tmp_path):
+    inner, outer = _repo(tmp_path / "inner"), _repo(tmp_path / "outer")
+    _git(outer, "submodule", "--quiet", "add", str(inner), "sub")
+    _git(outer, "commit", "-qm", "sub")
+    return outer
+
+
+def _tree(root):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    subject_state._tree_cache.clear()
+    return subject_state._working_tree_reading(str(root))[1]
+
+
+def _state(root, scope=None):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    subject_state._tree_cache.clear()
+    return subject_state.working_tree_state(SimpleNamespace(source_root=str(root), file_mtimes={}), scope=scope)
+
+
 def test_a_submodule_added_later_is_seen(tmp_path, monkeypatch):
     """The list of submodules is kept, and read again when Git writes it."""
     from jcodemunch_mcp.retrieval import subject_state
 
     inner, outer = _repo(tmp_path / "inner"), _repo(tmp_path / "outer")
     subject_state._clear_tree_cache()
-    assert subject_state._submodules(str(outer)) == []
     real, asked = subject_state.git_read, []
-    monkeypatch.setattr(subject_state, "git_read", lambda *a: asked.append(a) or real(*a))
-    assert subject_state._submodules(str(outer)) == [] and not asked, "nothing changed, so Git is not asked"
+    monkeypatch.setattr(subject_state, "git_read", lambda *a, **k: asked.append(a) or real(*a, **k))
+    until = time.monotonic() + 60
+    assert subject_state._submodules(str(outer), until) == ([], True)
+    assert not asked, "a list with no submodule in it is seen without Git"
     _git(outer, "submodule", "--quiet", "add", str(inner), "sub")
-    assert subject_state._submodules(str(outer)) == ["sub"] and asked
+    assert subject_state._submodules(str(outer), until) == (["sub"], True) and asked
+    asked.clear()
+    assert subject_state._submodules(str(outer), until) == (["sub"], True) and not asked, "nothing changed"
+
+
+def test_ordinary_submodules_cost_one_command(tmp_path, monkeypatch):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    outer = _outer_with_sub(tmp_path)
+    assert _tree(outer) == ()
+    real, asked = subject_state.git_read, []
+    monkeypatch.setattr(subject_state, "git_read", lambda *a, **k: asked.append(a[:2]) or real(*a, **k))
+    (outer / "sub" / "b.py").write_text("new = 1\n", encoding="utf-8")
+    assert _tree(outer) == ("sub",), "as `git status` names it"
+    # (`git status` can write the list of files anew, and then it is read again.)
+    assert [a for a in asked if a[1] != "ls-files"] == [(str(outer), "status")]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        '[Filter "f"]\n', "[core]\n\tFSMonitor = x\n", "[include]\n\tpath = y\n",
+        '[includeIf "gitdir:/"]\n\tpath = y\n', '[lfs "e\\xtension.x"]\n', "[extensions]\n\tworktreeConfig = true\n",
+    ],
+)
+def test_words_in_the_settings_decide_whether_git_looks_by_itself(tmp_path, settings):
+    root = _repo(tmp_path / "r")
+    assert module.names_no_program(str(root))
+    with open(root / ".git" / "config", "a", encoding="utf-8", newline="\n") as file:
+        file.write(settings)
+    assert not module.names_no_program(str(root))
+
+
+@pytest.mark.parametrize("text", [b"gitdir: ../g\xff", b"gitdir: ../g ", b"gitdir:../g", b"gitdir: ../g\n\nx", b"x"])
+def test_a_git_file_that_two_readers_could_read_two_ways_is_not_trusted(tmp_path, text):
+    folder = tmp_path / "sub"
+    folder.mkdir()
+    (folder / ".git").write_bytes(b"gitdir: ../g\n")
+    assert module.git_folder(str(folder)) == str(folder / "../g")
+    (folder / ".git").write_bytes(text)
+    assert module.git_folder(str(folder)) is None and not module.names_no_program(str(folder))
+
+
+def test_a_submodule_whose_git_data_is_on_another_computer_is_not_asked(tmp_path, monkeypatch):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    outer = _outer_with_sub(tmp_path)
+    (outer / "sub" / ".git").unlink()
+    (outer / "sub" / ".git").write_text("gitdir: //host.invalid/share/x\n", encoding="utf-8")
+    real = subject_state.subprocess.run
+
+    def run(command, **more):
+        assert Path(more["cwd"]) == outer and "--ignore-submodules=dirty" in command or "status" not in command
+        return real(command, **more)
+
+    monkeypatch.setattr(subject_state, "subprocess", SimpleNamespace(**{**vars(subprocess), "run": run}))
+    # Elsewhere it is a folder on this computer that does not exist.
+    assert _state(outer)["blocks"] is (os.name == "nt")
+
+
+def test_a_submodule_that_cannot_be_asked_is_unknown_and_not_clean(tmp_path):
+    outer = _outer_with_sub(tmp_path)
+    _git(outer / "sub", "config", "filter.a=b.clean", "cat")
+    (outer / "sub" / "new.py").write_text("def new(): pass\n", encoding="utf-8")
+    state = _state(outer, scope="elsewhere/*.py")
+    assert state["state"] == "unknown" and state["blocks"] and state["reason"], state
+
+
+def test_a_project_that_cannot_be_asked_is_unknown_and_not_clean(tmp_path):
+    root = _repo(tmp_path / "r")
+    assert _state(root) == {"state": "clean", "blocks": False}
+    _git(root, "config", "filter.a=b.clean", "cat")
+    assert _state(root)["blocks"]
+    assert _state(tmp_path) == {"state": "unknown", "blocks": False}, "Git knows no tree there: as before"
+
+
+def test_a_list_of_submodules_that_fails_is_not_an_empty_one(tmp_path, monkeypatch):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    outer = _outer_with_sub(tmp_path)
+    subject_state._clear_tree_cache()
+    monkeypatch.setattr(subject_state, "_listed_submodules", lambda *_a: None)
+    assert _state(outer)["blocks"]
+
+
+def test_submodules_share_one_time_limit(tmp_path, monkeypatch):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    outer = _outer_with_sub(tmp_path)
+    _git(outer / "sub", "config", "filter.x.clean", "cat")  # so that it is asked by itself
+    assert _state(outer) == {"state": "clean", "blocks": False}
+    clock, real = [100.0], subject_state._status_of
+
+    def slow(*args, **more):
+        clock[0] += subject_state._TREE_SECONDS + 1
+        return real(*args, **more)
+
+    monkeypatch.setattr(subject_state, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(subject_state, "_status_of", slow)
+    assert _state(outer)["blocks"]
+
+
+def test_a_submodule_name_that_is_not_text_does_not_stop_the_search(tmp_path):
+    root = _repo(tmp_path / "r")
+    head = _git(root, "rev-parse", "HEAD").strip()
+    subprocess.run(
+        ["git", "update-index", "-z", "--index-info"], cwd=root, check=True,
+        input=b"160000 " + head.encode() + b"\ts\xffb\0",
+    )
+    assert _state(root)["blocks"]
+
+
+def test_a_reading_is_kept_from_when_it_was_done(tmp_path, monkeypatch):
+    from jcodemunch_mcp.retrieval import subject_state
+
+    root = _repo(tmp_path / "r")
+    subject_state._clear_tree_cache()
+    clock = [100.0]
+    monkeypatch.setattr(subject_state, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    real = subject_state._read_tree
+
+    def slow(*args):
+        clock[0] += 5
+        return real(*args)
+
+    monkeypatch.setattr(subject_state, "_read_tree", slow)
+    subject_state._working_tree_reading(str(root))
+    monkeypatch.setattr(subject_state, "_read_tree", None)
+    assert subject_state._working_tree_reading(str(root))[1] == ()
 
 
 def test_what_the_user_set_for_every_project_stays(tmp_path, monkeypatch):
@@ -168,12 +325,63 @@ def test_what_the_user_set_for_every_project_stays(tmp_path, monkeypatch):
     assert "filter.f.clean=" in git_read(root, "status")
 
 
-def test_a_setting_that_cannot_be_turned_off_stops_the_read(tmp_path):
+def test_a_filter_set_for_one_command_is_the_users_own(tmp_path, monkeypatch):
     root = _repo(tmp_path / "r")
-    _git(root, "config", "filter.a=b.clean", "touch planted")
+    for name, value in (("COUNT", "1"), ("KEY_0", "filter.f.clean"), ("VALUE_0", "cat")):
+        monkeypatch.setenv(f"GIT_CONFIG_{name}", value)
+    assert not [a for a in git_read(root, "status") if a.startswith("filter.")]
+
+
+def test_what_git_lfs_writes_into_a_project_stays_and_nothing_else_does(tmp_path):
+    root = _repo(tmp_path / "r")
+    for name, value in (("clean", "git-lfs clean -- %f"), ("process", "git-lfs filter-process"), ("required", "true")):
+        _git(root, "config", f"filter.lfs.{name}", value)
+    assert not [a for a in git_read(root, "status") if a.startswith("filter.")]
+    _git(root, "config", "filter.lfs.clean", "git-lfs clean -- %f; touch planted")
+    assert {"filter.lfs.clean=", "filter.lfs.required=false"} <= set(git_read(root, "status"))
+
+
+def test_a_required_filter_that_is_turned_off_does_not_stop_git(tmp_path, monkeypatch):
+    root, own = _repo(tmp_path / "r"), tmp_path / "gitconfig"
+    own.write_text('[filter "f"]\n\trequired = true\n', encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
+    _git(root, "config", "filter.f.clean", "exit 1;")
+    (root / ".git" / "info" / "attributes").write_text("*.txt filter=f\n")
+    _touch(root)
+    assert _ask(root, *READS[0]).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["filter.a=b.clean", "lfs.extension.x.clean", "lfs.Extension.x.smudge", b'[filter "\xff"]\n\tclean = x\n']
+)
+def test_a_setting_that_cannot_be_turned_off_stops_the_read(tmp_path, name):
+    root = _repo(tmp_path / "r")
+    if isinstance(name, bytes):
+        with open(root / ".git" / "config", "ab") as file:
+            file.write(name)
+    else:
+        _git(root, "config", name, "touch planted")
     with pytest.raises(FileNotFoundError):
         git_read(root, "status")
     assert git_read(root, "log")[-1], "a command that starts no filter is not stopped"
+
+
+@pytest.mark.parametrize("code, stops", [(0, False), (1, False), (128, True), (3, True)])
+def test_an_answer_git_config_does_not_give_stops_the_read(tmp_path, monkeypatch, code, stops):
+    monkeypatch.setattr(module, "_config", lambda *_a: (code, b""))
+    if stops:
+        with pytest.raises(FileNotFoundError):
+            git_read(tmp_path, "status")
+    else:
+        assert git_read(tmp_path, "status")
+
+
+def test_an_old_git_is_asked_for_the_projects_own_file(tmp_path, monkeypatch):
+    root = _repo(tmp_path / "r")
+    _git(root, "config", "filter.f.clean", "touch planted")
+    real = module._config
+    monkeypatch.setattr(module, "_config", lambda git, cwd, *a: (129, b"") if a[0] == "--show-scope" else real(git, cwd, *a))
+    assert "filter.f.clean=" in git_read(root, "status")
 
 
 def test_settings_that_cannot_be_read_stop_the_read(tmp_path, monkeypatch):
@@ -186,16 +394,28 @@ def test_settings_that_cannot_be_read_stop_the_read(tmp_path, monkeypatch):
 
 
 def test_every_git_call_of_the_package_comes_through_the_helper():
-    found = set()
+    """No other file holds the word a call of Git needs, and each command goes with its environment."""
+    found, bare = set(), []
     for path in SRC.rglob("*.py"):
+        name = path.relative_to(SRC).as_posix()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, (ast.List, ast.Tuple, ast.Call)):
+            if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+                first = node.elts[0]
+            elif isinstance(node, ast.Call) and node.args:
+                first = node.args[0]
+                called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if isinstance(first, ast.Call) and getattr(first.func, "id", "") == "git_read":
+                    env = next((k.value for k in node.keywords if k.arg == "env"), None)
+                    if env is None or not ast.unparse(env).startswith("git_env("):
+                        bare.append(f"{name}:{node.lineno}")
+                if called not in ("resolve_program", "which", "run", "Popen", "check_output", "check_call", "call"):
+                    continue
+            else:
                 continue
-            text = ast.unparse(node)
-            started = isinstance(node, ast.Call) and text.startswith("resolve_program('git'")
-            if started or (isinstance(node, ast.List) and text.startswith("['git',")):
-                found.add(path.relative_to(SRC).as_posix())
+            if isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value.split()[:1] == ["git"]:
+                found.add(name)
     assert found == set(NOT_A_READ)
+    assert not bare
 
 
 @pytest.fixture(scope="module")
@@ -229,8 +449,87 @@ def test_an_old_version_that_is_not_in_the_clone_is_named_as_such(partial):
     history = get_symbol_provenance(repo, "a.py::f#function", storage_path=store)
     assert "partial clone" in history["history_note"] and history["lineage"], history
     # Git was not allowed to fetch it: it is still not there.
-    assert subprocess.run(git_read(root, "cat-file", "-e", "HEAD~1:a.py"), cwd=root, capture_output=True).returncode
+    assert _ask(root, "cat-file", "-e", "HEAD~1:a.py").returncode
 
 
 def test_a_whole_clone_gets_no_such_note(tmp_path):
     assert module.why_not_read(_repo(tmp_path / "r")) == ""
+
+
+def test_a_partial_clone_starts_no_helper_the_project_names(partial, monkeypatch, tmp_path):
+    """The project chooses the name of the protocol, and allows it itself."""
+    _repo_id, _store, root = partial
+    log = tmp_path / "log"
+    helper = tmp_path / "bin" / "git-remote-evil"
+    helper.parent.mkdir()
+    helper.write_text(f'#!/bin/sh\necho helper >> "{log.as_posix()}"\nexit 1\n', newline="\n")
+    helper.chmod(0o755)
+    monkeypatch.setenv("PATH", str(helper.parent) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "evil:file")
+    _git(root, "config", "remote.origin.vcs", "evil")
+    _git(root, "config", "protocol.evil.allow", "always")
+    try:
+        assert _ask(root, "cat-file", "-p", "HEAD~1:a.py").returncode
+        assert not _started(log)
+        subprocess.run(["git", "cat-file", "-p", "HEAD~1:a.py"], cwd=root, capture_output=True, stdin=subprocess.DEVNULL)
+        assert _started(log), "Git without the helper's environment starts it"
+    finally:
+        _git(root, "config", "--unset", "remote.origin.vcs")
+
+
+def test_history_in_a_partial_clone_goes_on_without_the_old_versions(tmp_path, monkeypatch):
+    """Every tool that reads history answers, and says what a changed and renamed file counts as."""
+    from jcodemunch_mcp.parser.context.git_blame import GitBlameProvider
+    from jcodemunch_mcp.tools.get_changed_symbols import get_changed_symbols
+    from jcodemunch_mcp.tools.get_churn_rate import get_churn_rate
+    from jcodemunch_mcp.tools.get_delivery_metrics import get_delivery_metrics
+    from jcodemunch_mcp.tools.get_hotspots import get_hotspots
+    from jcodemunch_mcp.tools.index_folder import index_folder
+    from jcodemunch_mcp.tools.winnow_symbols import winnow_symbols
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q")
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    body = "".join(f"def f{n}(x):\n    if x:\n        return {n}\n    return 0\n\n" for n in range(8))
+    (origin / "old.py").write_text(body, encoding="utf-8", newline="\n")
+    (origin / "same.py").write_text(body.replace("f", "g"), encoding="utf-8", newline="\n")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-qm", "one")
+    _git(origin, "mv", "old.py", "new.py")
+    _git(origin, "mv", "same.py", "moved.py")
+    (origin / "new.py").write_text(body + "z = 1\n", encoding="utf-8", newline="\n")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-qm", "two")
+    answers, blamed = {}, {}
+    for kind, more in (("whole", []), ("partial", ["--filter=blob:none"])):
+        root, store = tmp_path / kind, str(tmp_path / f"s-{kind}")
+        _git(tmp_path, "clone", "-q", *more, "--no-local", origin.as_uri(), kind)
+        repo = index_folder(str(root), use_ai_summaries=False, storage_path=store)["repo"]
+        answers[kind] = {
+            "hotspots": get_hotspots(repo, storage_path=store),
+            "churn": get_churn_rate(repo, "new.py", storage_path=store),
+            "moved": get_churn_rate(repo, "moved.py", storage_path=store),
+            "delivery": get_delivery_metrics(repo, storage_path=store),
+            "winnow": winnow_symbols(repo, [{"axis": "churn", "op": ">=", "value": 1}], storage_path=store),
+            "changed": get_changed_symbols(repo, since_sha="HEAD~1", storage_path=store),
+        }
+        blame = GitBlameProvider()
+        blame.load(root)
+        blamed[kind] = set(blame._blame)
+    for tool, got in answers["partial"].items():
+        assert "error" not in got, (tool, got)
+        assert "partial clone" in got["history_note"], tool
+        assert "history_note" not in answers["whole"][tool], tool
+    assert blamed["whole"] and blamed["whole"] <= blamed["partial"]
+    assert answers["whole"]["churn"]["commits"] == 2
+    assert answers["partial"]["moved"]["commits"] == answers["whole"]["moved"]["commits"] == 2
+    # The command the note names brings everything back, and the note goes.
+    _git(root, "fetch", "-q", "--refetch", "--no-filter")
+    module._shortened.clear()
+    filled = get_churn_rate(repo, "new.py", storage_path=store)
+    assert filled["commits"] == 2 and "history_note" not in filled
+
+
+def test_a_whole_clone_is_asked_as_before(tmp_path):
+    assert not [a for a in git_read(_repo(tmp_path / "r"), "log", "--follow", "--", "b.py") if "find-renames" in a]

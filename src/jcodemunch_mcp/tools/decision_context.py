@@ -26,6 +26,7 @@ import logging
 from collections import Counter
 from typing import Iterable, Optional
 
+from ..git_read import renames_note
 from .get_symbol_provenance import _run_git, _classify_commit, _extract_intent
 
 logger = logging.getLogger(__name__)
@@ -64,8 +65,6 @@ def _decisions_for_file(
         rel_file,
     ]
     rc, out, _ = _run_git(log_args, cwd=cwd, timeout=20)
-    if rc > 0:  # `--follow` compares old file versions, which a partial clone lacks
-        rc, out, _ = _run_git([a for a in log_args if a != "--follow"], cwd=cwd, timeout=20)
     if rc != 0 or not out:
         return []
 
@@ -212,4 +211,5 @@ def resolve_decision_context(
         "summary": _summary(decisions, by_category, volatility, window_days, len(examined)),
         "decisions": decisions,
         "note": "Surfaced read-only from the commit record; nothing is persisted.",
+        **renames_note(cwd),
     }

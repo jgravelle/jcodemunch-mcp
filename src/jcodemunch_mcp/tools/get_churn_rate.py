@@ -27,14 +27,14 @@ from ._git_history import (
     history_coverage_is_complete,
     history_query_succeeded,
 )
-from ..git_read import git_read
+from ..git_read import git_env, git_read, renames_note
 from ..path_names import join_local
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 15) -> tuple[int, str, str]:
     try:
         r = subprocess.run(
-            git_read(cwd, *args),
+            git_read(cwd, *args), env=git_env(),
             cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -223,4 +223,4 @@ def get_churn_rate(
     attach_history_coverage(result, coverage)
     if not history_coverage_is_complete(coverage):
         result["_meta"]["confidence_level"] = "low"
-    return result
+    return {**result, **renames_note(cwd)}

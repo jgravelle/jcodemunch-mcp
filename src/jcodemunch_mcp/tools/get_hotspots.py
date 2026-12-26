@@ -32,13 +32,13 @@ from ._git_history import (
     history_coverage_is_complete,
     history_query_succeeded,
 )
-from ..git_read import git_read
+from ..git_read import git_env, git_read, renames_note
 
 
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, bytes, str]:
     try:
         r = subprocess.run(
-            git_read(cwd, *args),
+            git_read(cwd, *args), env=git_env(),
             cwd=cwd, capture_output=True,
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -209,6 +209,7 @@ def get_hotspots(
     }
     if coverage is not None:
         attach_history_coverage(result, coverage)
+        result.update(renames_note(index.source_root))
     if note:
         result["note"] = note
     return result

@@ -33,7 +33,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Optional
-from ..git_read import git_read
+from ..git_read import GitNotStarted, git_env, git_folder, git_read, names_no_program
 from ..path_names import join_local
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,10 @@ logger = logging.getLogger(__name__)
 _TREE_CACHE_TTL_S = 2.0
 _tree_cache: dict[str, tuple[Optional[tuple[str, tuple]], float]] = {}
 
+#: How long one reading may take, however many submodules there are.
+_TREE_SECONDS = 10.0
+#: Stands among the changed paths for what could not be read. No file has this name.
+_UNREAD = "/"
 
 _prefix_cache: dict[str, str] = {}
 #: A project's submodules, with the size and time of the Git file that lists them.
@@ -116,7 +120,7 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
         if lead is None:
             # Fixed for a given root, so read once per process, not per TTL.
             prefix = subprocess.run(
-                git_read(source_root, "rev-parse", "--show-prefix"),
+                git_read(source_root, "rev-parse", "--show-prefix"), env=git_env(),
                 cwd=source_root,
                 capture_output=True,
                 timeout=10,
@@ -126,87 +130,157 @@ def _working_tree_reading(source_root: Optional[str]) -> Optional[tuple[str, tup
             if prefix.returncode == 0:
                 lead = prefix.stdout.decode("utf-8", errors="replace").strip()
                 _prefix_cache[source_root] = lead
-        said = _status_of(source_root)
-        if said is not None and lead is not None:
-            paths = _parse_porcelain(said)
-            if lead:
-                paths = tuple(p[len(lead):] if p.startswith(lead) else p for p in paths)
-            digest = hashlib.sha256(said)
-            for folder in _submodules(source_root):
-                at = join_local(source_root, folder)
-                inside = _status_of(str(at)) if at else None
-                if inside is None:  # not to be asked: say so, not "clean"
-                    paths += (folder,)
-                    continue
-                digest.update(inside)
-                paths += tuple(f"{folder}/{p}" for p in _parse_porcelain(inside))
-            reading = (digest.hexdigest()[:16], paths)
+        if lead is not None:
+            reading = _read_tree(source_root, lead)
     except (OSError, subprocess.SubprocessError):
         logger.debug("Working-tree probe failed for %s", source_root, exc_info=True)
-    _tree_cache[source_root] = (reading, now)
+    # Stamped when it is done: one that took longer than the cache holds was read twice.
+    _tree_cache[source_root] = (reading, time.monotonic())
     return reading
 
 
-def _status_of(folder: str) -> Optional[bytes]:
-    """What `git status` prints for *folder*, or None when it cannot be asked."""
+def _read_tree(source_root: str, lead: str) -> tuple[str, tuple]:
+    """The reading of a tree Git does know, `_UNREAD` among its paths where it could not all be read."""
+    until = time.monotonic() + _TREE_SECONDS
+    folders, all_read = _submodules(source_root, until)
+    # Git may look into them itself when none of them names a program: one command, as for one folder.
+    itself = all_read and all(names_no_program(str(join_local(source_root, f))) for f in folders)
+    try:
+        said = _status_of(source_root, _TREE_SECONDS, into_submodules=itself)
+    except GitNotStarted:
+        logger.debug("git status was not asked under %s", source_root, exc_info=True)
+        said = None
+    if said is None:
+        return "unread", (_UNREAD,)
+    paths = _parse_porcelain(said)
+    if lead:
+        paths = tuple(p[len(lead):] if p.startswith(lead) else p for p in paths)
+    digest = hashlib.sha256(said)
+    for folder in () if itself else folders:
+        inside, left = None, until - time.monotonic()
+        if left > 0:
+            try:
+                inside = _status_of(str(join_local(source_root, folder)), left)
+            except (OSError, subprocess.SubprocessError):
+                logger.debug("git status did not answer in %s", folder, exc_info=True)
+        if inside is None:
+            all_read = False
+            continue
+        digest.update(inside)
+        paths += tuple(f"{folder}/{p}" for p in _parse_porcelain(inside))
+    return digest.hexdigest()[:16], paths if all_read else paths + (_UNREAD,)
+
+
+def _status_of(folder: str, seconds: float, into_submodules: bool = False) -> Optional[bytes]:
+    """What `git status` prints for *folder*, or None when it fails."""
     out = subprocess.run(
-        git_read(folder, "status", "--porcelain", "-z", "--untracked-files=normal", "--", "."),
+        git_read(
+            folder, "status", "--porcelain", "-z", "--untracked-files=normal", "--", ".",
+            into_submodules=into_submodules,
+        ),
+        env=git_env(),
         cwd=folder,
         capture_output=True,
-        timeout=10,
+        timeout=seconds,
         check=False,
         stdin=subprocess.DEVNULL,
     )
     return out.stdout if out.returncode == 0 else None
 
 
-def _submodules(source_root: str, depth: int = 0) -> list[str]:
+def _submodules(source_root: str, until: float) -> tuple[list[str], bool]:
     """The submodules under *source_root* that are filled in, and theirs, relative to it.
 
-    `git status` is told not to look into them (`git_read`), so each is asked by itself.
+    And whether that is all of them: False when one list could not be read by *until*.
     """
     found: list[str] = []
-    for name in _listed_submodules(source_root):
-        at = join_local(source_root, name)
-        if at is None or not os.path.lexists(os.path.join(at, ".git")):
+    all_read, seen, to_ask = True, set(), [""]
+    while to_ask:
+        folder = to_ask.pop()
+        try:
+            at = join_local(source_root, folder) if folder else source_root
+            names = _listed_submodules(str(at), until - time.monotonic())
+        except (OSError, subprocess.SubprocessError):
+            logger.debug("The submodules of %s could not be listed", folder or source_root, exc_info=True)
+            names = None
+        if names is None:
+            all_read = False
             continue
-        found.append(name)
-        if depth < 5:
-            found += [f"{name}/{inner}" for inner in _submodules(str(at), depth + 1)]
-    return found
+        for name in names:
+            inner = f"{folder}/{name}" if folder else name
+            path = join_local(source_root, inner)
+            if path is None:  # it leads to another computer
+                all_read = False
+                continue
+            try:
+                mark = os.lstat(os.path.join(path, ".git"))
+            except (OSError, ValueError):
+                continue  # not filled in
+            if (mark.st_dev, mark.st_ino) in seen:
+                continue
+            seen.add((mark.st_dev, mark.st_ino))
+            try:
+                git_dir = git_folder(str(path))
+            except GitNotStarted:
+                all_read = False
+                continue
+            if git_dir is not None and not os.path.exists(git_dir):
+                continue  # its repository is gone, and Git passes over it too
+            found.append(inner)
+            to_ask.append(inner)
+    return found, all_read
 
 
-def _listed_submodules(source_root: str) -> list[str]:
-    """The submodules Git lists under *source_root*, asked again only when that list is written."""
-    from .freshness import _resolve_git_dir
-
-    git_dir = _resolve_git_dir(Path(source_root))
+def _listed_submodules(folder: str, seconds: float) -> Optional[list[str]]:
+    """The submodules Git lists in *folder*, asked again only when that list is written. None: not known."""
+    try:
+        git_dir = git_folder(folder)
+    except GitNotStarted:  # the user's own project can be kept so, and Git goes there itself
+        git_dir = None
     written: Optional[tuple] = None
     if git_dir is not None:
         try:
-            stat = (git_dir / "index").stat()
+            stat = os.stat(os.path.join(git_dir, "index"))
             written = (stat.st_mtime_ns, stat.st_size)
         except OSError:
-            logger.debug("No Git index to read under %s", source_root, exc_info=True)
-    known = _submodule_cache.get(source_root)
+            logger.debug("No Git index to read under %s", folder, exc_info=True)
+    known = _submodule_cache.get(folder)
     if known is not None and written is not None and known[0] == written:
         return known[1]
-    out = subprocess.run(
-        git_read(source_root, "ls-files", "--stage", "-z", "--", "."),
-        cwd=source_root,
-        capture_output=True,
-        timeout=10,
-        check=False,
-        stdin=subprocess.DEVNULL,
-    )
-    names = [
-        os.fsdecode(entry.partition(b"\t")[2])
-        for entry in (out.stdout.split(b"\0") if b"160000 " in out.stdout else ())
-        if entry.startswith(b"160000 ")
-    ]
-    if written is not None and out.returncode == 0:
-        _submodule_cache[source_root] = (written, names)
+    names: list[str] = []
+    if written is None or git_dir is None or _may_list_a_submodule(os.path.join(git_dir, "index")):
+        if seconds <= 0:
+            return None
+        out = subprocess.run(
+            git_read(folder, "ls-files", "--stage", "-z", "--", "."),
+            env=git_env(),
+            cwd=folder,
+            capture_output=True,
+            timeout=seconds,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+        if out.returncode != 0:
+            return None
+        names = [
+            entry.partition(b"\t")[2].decode("utf-8", errors="surrogateescape")
+            for entry in (out.stdout.split(b"\0") if b"160000 " in out.stdout else ())
+            if entry.startswith(b"160000 ")
+        ]
+    if written is not None:
+        _submodule_cache[folder] = (written, names)
     return names
+
+
+def _may_list_a_submodule(git_index: str) -> bool:
+    """False only when that file surely lists none, so that Git is not started to say so.
+
+    A submodule's entry holds its mode, 0160000, as four bytes in every version of
+    the file. A file with a `link` part keeps entries in a second one.
+    """
+    with open(git_index, "rb") as file:
+        data = file.read()
+    return b"\0\0\xe0\0" in data or b"link" in data
 
 
 def working_tree_fingerprint(source_root: Optional[str]) -> Optional[str]:
@@ -324,10 +398,14 @@ def working_tree_state(
         clean                nothing uncommitted anywhere
         dirty_outside_scope  uncommitted work exists, none of it in this scope
         dirty_in_scope       uncommitted work exists inside this scope
-        unknown              the tree could not be read
+        unknown              the tree could not be read, or not all of it
         not_applicable       the subject has no revision control at all
 
-    Only `dirty_in_scope` can block, and only when at least one of those files
+    `unknown` blocks where Git knows the tree and could not say all of it: what
+    is missing may be the answer. Where Git knows no tree, nothing was ever
+    knowable, and it does not block.
+
+    `dirty_in_scope` blocks only when at least one of those files
     is ALSO missing from the index or older in it than on disk. A watcher that
     has already re-indexed the edit leaves the corpus current, and refusing
     there would fire on every developer with unsaved work in a repo whose index
@@ -340,6 +418,8 @@ def working_tree_state(
     if reading is None:
         return {"state": "unknown", "blocks": False}
     _fp, dirty = reading
+    if _UNREAD in dirty:
+        return {"state": "unknown", "blocks": True, "reason": "git could not read all of this project's changes"}
     if not dirty:
         return {"state": "clean", "blocks": False}
     in_scope = [p for p in dirty if _in_scope(p, scope)]

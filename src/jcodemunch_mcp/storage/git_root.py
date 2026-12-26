@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ..checkout_boundary import separate_checkout_between
-from ..git_read import git_read
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -307,7 +307,7 @@ def _read_origin_url(git_root: Path) -> Optional[str]:
             text=True, encoding="utf-8", errors="replace",
             timeout=5,
             stdin=subprocess.DEVNULL,
-            env=env,
+            env=git_env(env),
         )
     except (OSError, subprocess.SubprocessError):
         logger.debug("git config probe failed for %s", git_root, exc_info=True)

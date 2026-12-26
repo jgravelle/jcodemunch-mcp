@@ -35,7 +35,7 @@ from ._git_history import history_coverage, history_coverage_is_complete
 from ._git_log_paths import GIT_LOG_PATH_FORMAT, parse_changed_path_commits
 from ._utils import resolve_repo
 from .get_dependency_graph import _build_adjacency
-from ..git_read import git_read
+from ..git_read import git_env, git_read, renames_note
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +138,7 @@ def _temporal_edges(
     try:
         # Signature diagnostics are unrelated stdout, not pathname records.
         r = subprocess.run(
-            git_read(source_root, "log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT),
+            git_read(source_root, "log", "--no-show-signature", f"--since={days} days ago", "--relative", "--name-only", "-z", GIT_LOG_PATH_FORMAT), env=git_env(),
             cwd=source_root, capture_output=True,
             timeout=60, stdin=subprocess.DEVNULL,
         )
@@ -517,7 +517,7 @@ def get_tectonic_map(
     if index.source_root:
         try:
             r = subprocess.run(
-                git_read(index.source_root, "rev-parse", "--git-dir"),
+                git_read(index.source_root, "rev-parse", "--git-dir"), env=git_env(),
                 cwd=index.source_root, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=5, stdin=subprocess.DEVNULL,
             )
@@ -645,6 +645,7 @@ def get_tectonic_map(
         "evidence_filtering": evidence_filtering,
         **({"signals_withheld": signals_withheld} if signals_withheld else {}),
         "drifter_summary": drifter_summary[:30],  # cap for readability
+        **(renames_note(index.source_root) if "temporal" in signals_used else {}),
         "_meta": {
             "timing_ms": round(elapsed, 1),
             "methodology": "tectonic_louvain",

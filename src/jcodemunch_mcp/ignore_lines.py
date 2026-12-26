@@ -20,7 +20,7 @@ from typing import Any, Iterable
 
 import pathspec
 
-from .bounded_regex import _op, _parser
+from .bounded_regex import _op, _parser  # type: ignore[attr-defined]
 
 logger = logging.getLogger(__name__)
 

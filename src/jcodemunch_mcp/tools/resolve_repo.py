@@ -14,7 +14,7 @@ from ..checkout_boundary import dotgit_kind as _dotgit_kind  # noqa: F401  (re-e
 from ..checkout_boundary import separate_checkout_between as _independent_repo_between
 from ..storage import IndexStore
 from ..storage.git_root import resolve_index_identity
-from ..git_read import git_read
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ def _git_toplevel(path: Path) -> Optional[Path]:
             cwd=str(path),
             timeout=5,
             stdin=subprocess.DEVNULL,
-            env=env,
+            env=git_env(env),
         )
         if result.returncode == 0:
             return Path(result.stdout.strip())

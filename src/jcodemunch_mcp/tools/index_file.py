@@ -30,7 +30,7 @@ from .index_folder import (
     trust_of,
 )
 from .resolve_repo import _independent_repo_between
-from ..git_read import git_read
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,7 @@ def _paths_changed_between(source_root: Path, old_head: str, new_head: str) -> O
     """
     try:
         result = subprocess.run(
-            git_read(str(source_root), "diff", "--name-only", "--no-renames", "-z", "--relative", old_head, new_head),
+            git_read(str(source_root), "diff", "--name-only", "--no-renames", "-z", "--relative", old_head, new_head), env=git_env(),
             cwd=str(source_root),
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=15, stdin=subprocess.DEVNULL,

@@ -40,7 +40,7 @@ from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
 from typing import Optional
-from .git_read import git_read
+from .git_read import git_env, git_read
 from .path_names import leaves_its_folder
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def _git(source_root: str, deadline: float, *args: str) -> Optional[bytes]:
         raise _BudgetExpired(args[0])
     try:
         out = subprocess.run(
-            git_read(source_root, *args),
+            git_read(source_root, *args), env=git_env(),
             cwd=source_root,
             capture_output=True,
             timeout=left,

@@ -28,7 +28,7 @@ from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 from ..storage.generation import connect_readonly
 from ._utils import resolve_repo
-from ..git_read import git_read, why_not_read
+from ..git_read import git_env, git_read, renames_note, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 def _run_git(args: list[str], cwd: str, timeout: int = 30) -> tuple[int, str, str]:
     try:
         r = subprocess.run(
-            git_read(cwd, *args),
+            git_read(cwd, *args), env=git_env(),
             cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, stdin=subprocess.DEVNULL,
         )
@@ -478,6 +478,8 @@ def get_symbol_provenance(
     if not_read:
         # In the body: which commits touched the symbol was not established.
         response["history_note"] = not_read
+    else:
+        response.update(renames_note(cwd))
     if stack_freq is not None:
         response["stack_frequency"] = stack_freq
 
