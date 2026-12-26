@@ -144,6 +144,20 @@ def test_a_submodule_with_such_settings_is_asked_safely(tmp_path):
     assert _started(log), "a plain `git status` starts what the submodule names"
 
 
+def test_a_submodule_added_later_is_seen(tmp_path, monkeypatch):
+    """The list of submodules is kept, and read again when Git writes it."""
+    from jcodemunch_mcp.retrieval import subject_state
+
+    inner, outer = _repo(tmp_path / "inner"), _repo(tmp_path / "outer")
+    subject_state._clear_tree_cache()
+    assert subject_state._submodules(str(outer)) == []
+    real, asked = subject_state.git_read, []
+    monkeypatch.setattr(subject_state, "git_read", lambda *a: asked.append(a) or real(*a))
+    assert subject_state._submodules(str(outer)) == [] and not asked, "nothing changed, so Git is not asked"
+    _git(outer, "submodule", "--quiet", "add", str(inner), "sub")
+    assert subject_state._submodules(str(outer)) == ["sub"] and asked
+
+
 def test_what_the_user_set_for_every_project_stays(tmp_path, monkeypatch):
     root = _repo(tmp_path / "r")
     own = tmp_path / "gitconfig"

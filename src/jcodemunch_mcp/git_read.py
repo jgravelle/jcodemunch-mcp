@@ -27,7 +27,7 @@ _PROGRAMS = r"^(filter\..*\.(clean|smudge|process|required)|core\.fsmonitor)$"
 
 _NOT_IN_CLONE = (
     "This clone was made without the old versions of files (a partial clone), and jCodeMunch does not let Git "
-    "download them. `git fetch --refetch --no-filter` in the project brings them in."
+    "download them. `git fetch --refetch --no-filter` in the project brings them in (Git 2.36 or later)."
 )
 
 
@@ -36,7 +36,11 @@ def git_read(cwd, *args: str) -> list[str]:
     git, at = resolve_program("git"), 2 if args[0] == "-C" else 0
     command, off = args[at], list(_ALWAYS)
     if command in ("status", "diff", "ls-files"):  # they compare files on disk
-        off += ["-c", f"core.hooksPath={os.devnull}", *_project_programs_off(git, cwd)]
+        off += ["-c", f"core.hooksPath={os.devnull}"]
+        if command == "ls-files" and "--others" not in args:
+            off += ["-c", "core.fsmonitor=false"]  # it reads only the list Git keeps
+        else:
+            off += _project_programs_off(git, cwd)
     plain = ["--no-ext-diff", "--no-textconv", "--submodule=short"] if command in ("diff", "show", "log") else []
     if command in ("status", "diff"):
         # Git would look into each submodule with that submodule's own settings,

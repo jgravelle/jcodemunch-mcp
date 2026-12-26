@@ -46,12 +46,15 @@ _tree_cache: dict[str, tuple[Optional[tuple[str, tuple]], float]] = {}
 
 
 _prefix_cache: dict[str, str] = {}
+#: A project's submodules, with the size and time of the Git file that lists them.
+_submodule_cache: dict[str, tuple[tuple, list[str]]] = {}
 
 
 def _clear_tree_cache() -> None:
     """Test hook: drop cached working-tree readings."""
     _tree_cache.clear()
     _prefix_cache.clear()
+    _submodule_cache.clear()
 
 
 def _parse_porcelain(raw: bytes) -> tuple:
@@ -162,6 +165,32 @@ def _submodules(source_root: str, depth: int = 0) -> list[str]:
 
     `git status` is told not to look into them (`git_read`), so each is asked by itself.
     """
+    found: list[str] = []
+    for name in _listed_submodules(source_root):
+        at = join_local(source_root, name)
+        if at is None or not os.path.lexists(os.path.join(at, ".git")):
+            continue
+        found.append(name)
+        if depth < 5:
+            found += [f"{name}/{inner}" for inner in _submodules(str(at), depth + 1)]
+    return found
+
+
+def _listed_submodules(source_root: str) -> list[str]:
+    """The submodules Git lists under *source_root*, asked again only when that list is written."""
+    from .freshness import _resolve_git_dir
+
+    git_dir = _resolve_git_dir(Path(source_root))
+    written: Optional[tuple] = None
+    if git_dir is not None:
+        try:
+            stat = (git_dir / "index").stat()
+            written = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            logger.debug("No Git index to read under %s", source_root, exc_info=True)
+    known = _submodule_cache.get(source_root)
+    if known is not None and written is not None and known[0] == written:
+        return known[1]
     out = subprocess.run(
         git_read(source_root, "ls-files", "--stage", "-z", "--", "."),
         cwd=source_root,
@@ -170,18 +199,14 @@ def _submodules(source_root: str, depth: int = 0) -> list[str]:
         check=False,
         stdin=subprocess.DEVNULL,
     )
-    found: list[str] = []
-    for entry in out.stdout.split(b"\0") if b"160000 " in out.stdout else ():
-        if not entry.startswith(b"160000 "):
-            continue
-        name = os.fsdecode(entry.partition(b"\t")[2])
-        at = join_local(source_root, name)
-        if at is None or not os.path.lexists(os.path.join(at, ".git")):
-            continue
-        found.append(name)
-        if depth < 5:
-            found += [f"{name}/{inner}" for inner in _submodules(str(at), depth + 1)]
-    return found
+    names = [
+        os.fsdecode(entry.partition(b"\t")[2])
+        for entry in (out.stdout.split(b"\0") if b"160000 " in out.stdout else ())
+        if entry.startswith(b"160000 ")
+    ]
+    if written is not None and out.returncode == 0:
+        _submodule_cache[source_root] = (written, names)
+    return names
 
 
 def working_tree_fingerprint(source_root: Optional[str]) -> Optional[str]:
