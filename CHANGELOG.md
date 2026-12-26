@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.566] - 2026-12-26 - a web page can no longer use an HTTP server that has no token, and a slow search pattern stops at its time limit
+
 ### Security - a web page can no longer use an HTTP server that has no token
 
 **This concerns you only if you run `jcodemunch-mcp serve` over HTTP (`streamable-http` or `sse`) without `JCODEMUNCH_HTTP_TOKEN`.** The default stdio setup opens no port, and a server with a token already refused these requests.
