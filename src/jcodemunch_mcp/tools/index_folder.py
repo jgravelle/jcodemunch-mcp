@@ -18,6 +18,7 @@ import pathspec
 logger = logging.getLogger(__name__)
 
 from .. import config as _config
+from .. import ignore_lines
 from ..path_names import join_local, leaves_its_folder, on_another_host
 from ..parser import cached_parse_file as parse_file, LANGUAGE_EXTENSIONS, get_language_for_path
 from ..parser import grammar_pack
@@ -70,7 +71,7 @@ from ..storage.index_store import (
 )
 from ..reindex_state import WatcherChange
 from ..path_map import parse_path_map, remap
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
 
 SKIP_FILES_REGEX = re.compile("(" + "|".join(re.escape(p) for p in SKIP_FILES) + ")$")
 
@@ -843,7 +844,7 @@ def _load_gitignore(folder_path: Path) -> Optional[pathspec.PathSpec]:
     if gitignore_path.is_file():
         try:
             content = gitignore_path.read_text(encoding="utf-8", errors="replace")
-            return pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+            return ignore_lines.from_lines(content.splitlines())
         except Exception:
             pass
     return None
@@ -868,7 +869,7 @@ def _load_all_gitignores(root: Path) -> dict[Path, pathspec.PathSpec]:
             gitignore_path = Path(dirpath) / ".gitignore"
             try:
                 content = gitignore_path.read_text(encoding="utf-8", errors="replace")
-                spec = pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+                spec = ignore_lines.from_lines(content.splitlines())
                 specs[gitignore_path.parent.resolve()] = spec
             except Exception:
                 pass
@@ -1173,7 +1174,7 @@ def _walk_filter_config(
     extra_spec = None
     if effective_extra:
         try:
-            extra_spec = pathspec.PathSpec.from_lines("gitignore", effective_extra)
+            extra_spec = ignore_lines.from_lines(effective_extra)
         except Exception:
             logger.debug("Invalid extra_ignore_patterns for %s", repo, exc_info=True)
     return _build_index_filters(
@@ -1199,7 +1200,7 @@ def git_tracked_paths(root: Path, timeout: float = 20.0) -> Optional[list]:
 
     try:
         proc = subprocess.run(
-            [resolve_program("git"), "-C", str(root), "ls-files", "-z"],
+            git_read(str(root), "-C", str(root), "ls-files", "-z"), env=git_env(),
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=timeout,
@@ -1347,7 +1348,7 @@ def _load_dir_gitignore(dirpath: str, filenames, specs: list) -> None:
         return
     try:
         content = (Path(dirpath) / ".gitignore").read_text(encoding="utf-8", errors="replace")
-        spec = pathspec.PathSpec.from_lines("gitignore", content.splitlines())
+        spec = ignore_lines.from_lines(content.splitlines())
         specs.append((_dir_prefix(str(Path(dirpath).resolve())), spec))
     except Exception:
         logger.debug("unreadable .gitignore in %s", dirpath, exc_info=True)
@@ -2417,8 +2418,7 @@ def _root_profile_spec(
     if not profile_patterns:
         return None
     try:
-        return pathspec.PathSpec.from_lines(
-            "gitignore",
+        return ignore_lines.from_lines(
             get_extra_ignore_patterns(
                 extra_ignore_patterns,
                 repo=str(walk_root),
@@ -3348,9 +3348,7 @@ def index_folder(
             _fast_extra_spec = None
             if _fast_effective_extra:
                 try:
-                    _fast_extra_spec = pathspec.PathSpec.from_lines(
-                        "gitignore", _fast_effective_extra
-                    )
+                    _fast_extra_spec = ignore_lines.from_lines(_fast_effective_extra)
                 except Exception:
                     _fast_extra_spec = None
 
@@ -5103,9 +5101,11 @@ def index_folder(
                         len(_folder_existing_summaries) if _folder_existing_summaries else 0,
                     )
 
-            # summarizer_body_chars sends the text just written to the content cache.
+            # summarizer_body_chars sends the text just parsed.
             def _cached_source(rel: str) -> Optional[str]:
-                return store.read_cached_source(owner, repo_name, rel)
+                return store.text_as_indexed(
+                    owner, repo_name, rel, file_hashes.get(rel), str(folder_path)
+                )
 
             # (L-323) Stored summaries for the files this run re-summarizes, so
             # a provider that cannot answer leaves them in place.

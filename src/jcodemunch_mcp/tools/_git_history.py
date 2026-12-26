@@ -36,7 +36,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read, why_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ def _git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str]:
     """Run git, returning (returncode, stdout). Never raises."""
     try:
         r = subprocess.run(
-            [resolve_program("git")] + args, cwd=cwd, capture_output=True, text=True,
+            git_read(cwd, *args), env=git_env(), cwd=cwd, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=timeout,
             stdin=subprocess.DEVNULL,
         )
@@ -68,11 +68,12 @@ def _git(args: list[str], cwd: str, timeout: int = 10) -> tuple[int, str]:
 class GitHistoryQueryError(RuntimeError):
     """A required history query failed rather than measuring an empty history."""
 
-    def __init__(self, returncode: int, stderr: str = ""):
+    def __init__(self, returncode: int, stderr: str = "", why: str = ""):
         self.returncode = returncode
         message = f"Git history unavailable: git log exited {returncode}."
         if stderr.strip():
             message += f" {stderr.strip()[:500]}"
+        message = f"{message} {why}".rstrip()
         super().__init__(message)
 
     def to_result(self) -> dict:
@@ -98,7 +99,7 @@ def history_query_succeeded(cwd: str, returncode: int, stderr: str = "") -> bool
         "churn unavailable: git log exited %s in %s: %s",
         returncode, cwd, stderr.strip()[:500],
     )
-    raise GitHistoryQueryError(returncode, stderr)
+    raise GitHistoryQueryError(returncode, stderr, why_not_read(cwd))
 
 
 def _parent_hiding_cuts(cwd: str, commits: list[str]) -> Optional[set[str]]:
@@ -107,7 +108,7 @@ def _parent_hiding_cuts(cwd: str, commits: list[str]) -> Optional[set[str]]:
         return set()
     try:
         result = subprocess.run(
-            [resolve_program("git"), "cat-file", "--batch"], cwd=cwd,
+            git_read(cwd, "cat-file", "--batch"), env=git_env(), cwd=cwd,
             input=("\n".join(commits) + "\n").encode("ascii"),
             capture_output=True, timeout=20,
         )

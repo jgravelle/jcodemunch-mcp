@@ -3059,17 +3059,14 @@ def generate_template() -> str:
   //   Controls what jcodemunch persists to ~/.code-index/<repo>/ on disk.
   //     full          - Default. Symbol table + cached file bodies + outlines.
   //                     Required for get_symbol_source and get_file_content.
-  //     metadata_only - Symbol table + outlines only. File bodies are extracted
-  //                     in memory during indexing and discarded; no bodies/
-  //                     directory is written. get_symbol_source and
-  //                     get_file_content return a "metadata_only_mode" error
-  //                     when invoked. All other tools (search_symbols,
-  //                     find_references, get_file_outline, etc.) work
-  //                     normally because they don't need bodies.
-  //   Set metadata_only when policy disallows a second on-disk copy of source
-  //   (managed-endpoint deployments where ~/.code-index/ would otherwise be
-  //   covered by Time Machine / iCloud / OneDrive sync that the canonical
-  //   clone is excluded from).
+  //     metadata_only - Meant to keep the symbol table and outlines without the
+  //                     file bodies. NOT the case today: a full index_folder
+  //                     run writes the text of every file all the same. Only
+  //                     later partial runs leave it out, so a changed file's
+  //                     copy goes out of date and get_symbol_source and
+  //                     get_file_content can answer from old text or with
+  //                     "metadata_only_mode".
+  //   Do not rely on it where policy forbids a second on-disk copy of source.
 
   // === Privacy & Telemetry ===
   // "redact_source_root": false,

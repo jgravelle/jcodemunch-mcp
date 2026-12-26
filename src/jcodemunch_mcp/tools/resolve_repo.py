@@ -14,7 +14,7 @@ from ..checkout_boundary import dotgit_kind as _dotgit_kind  # noqa: F401  (re-e
 from ..checkout_boundary import separate_checkout_between as _independent_repo_between
 from ..storage import IndexStore
 from ..storage.git_root import resolve_index_identity
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -156,13 +156,13 @@ def _git_toplevel(path: Path) -> Optional[Path]:
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
         result = subprocess.run(
-            [resolve_program("git"), "rev-parse", "--show-toplevel"],
+            git_read(str(path), "rev-parse", "--show-toplevel"),
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             cwd=str(path),
             timeout=5,
             stdin=subprocess.DEVNULL,
-            env=env,
+            env=git_env(env),
         )
         if result.returncode == 0:
             return Path(result.stdout.strip())

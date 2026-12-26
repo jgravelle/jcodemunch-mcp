@@ -50,7 +50,7 @@ def _no_git_subprocess(monkeypatch):
 
     def tracking(*args, **kwargs):
         cmd = args[0] if args else kwargs.get("args")
-        if isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "git":
+        if isinstance(cmd, (list, tuple)) and cmd and Path(cmd[0]).stem.lower() == "git":
             calls.append(list(cmd))
         return real(*args, **kwargs)
 

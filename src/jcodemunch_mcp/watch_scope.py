@@ -38,7 +38,7 @@ from typing import Optional
 
 from . import config as _config
 from .storage.generation import connect_readonly
-from .exe_path import resolve_program
+from .git_read import git_env, git_read
 from .path_names import leaves_its_folder
 
 logger = logging.getLogger(__name__)
@@ -120,7 +120,7 @@ def commit_time_ns(folder: str, git_head: str) -> Optional[int]:
     value: Optional[int] = None
     try:
         out = subprocess.run(
-            [resolve_program("git"), "-C", folder, "show", "-s", "--format=%ct", git_head],
+            git_read(folder, "-C", folder, "show", "-s", "--format=%ct", git_head), env=git_env(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

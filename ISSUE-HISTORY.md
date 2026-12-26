@@ -4087,3 +4087,15 @@ The 1.108.563 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.564 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.564):** **index_repo says which files it could not download, and nothing is called safe without them** (L-493): a failed download is counted, named and asked for again, and the six safety checks certify nothing until it is there. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-26, release 1.108.568)
+
+The 1.108.565 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.565):** **private keys are masked whole, and a project's text no longer sends Windows to another computer** (L-499, L-500): one place masks every reply and all text sent out; join a name from a project, a GitHub tree or an index only with `path_names.join_local`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-26, release 1.108.569)
+
+The 1.108.566 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.566):** **a web page can no longer use an HTTP server that has no token, and a slow search pattern stops at its time limit**: `http_guard.py` judges a request to a server with no token by its Host and Origin, and a caller's pattern runs only through `bounded_regex.py`. Full text: `CHANGELOG.md`.

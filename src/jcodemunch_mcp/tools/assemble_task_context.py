@@ -25,6 +25,7 @@ import time
 from typing import Optional
 
 from ..storage import IndexStore, record_savings, estimate_savings, cost_avoided
+from ..git_read import is_not_read
 from ._utils import symbol_span_bytes
 from ._utils import index_status_to_tool_error, resolve_repo
 from .get_context_bundle import _count_tokens
@@ -348,6 +349,11 @@ def assemble_task_context(
         if int(limits.get("clusters_omitted_by_token_budget") or 0) > 0:
             _mark_cut(stage)
 
+    def _note_unread(stage: str, tool: str, out: object) -> None:
+        # A history that is not in the clone is not "nothing changed".
+        if isinstance(out, dict) and is_not_read(out.get("error")):
+            _add_entry(stage, tool, {"unavailable": out["error"]})
+
     # Helpers to invoke each stage. Each stage handles its own errors and
     # contributes 0..N entries.
 
@@ -373,6 +379,8 @@ def assemble_task_context(
                 _add_entry("hotspots", "get_hotspots", {
                     "hotspots": out.get("hotspots", [])[:5],
                 })
+            else:
+                _note_unread("hotspots", "get_hotspots", out)
         except Exception as exc:  # noqa: BLE001
             logger.debug("assemble_task_context: get_hotspots skipped: %s", exc, exc_info=True)
 
@@ -624,10 +632,12 @@ def assemble_task_context(
                     "signal_breakdown": _capped_signal_breakdown(out.get("signal_breakdown") or {}),
                     "recommendations": (out.get("recommendations", []) or [])[:3],
                 }
-                for key in ("unmeasurable_axes", "risk_score_is_lower_bound"):
+                for key in ("unmeasurable_axes", "risk_score_is_lower_bound", "unreadable_note"):
                     if key in out:
                         payload[key] = out[key]
                 _add_entry("risk", "get_pr_risk_profile", payload)
+            else:
+                _note_unread("risk", "get_pr_risk_profile", out)
         except Exception as exc:  # noqa: BLE001
             logger.debug("assemble_task_context: pr_risk_profile skipped: %s", exc, exc_info=True)
 
@@ -704,10 +714,12 @@ def assemble_task_context(
                     for key in ("added_symbols", "removed_symbols", "changed_symbols")
                 }
                 for key in ("added_count", "removed_count", "changed_count",
-                            "symbol_diff_complete"):
+                            "symbol_diff_complete", "unreadable_note", "history_note"):
                     if key in out:
                         payload[key] = out[key]
                 _add_entry("changed", "get_changed_symbols", payload)
+            else:
+                _note_unread("changed", "get_changed_symbols", out)
         except Exception as exc:  # noqa: BLE001
             logger.debug("assemble_task_context: changed_symbols skipped: %s", exc, exc_info=True)
 

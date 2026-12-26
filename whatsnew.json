@@ -1,6 +1,18 @@
 {
-  "current": "1.108.567",
+  "current": "1.108.569",
   "entries": [
+    {
+      "version": "1.108.569",
+      "date": "2026-12-26",
+      "title": "an old private key could still show after you changed its file",
+      "summary": "Security. If a private key stood in a source file of a project you used with 1.108.565 through 1.108.568, lines of the old key could still show in replies after you changed or removed it, mostly with cache_mode set to metadata_only. With a remote summarizer or a remote embedding provider turned on, they could also be sent there. With metadata_only and a remote summarizer, that includes a key you added to an already indexed file and never changed. The changelog says when to replace a key; if none of its cases fits, upgrading is all you need to do. Now, when the index no longer knows the text a file had when it was indexed, everything in it that looks like a part of a key is masked. That can mask some ordinary long values too, until you index the folder again. Also, the description of metadata_only is corrected: a full index does store a copy of your source in that mode."
+    },
+    {
+      "version": "1.108.568",
+      "date": "2026-12-26",
+      "title": "a project's own Git settings can no longer start a program, and one ignore line can no longer stop the server",
+      "summary": "Security. When jCodeMunch reads from Git, it no longer starts the programs that the project's own Git settings and hooks name. This affected 1.7.0 through 1.108.567, and only a project whose Git data came with it, such as an archive or a copied folder: a clone does not bring its settings. Also, one line in a project's .gitignore, or in extra_ignore_patterns, could stop the server until it was restarted. Every version before 1.108.568 is affected. In an ordinary clone nothing stops working. In a partial clone jCodeMunch no longer lets Git download what is missing: some history answers stop or say what they could not read, and name the two commands that bring it in. The changelog lists every answer that differs. You don't need to index again."
+    },
     {
       "version": "1.108.567",
       "date": "2026-12-26",

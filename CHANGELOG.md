@@ -2,6 +2,61 @@
 
 ## [Unreleased]
 
+## [1.108.569] - 2026-12-26 - an old private key could still show after you changed its file
+
+### Security - an old private key could still show after you changed the file
+
+**Must you replace a key?** Only if a private key stood in a source file of a project you used with 1.108.565 through 1.108.568, whichever version made the index, and one of these fits:
+
+1. **You changed or removed the key after indexing, and the index kept no current copy of that file.** That is mostly `cache_mode: metadata_only`; in the default mode it needs a stored copy that is missing, or old because the index was first made with `metadata_only`. Lines of the old key could show in replies, and in text sent to a remote summarizer or a remote embedding provider if you had turned one on. So could the text that the session-start hook gives your agent after a compaction. Replace the old key if it is still valid anywhere.
+2. **You use `metadata_only` with a remote summarizer turned on, and added the key to a file that was already indexed.** `summarize_repo` could send lines of it to that summarizer. Replace the key, although it did not change.
+3. **In any mode, the index was saved again between a tool's answer and its masking,** by another process or by the server itself. That is a very short time. Then the same lines could show, also in the source text that `gcm` sends to Groq. We have seen this only in a test that forced a save at that moment, and nothing in a reply shows that it happened. If a private key that is still valid stood in a file you indexed, and you need to be certain, replace it.
+
+If none of these fits, upgrading is all you need to do.
+
+What was wrong: 1.108.565 masks a private key by the text of the file it came from. A signature or a docstring in the index is the file's text as it was indexed. If the file changed since and the index held no copy of the old text, the lines of the old key were not known, and they showed as ordinary text. We found it in `get_symbol_source`, `get_context_bundle`, `get_ranked_context`, `get_related_symbols`, `search_symbols`, `get_file_outline` and `get_repo_map`; any reply that shows a signature or a docstring could do it.
+
+Now a file's text counts as known only if it is the text that was indexed. Otherwise every run of characters that looks like a part of a key is masked: a run of 16 or more that has a capital, a small letter and a digit, any run of 40 or more, and what stands next to one of these. `masking_notice` in the reply says so. Some ordinary long values and names are masked with them. Index the folder again and they show as before.
+
+**What can still show:** in that state, a piece of a key that stands alone and is under 16 characters, or under 40 without a capital, a small letter and a digit in it; and a key line that is itself a name in your code of under 40 characters.
+
+**Correction:** the 1.108.565 entry said a private key is masked "in every tool reply, and in everything this package sends". That was not true in the cases above.
+
+### Corrected - `cache_mode: metadata_only` does store source text
+
+The setting's description said that no copy of your source is written. That was wrong: a full index of a local folder stores a copy of every file's text under `~/.code-index/`, as in the default mode. A later partial run does not update that copy, and removes it only when the file itself is gone. This release corrects the description and does not change the mode. **If your rules forbid a second copy of the source on the disk, do not rely on this setting.** A config file you already have keeps the old description.
+
+## [1.108.568] - 2026-12-26 - a project's own Git settings can no longer start a program, and one ignore line can no longer stop the server
+
+### Security - a project's own Git settings can no longer start a program
+
+A project's Git settings and hooks can name programs: a filter, a file system monitor, an outside diff, a program that checks signatures. Git starts them when it reads the project, also when jCodeMunch was the one that asked. So a project with prepared settings could run a program on your computer when you indexed it or searched it. We ran this with a made-up project: indexing started such a program in 1.7.0, and history tools and a search that found nothing still did in 1.108.567.
+
+**Who is affected:** 1.7.0 through 1.108.567, for a project whose Git data came with it. A clone does not bring its settings or hooks. An archive or a copied folder can, and a clone can hold a bare repository in a subfolder, which counts when you index that subfolder. SECURITY.md has named this limit since 1.108.565.
+
+Now every read from Git goes through one place (`git_read.py`) that turns those programs off and lets Git download nothing. If a setting cannot be turned off, Git is not asked which files changed. A test fails on a Git call that goes another way. What you set for all your projects still applies. Two things are outside this: making or removing a worktree when you ask for one, and the `observatory` command, which clones the projects you list. A project's Git data can still name paths, and Git opens them, so index only a project whose Git data you trust.
+
+### Security - one ignore line can no longer stop the server
+
+A line with several `*` in one name could take very long on one long file name (no end within 25 seconds in our check). Until it ended, the server answered nothing else. Such a line can stand in any `.gitignore` of a project you index, or in `extra_ignore_patterns`. No data can be read or changed this way. Every version before this one is affected.
+
+Now such a line is followed in steady time (`ignore_lines.py`). It ignores the same files as before, and no line is refused: 40,000 random sets of lines gave the same answers both ways.
+
+### Changed - what answers differently
+
+**Some answers stop by default, in partial clones only:** jCodeMunch no longer lets Git download what the clone lacks. With `--filter=blob:none`, `get_changed_symbols` and `get_symbol_provenance` go without old file versions and `get_pr_risk_profile` gives no risk level when a changed file cannot be read. With `--filter=tree:0`, most tools that read Git history stop with an error, and the others say what they could not read. Each names what is missing and the two Git commands that bring it in for good: `git config --unset remote.origin.partialclonefilter`, then `git fetch --refetch origin` (Git 2.36 or later; your remote may have another name). Do this only in a project you trust: the fetch runs programs that its Git settings name. It also changes the clone's Git setting and downloads its full history, which can be large.
+
+In an ordinary clone nothing stops working. An answer changes there only in these projects:
+
+- **Your project's own Git settings name a filter program** (git-crypt, for example): the program is not run. After such a file is written again with the same content, Git reads it as changed until you run `git status` yourself, and an empty search then says "not proven" where it said "does not exist". What `git lfs install --local` writes still works.
+- **A setting cannot be turned off** (Git LFS extensions, for example), **or Git gives no answer within 10 seconds:** an empty search says "not proven".
+- **Your project has its own file system monitor script:** it is not asked. Git looks at the files itself, which is slower on a very large project. Git's built-in monitor still works.
+- **Your project has submodules:** an edit inside one is named by its own file, where it was named by the submodule's folder. An edit in a submodule marked `ignore = all` is named too, where it was not named at all. If a submodule cannot be asked, an empty search says "not proven".
+
+A search that finds nothing takes a little longer in a Git project: 46-51 ms before, 70-77 ms after, in our checks on Windows with a project of 30 files.
+
+In a partial clone, a file that was renamed and changed in the same commit counts as a new file from there on, and most answers say so. `get_group_contracts` returns `last_breaking_change_unmeasured` where a partial clone cannot tell the last breaking change.
+
 ## [1.108.567] - 2026-12-26 - a file path written with ./, .., a backslash or in full finds the indexed file
 
 ### Fixed - a file path written another way finds the file (#1807)

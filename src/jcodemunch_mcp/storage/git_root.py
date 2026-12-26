@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ..checkout_boundary import separate_checkout_between
-from ..exe_path import resolve_program
+from ..git_read import git_env, git_read
 
 logger = logging.getLogger(__name__)
 
@@ -300,14 +300,14 @@ def _read_origin_url(git_root: Path) -> Optional[str]:
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
         result = subprocess.run(
-            [resolve_program("git"), "config", "--get", "remote.origin.url"],
+            git_read(str(git_root), "config", "--get", "remote.origin.url"),
             cwd=str(git_root),
             check=False,
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             timeout=5,
             stdin=subprocess.DEVNULL,
-            env=env,
+            env=git_env(env),
         )
     except (OSError, subprocess.SubprocessError):
         logger.debug("git config probe failed for %s", git_root, exc_info=True)

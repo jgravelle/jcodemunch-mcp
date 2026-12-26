@@ -795,7 +795,10 @@ def build_verdict(
         if working_tree.get("blocks") and state == STATE_DEGRADED and result_count == 0:
             _n = working_tree.get("files_not_in_index", 0)
             verdict["note"] = (
-                f"{_n} uncommitted change(s) inside this scope are not in the index "
+                f"Nothing was found, but {working_tree['reason']}, so the target may sit in a change "
+                "the index does not have. Absence is NOT proven."
+                if "reason" in working_tree
+                else f"{_n} uncommitted change(s) inside this scope are not in the index "
                 "yet, so the target may sit in an edit the scan could not read. "
                 "Absence is NOT proven; re-index or narrow the scope."
             )

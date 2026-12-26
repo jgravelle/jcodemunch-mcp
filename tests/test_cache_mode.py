@@ -77,6 +77,29 @@ class TestCacheModeGate:
             assert target.exists()
 
 
+def test_the_answer_without_a_stored_copy_speaks_of_this_file_only(tmp_path, monkeypatch):
+    """A full index stores the text of every file in this mode too, so the
+    answer may not say that none is on the disk."""
+    from jcodemunch_mcp.storage import IndexStore
+    from jcodemunch_mcp.tools.get_file_content import get_file_content
+    from jcodemunch_mcp.tools.index_folder import index_folder
+
+    monkeypatch.setitem(_config._GLOBAL_CONFIG, "cache_mode", "metadata_only")
+    root, store = tmp_path / "p", str(tmp_path / "s")
+    root.mkdir()
+    for name in ("a.py", "b.py"):
+        (root / name).write_text("x = 1\n", encoding="utf-8")
+    repo = index_folder(str(root), use_ai_summaries=False, storage_path=store)["repo"]
+    (Path(IndexStore(store)._sqlite._content_dir_or_none(*repo.split("/", 1))) / "a.py").unlink()
+
+    gone = get_file_content(repo, "a.py", storage_path=store)
+    assert gone["error"] == "metadata_only_mode"
+    assert gone["detail"].startswith(
+        "cache_mode=metadata_only: this index holds no stored text for this file. Re-index with cache_mode=full"
+    )
+    assert "x = 1" in get_file_content(repo, "b.py", storage_path=store)["content"]
+
+
 class TestCacheModeUpgradePreservation:
     """User-set cache_mode survives config --upgrade."""
 

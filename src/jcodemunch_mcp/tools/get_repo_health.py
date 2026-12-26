@@ -20,6 +20,7 @@ import re
 import time
 from typing import Optional
 
+from ..git_read import is_not_read
 from ..storage import IndexStore
 from ._utils import resolve_repo
 from .get_dead_code_v2 import get_dead_code_v2
@@ -392,6 +393,10 @@ def get_repo_health(
         "coupling_entry_points_excluded": coupling_entry_points_excluded,
         "coupling_framework_profile": coupling_profile,
         "top_hotspots": top_hotspots,
+        **(
+            {"top_hotspots_error": hotspot_result["error"]}
+            if is_not_read(hotspot_result.get("error")) else {}
+        ),
         "radar": radar,
         "_meta": {
             "timing_ms": round(elapsed, 1),

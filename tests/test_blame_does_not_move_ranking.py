@@ -95,12 +95,18 @@ def test_a_blame_timeout_leaves_the_keywords_identical(monkeypatch, tmp_path):
     loaded = _symbol("app/handlers.py", "handle_error")
     enrich_symbols([loaded], [_blame_for("app/handlers.py")])
 
-    def timed_out(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=args[0], timeout=git_blame.GIT_BLAME_TIMEOUT_S)
+    timed = []
+
+    def timed_out(cmd, **kwargs):
+        if "--name-only" not in cmd:  # the settings and the date of HEAD are asked first
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+        timed.append(cmd)
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=git_blame.GIT_BLAME_TIMEOUT_S)
 
     empty = GitBlameProvider()
     monkeypatch.setattr(git_blame.subprocess, "run", timed_out)
     empty.load(tmp_path)
+    assert len(timed) == 1, "the history itself must be what timed out"
     lost = _symbol("app/handlers.py", "handle_error")
     enrich_symbols([lost], [empty])
     assert loaded.keywords == lost.keywords
@@ -170,11 +176,11 @@ def test_an_unreadable_head_falls_back_to_the_relative_window(tmp_path, monkeypa
 
     def fake_run(cmd, **kwargs):
         seen.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
     monkeypatch.setattr(git_blame.subprocess, "run", fake_run)
     GitBlameProvider().load(tmp_path)
-    log = seen[-1]
+    (log,) = [cmd for cmd in seen if "--name-only" in cmd]
     assert f"--since={git_blame.GIT_BLAME_SINCE}" in log
 
 

@@ -6686,6 +6686,14 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         except Exception:
             logger.debug("Path arguments left as written", exc_info=True)
 
+        # What the key masking compares with after the tool: see `mask_reply_keys`.
+        _key_marks = None
+        try:
+            from .key_files import index_marks
+            _key_marks = await asyncio.to_thread(index_marks, arguments, storage_path)
+        except Exception:
+            logger.debug("no index state for the key masking", exc_info=True)
+
         # Progress notifications for long-running tools
         _progress_cb = None
         if name in ("index_repo", "index_folder", "index_file", "embed_repo"):
@@ -8126,7 +8134,7 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
                     from .key_files import mask_reply_keys, mask_unread
                     try:
                         result, _key_count, _keys_unread = await asyncio.to_thread(
-                            mask_reply_keys, result, arguments, storage_path
+                            mask_reply_keys, result, arguments, storage_path, before=_key_marks
                         )
                     except Exception:
                         logger.warning("Could not look for private keys in the reply", exc_info=True)
@@ -8370,8 +8378,8 @@ async def _call_tool_impl(name: str, arguments: dict) -> list[TextContent] | Cal
         if _keys_unread and isinstance(result, dict):
             # In the body and as JSON, for the reasons at `surface_notice`.
             result = {**result, "masking_notice": (
-                "A file named here could not be read to look for a private key in it, "
-                "so every long run of characters that looks like key text is masked."
+                "A file named here could not be read as it was when it was indexed, to look for a private key in it, "
+                "so every run of characters that looks like a part of a key is masked."
             )}
             _requested_format = "json"
         # An empty answer about a folder the index does not hold reads as "nothing there".

@@ -60,8 +60,8 @@ def get_file_content(
                 return {
                     "error": "metadata_only_mode",
                     "detail": (
-                        "cache_mode=metadata_only — source bodies are not "
-                        "persisted to disk under this config. Re-index with "
+                        "cache_mode=metadata_only: this index holds no stored "
+                        "text for this file. Re-index with "
                         "cache_mode=full to populate file content, or use "
                         "tools that don't require bodies (search_symbols, "
                         "get_file_outline, find_references)."

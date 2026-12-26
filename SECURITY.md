@@ -67,7 +67,9 @@ Symlinks can be used to escape the repository root and read arbitrary files.
 
 On Windows a path such as `//host/share/x` names another computer. A path taken from a project's own text, from GitHub's file list or from an index is checked before the disk is asked, and one that leads to another computer is not used (`path_names.py`). A path you give yourself is used as you gave it, and a project you keep on a network share reads its own files.
 
-**Limits:** a project's Git data (a `.git` file or folder, or a folder laid out as a bare repository) can name paths and programs, and Git acts on them. Index only a project whose Git data you trust. A clone does not bring a `.git` of its own, but an archive or a copied folder can, and a clone can hold a bare repository in a subfolder; that one counts only when you index that subfolder. Use an index file only if you trust the person who made it.
+**Git data of a project:** when jCodeMunch reads from Git, the programs that the project's own Git settings and hooks name (filters, a file system monitor, an outside diff, a program that checks signatures, hooks) are not started, and Git downloads nothing. If such a setting cannot be turned off, Git is not asked which files changed. What you set for all your projects still applies, and so do Git's built-in file system monitor and what `git lfs install --local` writes. Two things are outside this: making or removing a worktree when you ask for one, and the `observatory` command, which clones the projects you list. This is about Git only: a symbolic link inside a project on Windows is still looked at one time (see the limit under Symlink Escape Protection).
+
+**Limits:** a project's Git data (a `.git` file or folder, or a folder laid out as a bare repository) can still name paths, and Git opens them. Index only a project whose Git data you trust. A clone does not bring a `.git` of its own, but an archive or a copied folder can, and a clone can hold a bare repository in a subfolder; that one counts only when you index that subfolder. Use an index file only if you trust the person who made it.
 
 ---
 
@@ -140,9 +142,12 @@ A private key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH
 and PGP blocks, encrypted ones too, also when the source writes the key as
 escaped text or as strings joined line by line. A reply that shows only a part
 of a key is checked against the key text of the files the reply names, so that
-part is masked too. When a file it names cannot be read for this, every long run
-of characters that looks like key text is masked, except the file paths the reply
-names, and when that masks something `masking_notice` in the reply says so.
+part is masked too.
+When no copy of a file it names holds the text that was indexed (the file
+changed and the index kept no copy, or it cannot be read), every run of
+characters that looks like a part of a key is masked, except the file paths and
+the symbol names of under 40 characters that the reply gives, and when that
+masks something `masking_notice` in the reply says so.
 When masking itself fails, the reply is not sent. The number of lines stays the
 same. Public keys and certificates come back as written, and so
 does ordinary code between two markers.
@@ -183,6 +188,11 @@ what this server does with it. Among them are private keys in forms with no
 again as base64, as a Kubernetes secret holds it. So are the SSH2 form, whose
 markers have four dashes, and markers in lower case. A part of a key also passes
 when the reply does not name the file it came from, or when it is very short.
+When the file's indexed text is no longer known, a piece of a key can pass that
+stands alone and is under 16 characters, or under 40 without a capital, a small
+letter and a digit in it. When a reply also shows another project that the call
+did not name, the check does not see that project's index being saved again
+between the answer and its masking.
 A file that a link leads to is not read for its key text: a reply that names it
 is treated like one whose file cannot be read, except for a file name with no dot.
 Error messages are not masked.
