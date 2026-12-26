@@ -29,6 +29,8 @@ from tests.letter_case import recase, second_name
 from tests.test_live_tree_check_asks_about_every_file import _commit, _write
 from tests.test_safety_checks_see_live_code import SIX, _tool_answer
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 UTIL = "def helper():\n    return 42\n"
 CALLER = "from util import helper\n\ncompute = 7\n\n\ndef go():\n    return helper()\n"
 
@@ -166,6 +168,7 @@ def test_a_row_the_re_index_left_blank_is_a_refusal(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("rules", ["paths_as_here", "paths_as_on_macos"])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_dropping_an_old_spelling_keeps_the_copy_the_new_one_uses(tmp_path, monkeypatch, rules):
     if rules == "paths_as_on_macos":
         macos_paths.use(monkeypatch)
@@ -243,6 +246,7 @@ def test_a_copy_that_holds_the_other_spellings_text_is_read_again(tmp_path, monk
 
 @pytest.mark.parametrize("order", [("A.js", "a.js"), ("a.js", "A.js")], ids=["use_lost", "use_kept"])
 @pytest.mark.parametrize("save", ["full", "incremental"])
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_two_github_files_that_differ_by_letters_are_not_both_answered_for(tmp_path, order, save):
     """Such a repository, saved as `index_repo` saves it: one stored text for two files."""
     from jcodemunch_mcp.parser import parse_file
@@ -349,6 +353,7 @@ def test_a_github_file_whose_twin_is_deleted_upstream_is_not_read_as_no_use(tmp_
     assert answer() == ({"current": True, "basis": "no_source_root"}, "internal_uses_blocking")
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_github_file_renamed_by_letters_keeps_its_answer(tmp_path, monkeypatch):
     """Dropped and written in one save: its copy holds its own text, and stays."""
     store = str(tmp_path / "store")

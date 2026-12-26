@@ -104,6 +104,47 @@ def _pin_code_index_path(tmp_path_factory):
             os.environ["CODE_INDEX_PATH"] = previous
 
 
+@pytest.fixture
+def the_disk_confirms():
+    """For a test about saving, locks or two writers in a file that asks for
+    `no_wait_for_the_disk`: it keeps the shipped setting."""
+
+
+@pytest.fixture
+def no_wait_for_the_disk(monkeypatch, request):
+    """The index databases of this test don't wait until the disk has their writes.
+
+    SQLite asks the disk to confirm each checkpoint, so that a crash of the
+    OPERATING SYSTEM or a power cut loses nothing. No test can crash the machine
+    and every database here is thrown away, yet on Linux that wait was most of
+    what a test that indexes many folders cost. What a reader sees, the order of
+    writes, locks and a killed PROCESS are the same either way.
+
+    A file asks for it by name: `pytestmark = pytest.mark.usefixtures(...)`.
+    ⚠ Not for every test, and never for one about saving, crash recovery, locks,
+    two processes on one index or the time between two writes: in a file that
+    asks, such a test takes `the_disk_confirms`. The wait also spaces writes in
+    time, and a Linux file time moves in steps of some milliseconds. A file that
+    joins must pass many times over on Linux. ⚠ This process only: a server or
+    command a test starts keeps the shipped setting.
+    """
+    if "the_disk_confirms" in request.fixturenames:
+        return
+    from jcodemunch_mcp.storage import sqlite_store, text_filter
+
+    waits, off = "PRAGMA synchronous = NORMAL", "PRAGMA synchronous = OFF"
+    assert waits in sqlite_store._PRAGMAS, "the shipped setting moved: this fixture does nothing"
+    monkeypatch.setattr(sqlite_store, "_PRAGMAS", [off if p == waits else p for p in sqlite_store._PRAGMAS])
+    connect = text_filter._connect
+
+    def without_waiting(content_dir):
+        conn = connect(content_dir)
+        conn.execute(off)
+        return conn
+
+    monkeypatch.setattr(text_filter, "_connect", without_waiting)
+
+
 _TEMP_ENV = ("TMP", "TEMP", "TMPDIR")
 # A directory a test leaves behind under one of these prefixes fails the test.
 # `tmp` is what `tempfile.mkdtemp()` and `TemporaryDirectory()` name a directory

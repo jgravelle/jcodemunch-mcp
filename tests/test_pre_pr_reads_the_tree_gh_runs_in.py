@@ -18,6 +18,7 @@ the session's tree. A `cd` target that is not a checkout carrying
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shutil
@@ -43,6 +44,7 @@ def _clone(dst: Path, branch: str) -> Path:
     return dst
 
 
+@functools.cache  # nothing here changes a file the identity covers; the hook computes its own
 def _tree(checkout: Path) -> str:
     return subprocess.run(
         [

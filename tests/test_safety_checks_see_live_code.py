@@ -31,6 +31,8 @@ from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
 from jcodemunch_mcp.tools.find_dead_code import find_dead_code
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 BLOCKING = {"internal_uses_blocking", "external_uses_blocking"}
 NOT_CERTIFIED = {"corpus_inadequate"} | BLOCKING
 

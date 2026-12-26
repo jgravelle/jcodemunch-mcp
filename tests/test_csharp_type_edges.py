@@ -303,11 +303,12 @@ def test_extraction_time_grows_with_the_file_and_not_its_square(shape):
         return best
 
     # Small to start, so a quadratic body fails in seconds instead of minutes.
+    # One run under `_MEASURABLE` settles that the best of three is under it too.
     size = 4_000
-    small = cost(size)
+    small = cost(size, under=_MEASURABLE)
     while small < _MEASURABLE and size * _GROWTH <= _LARGEST:
         size *= 2
-        small = cost(size)
+        small = cost(size, under=_MEASURABLE)
     if small < _MEASURABLE:
         return  # linear: a quadratic body this size could not cost this little
     large = cost(size * _GROWTH, under=small * _LIMIT)

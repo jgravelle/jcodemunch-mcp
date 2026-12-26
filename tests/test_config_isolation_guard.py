@@ -54,7 +54,10 @@ def _bare_load_config_lines(path: Path) -> list[int]:
     look identical from a green run, and only one of them is a decision.
     """
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        if "load_config" not in source:
+            return []  # no such call to find; parsing every module costs each worker seconds
+        tree = ast.parse(source)
     except (OSError, SyntaxError):
         return []
 
@@ -251,15 +254,10 @@ def _twin_reference_lines(path: Path) -> list[int]:
     return sorted(hits)
 
 
-_TWIN_IMPORTERS = {
-    p.name: _twin_reference_lines(p)
-    for p in _test_modules()
-    if _twin_reference_lines(p)
-}
-
-
 def test_no_test_module_imports_the_package_twin():
-    offenders = {n: ls for n, ls in _TWIN_IMPORTERS.items() if n not in TWIN_EXEMPT}
+    # Read here and not at import: every xdist worker imports this file.
+    importers = {p.name: _twin_reference_lines(p) for p in _test_modules()}
+    offenders = {n: ls for n, ls in importers.items() if ls and n not in TWIN_EXEMPT}
     assert not offenders, (
         "these modules reach the package as `src.jcodemunch_mcp`, which is a "
         "DIFFERENT module object from `jcodemunch_mcp` with its own "
