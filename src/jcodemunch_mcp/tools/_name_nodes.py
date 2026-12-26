@@ -99,7 +99,8 @@ class Occurrence(NamedTuple):
     #: ``class``; None where a block may run on something else, or none is known.
     side: Optional[str] = None
     #: BARE, but it may only spell a key: `T{NAME: 1}` in Go where `T` is
-    #: declared in another file, `{ NAME: }` in Ruby.
+    #: declared in another file, `{ NAME: }` in Ruby. With ``sources``, also the
+    #: MEMBER that a JavaScript `{ NAME: x }` writes.
     maybe_key: bool = False
 
 
@@ -257,7 +258,7 @@ def _source(root, lo: int, hi: int, line: int, broken: dict[Any, Any]) -> Option
             return None
         return Occurrence(line, SOURCE, origin=_origin(value), origin_at=value.start_byte)
     if parent.type == "pair" and field == "key" and node.type == "property_identifier":
-        return Occurrence(line, MEMBER, origin="")  # `{ NAME: x }`, a key where it is written
+        return Occurrence(line, MEMBER, origin="", maybe_key=True)  # `{ NAME: x }`, where it is written
     if parent.type == "nested_type_identifier" and field == "name":
         # `core.NAME` where a type is written. ⚠ The clash check asks without
         # ``sources`` and counts it as the bare name, which is the careful side there.

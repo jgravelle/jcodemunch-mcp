@@ -172,7 +172,7 @@ def uses_of(held: Held, text: str, language: str, name: str, member: bool) -> tu
     renamed), so each occurrence is read by its scope. ``member``: the name is
     a method's and *held* is how the file holds its class; what an object is an
     instance of is not read, so every `x.NAME` counts, as in a file that
-    imports the class directly.
+    imports the class directly. A key of an object is no member of it.
     """
     from ._name_nodes import BARE, MEMBER, _parse, occurrences  # noqa: PLC0415
     from ._name_scopes import Scopes  # noqa: PLC0415
@@ -184,7 +184,7 @@ def uses_of(held: Held, text: str, language: str, name: str, member: bool) -> tu
     if member or root is None:
         for occ in found:
             if member and (
-                occ.kind == MEMBER or not occ.certain or (occ.defines and occ.class_body is not None)
+                (occ.kind == MEMBER and not occ.maybe_key) or not occ.certain or (occ.defines and occ.class_body is not None)
             ):
                 edit[occ.at] = ""
             elif not member:

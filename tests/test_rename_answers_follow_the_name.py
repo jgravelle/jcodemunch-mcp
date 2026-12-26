@@ -572,6 +572,14 @@ def test_an_object_handed_on_through_a_variable_keeps_its_key_with_its_callers(a
     assert _planned(got, files, "app.js") == app.replace("helper", "compute")
 
 
+def test_a_renamed_method_leaves_the_keys_of_other_objects_alone(ask):
+    app = ("import { A } from './a/index.js';\nconst a = new A();\na.helper();\nshow({ helper: 2 });\n"
+           "const { helper: h } = read();\n")
+    files = {**FAR_JS, "a/c.js": "export class A { helper() { return 1; } }\n", "app.js": app}
+    got = ask(files, "a/c.js::A.helper#method", "brand_new", 1)
+    assert _planned(got, files, "app.js") == app.replace("a.helper", "a.brand_new")
+
+
 def test_a_typescript_type_written_through_its_module_is_edited(ask):
     files = {"a/c.ts": "export class Order {}\n", "a/h.ts": "export * from './c';\n", "a/index.ts": "export * from './h';\n",
              "app.ts": "import * as k from './a/index';\nlet x: k.Order;\nfunction f<Order>(y: Order) {}\n"}
