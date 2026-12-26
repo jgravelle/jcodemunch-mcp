@@ -199,7 +199,7 @@ Every MCP tool in jcodemunch accepts an optional `format` argument:
 - `"compact"` — always emit MUNCH (no threshold check).
 - `"json"` — never encode; emit standard JSON.
 
-Server-wide default is overridable via `JCODEMUNCH_DEFAULT_FORMAT`.
+Server-wide default is overridable via `server_output` in `config.jsonc` (`raw`, `encoded` or `adaptive`). `JCODEMUNCH_DEFAULT_FORMAT` is read only when the config file does not set it.
 
 Every compact response adds three fields to `_meta`:
 

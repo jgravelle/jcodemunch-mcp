@@ -52,8 +52,7 @@ Any client (or agent) that cannot decode MUNCH can:
 
 1. Pass `format="json"` on the tool call — the server will skip encoding
    and return a plain JSON dict for that call.
-2. Set the env var `JCODEMUNCH_DEFAULT_FORMAT=json` on the server to
-   disable compact encoding globally.
+2. Set `"server_output": "raw"` in the server's `config.jsonc` to get plain JSON on every call. The environment variable `JCODEMUNCH_DEFAULT_FORMAT=json` does the same, but only when `config.jsonc` does not set `server_output`: the config file wins.
 
 ---
 
