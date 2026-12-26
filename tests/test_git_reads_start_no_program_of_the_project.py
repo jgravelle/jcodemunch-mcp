@@ -243,21 +243,29 @@ def test_what_stands_where_a_submodule_keeps_its_git_data(tmp_path, what):
     assert subject_state._is_filled_in(str(tmp_path), "sub") is expected
 
 
-def test_a_submodule_whose_git_data_is_on_another_computer_is_not_asked(tmp_path, monkeypatch):
+@pytest.mark.parametrize("place", ["//host.invalid/share/x", "../not-there"])
+def test_a_submodule_whose_git_data_is_on_another_computer_is_not_asked(tmp_path, monkeypatch, place):
     from jcodemunch_mcp.retrieval import subject_state
 
-    outer = _outer_with_sub(tmp_path)
+    outer, asked = _outer_with_sub(tmp_path), []
     (outer / "sub" / ".git").unlink()
-    (outer / "sub" / ".git").write_text("gitdir: //host.invalid/share/x\n", encoding="utf-8")
-    real = subject_state.subprocess.run
+    (outer / "sub" / ".git").write_text(f"gitdir: {place}\n", encoding="utf-8")
+    real, elsewhere = subprocess.run, os.name == "nt" and place.startswith("//")
 
     def run(command, **more):
-        assert Path(more["cwd"]) == outer and "--ignore-submodules=dirty" in command or "status" not in command
+        asked.append(Path(more["cwd"]).name)
+        if elsewhere and asked[-1] == "sub":
+            raise OSError("this would ask the other computer")
+        if elsewhere and "status" in command:  # Git itself opens the place to read the commit there
+            return subprocess.CompletedProcess(command, 0, b"", b"")
         return real(command, **more)
 
-    monkeypatch.setattr(subject_state, "subprocess", SimpleNamespace(**{**vars(subprocess), "run": run}))
-    # Elsewhere it is a folder on this computer that does not exist.
-    assert _state(outer)["blocks"] is (os.name == "nt")
+    for each in (subject_state, module):
+        monkeypatch.setattr(each, "subprocess", SimpleNamespace(**{**vars(subprocess), "run": run}))
+    # A name with two slashes is another computer on Windows only. Elsewhere, and
+    # for the other place, it is a folder that is not there: Git is asked and fails.
+    assert _state(outer)["blocks"] is True
+    assert "outer" in asked and ("sub" in asked) is not elsewhere
 
 
 def test_a_submodule_that_cannot_be_asked_is_unknown_and_not_clean(tmp_path):

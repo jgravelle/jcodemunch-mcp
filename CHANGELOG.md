@@ -27,7 +27,7 @@ In an ordinary clone nothing stops working. An answer changes there only in thes
 - **Your project's own Git settings name a filter program** (git-crypt, for example): the program is not run. After such a file is written again with the same content, Git reads it as changed until you run `git status` yourself, and an empty search then says "not proven" where it said "does not exist". What `git lfs install --local` writes still works.
 - **A setting cannot be turned off** (Git LFS extensions, for example), **or Git gives no answer within 10 seconds:** an empty search says "not proven".
 - **Your project has its own file system monitor script:** it is not asked. Git looks at the files itself, which is slower on a very large project. Git's built-in monitor still works.
-- **Your project has submodules:** an edit inside one is named by its own file, where it was named by the submodule's folder, even when the submodule is marked `ignore = all`. If a submodule cannot be asked, an empty search says "not proven".
+- **Your project has submodules:** an edit inside one is named by its own file, where it was named by the submodule's folder. An edit in a submodule marked `ignore = all` is named too, where it was not named at all. If a submodule cannot be asked, an empty search says "not proven".
 
 A search that finds nothing takes a little longer in a Git project: 46-51 ms before, 70-77 ms after, in our checks on Windows with a project of 30 files.
 
