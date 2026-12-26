@@ -213,9 +213,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
+- **[v1.108.571](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.571)** (2026-12-26) — a running watcher no longer writes into an index that a newer version made, or replaces it without being asked; indexing the whole project yourself still replaces it, and now its embeddings, imported traces and the changes stored for other branches go too
 - **[v1.108.570](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.570)** (2026-12-26) — a rename check and a rename plan now follow the name through re-exports and search the files too large to index; some answers that said safe now say not safe or undecided, and answers take longer
 - **[v1.108.569](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.569)** (2026-12-26) — security: lines of an old private key could still show after you changed its file, mostly with the `metadata_only` setting; the changelog says when to replace a key, including one you did not change
-- **[v1.108.568](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.568)** (2026-12-26) — security: a project's own Git settings can no longer start a program, and one line in a `.gitignore` can no longer stop the server; in a partial clone, some history answers now stop and name the two commands that bring the missing data in
 <!-- WHATSNEW:END -->
 
 ---

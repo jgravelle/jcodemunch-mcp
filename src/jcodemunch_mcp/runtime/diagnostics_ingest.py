@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from ..storage.generation import connect_readonly
+from ..storage.generation import connect_readonly, refuse_newer_format
 from .diagnostics_log import Diagnostic, parse_diagnostics_file
 from .redact import redact_trace_record
 from .resolve import resolve_to_symbol_id, suffix_candidates
@@ -168,6 +168,7 @@ def ingest_diagnostics_file(
 
     wconn = sqlite3.connect(str(db), isolation_level=None)
     try:
+        refuse_newer_format(wconn)
         ensure_diagnostics_table(wconn)
         wconn.execute("BEGIN")
         replaced = wconn.execute("SELECT COUNT(*) FROM diagnostics WHERE tool = ?", (tool,)).fetchone()[0]

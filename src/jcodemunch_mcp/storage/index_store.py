@@ -1431,6 +1431,7 @@ class IndexStore:
         keep_folder: bool = False,
         github_writes: Optional[str] = None,
         coverage: Optional[dict] = None,
+        replace_newer: bool = False,
     ) -> "CodeIndex":
         """Save index via SQLite backend."""
         # Validate owner/name for path separators (before any slug computation)
@@ -1468,6 +1469,7 @@ class IndexStore:
             keep_folder=keep_folder,
             github_writes=github_writes,
             coverage=coverage,
+            replace_newer=replace_newer,
         )
 
         # Clean up any legacy JSON now that data is safely in SQLite.
@@ -1682,6 +1684,14 @@ class IndexStore:
                       hashes_for_changed_and_new, updated_mtimes).
         """
         return self._sqlite.detect_changes_with_mtimes(owner, name, current_mtimes, hash_fn)
+
+    def newer_format_error(self, owner: str, name: str) -> Optional[str]:
+        """What to say when this version may not write the index; see the SQLite method."""
+        return self._sqlite.newer_format_error(owner, name)
+
+    def db_stamp(self, owner: str, name: str) -> Optional[int]:
+        """Moves with every write to the index; see the SQLite method."""
+        return self._sqlite.db_stamp(owner, name)
 
     def github_writes(self, owner: str, name: str) -> Optional[str]:
         """Changes at every `index_repo` save; see the SQLite method."""

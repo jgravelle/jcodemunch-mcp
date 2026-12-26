@@ -70,6 +70,8 @@ def test_every_behaviour_knob_reaches_the_watcher():
         "record_head": "refresh on read COMPUTES this: False when its check stopped at a limit",
         "discover": "the watcher COMPUTES this per batch: a folder event or a "
                     "full retry makes the run a walk that still names its files",
+        "replace_newer": "nobody asked the watcher to replace an index that a newer "
+                         "version made; every automatic run passes False",
         "incremental": "a watcher reindex is incremental by definition",
         "progress_cb": "an in-process callback, not a user-facing setting",
         "force_reparse": "belongs to `refresh`, which is a different command",

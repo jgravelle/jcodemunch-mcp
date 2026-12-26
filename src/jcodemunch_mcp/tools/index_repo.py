@@ -984,6 +984,7 @@ async def index_repo(
             git_head="" if failed else current_tree_sha,
             imports=file_imports,
             file_blob_shas=blob_shas,
+            replace_newer=True,
         )
         record_coverage(len(source_file_list), len(no_symbols_files), failed, rebuilt=True)
 

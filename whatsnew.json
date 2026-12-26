@@ -1,6 +1,12 @@
 {
-  "current": "1.108.570",
+  "current": "1.108.571",
   "entries": [
+    {
+      "version": "1.108.571",
+      "date": "2026-12-26",
+      "title": "a watcher no longer writes into an index that a newer version made",
+      "summary": "This matters only if two versions of jcodemunch-mcp use the same index folder. A watcher of an older version could write its own results into an index that a newer version had made, or replace that index without being asked. Now it leaves the index as it is, says why once, and tells you what you can do. The index format last changed in 1.108.96, so between released versions this could happen only with a version older than that. If you go back to this version from a newer one, index the whole project again: that replaces the newer index, with its embeddings, imported traces and the changes stored for other branches, and the answer says so. Also fixed: after another process deleted an index, a running server could not index that folder again until you restarted it. If neither case is yours, you don't need to index again."
+    },
     {
       "version": "1.108.570",
       "date": "2026-12-26",

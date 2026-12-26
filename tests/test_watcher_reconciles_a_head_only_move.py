@@ -389,6 +389,7 @@ async def test_the_index_run_is_the_watchs_own_incremental_index(tmp_path, monke
     assert calls == [{
         "path": str(root), "use_ai_summaries": False, "context_providers": False, "storage_path": storage,
         "extra_ignore_patterns": ["gen/"], "follow_symlinks": True, "incremental": True,
+        "replace_newer": False,
     }]
     calls.clear()
     await _reconcile(root, storage, owner, name, use_ai_summaries=True, context_providers=True)

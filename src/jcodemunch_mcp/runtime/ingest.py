@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from typing import Iterable
-from ..storage.generation import connect_readonly
+from ..storage.generation import connect_readonly, refuse_newer_format
 
 from .otel import OtelSpan, iter_otel_from_text, parse_otel_file
 from . import _calls_store
@@ -273,6 +273,7 @@ def _persist(
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("BEGIN")
+        refuse_newer_format(conn)
         # Upsert mapped calls
         _calls_store.upsert_calls(
             conn, "otel", aggregator.iter_calls(), now=now, ingest_id=ingest_id

@@ -318,3 +318,88 @@ def only_benign_rewrites(db_path: Optional[PathLike], before_ns: int, after_ns: 
             return False
         cur, seen = prev, seen + 1
     return True
+
+
+#: ``skipped`` on a tool result that refused for the reason below.
+NEWER_FORMAT = "newer_index_format"
+
+
+class NewerIndexFormat(ValueError):
+    """The stored index has a higher format than this version writes."""
+
+    def __init__(self, stored: int, current: int):
+        self.stored, self.current = stored, current
+        super().__init__(newer_format_message(stored, current))
+
+
+def newer_format_message(stored: int, current: int) -> str:
+    return (
+        f"This index was made by a newer version of jcodemunch-mcp (index format {stored}; "
+        f"this version uses format {current}), so this version left it unchanged. "
+        "To keep it, use the newer version. To use this version instead, index the whole "
+        "project again (index_folder, or index_repo for GitHub): that replaces the index."
+    )
+
+
+def newer_format(conn: sqlite3.Connection) -> Optional[tuple[int, int]]:
+    """``(stored, current)`` when the index has a higher format than ours, else None.
+
+    A database without a readable format is not newer: it is new, or damaged,
+    and both are repaired by writing it.
+    """
+    from .index_store import INDEX_VERSION
+
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'index_version'").fetchone()
+        stored = int(row[0]) if row is not None else 0
+    except (sqlite3.OperationalError, TypeError, ValueError):
+        logger.debug("no readable index format", exc_info=True)
+        return None
+    return (stored, INDEX_VERSION) if stored > INDEX_VERSION else None
+
+
+def refuse_newer_format(conn: sqlite3.Connection) -> None:
+    """Raise :class:`NewerIndexFormat` before a write into a newer index.
+
+    ⚠⚠ Called by EVERY writer of an index database, inside its transaction. A
+    load refuses a newer index, but a process that loaded before the newer
+    version rebuilt it goes on from memory (a watcher, a summary thread), and
+    wrote old rows into an index that still said it was the newer one's.
+    The one writer that may go on is a full index somebody asked for
+    (``save_index(replace_newer=True)``), and it empties the index first.
+    """
+    newer = newer_format(conn)
+    if newer is not None:
+        raise NewerIndexFormat(*newer)
+
+
+def empty_index(conn: sqlite3.Connection) -> None:
+    """Delete every row of every table, in the caller's transaction.
+
+    For a full save over a newer index: a table or a column this version does
+    not know would otherwise keep the newer version's values beside our rows.
+    ⚠ The tables stay, so a column we do not know is empty in our rows. That
+    empty column is how the newer version can see that we rebuilt its index.
+
+    ⚠⚠ Triggers and virtual tables (a full-text index) are dropped instead:
+    we have none, a trigger would run on our own writes, and deleting rows
+    from the tables BEHIND a virtual table corrupts it.
+    """
+    def named(where: str) -> list[str]:
+        return [r[0] for r in conn.execute(f"SELECT name FROM sqlite_master WHERE {where}").fetchall()]
+
+    def quoted(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    for trigger in named("type = 'trigger'"):
+        conn.execute(f"DROP TRIGGER {quoted(trigger)}")
+    kept: list[str] = []
+    for table in named("type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'"):
+        try:
+            conn.execute(f"DROP TABLE {quoted(table)}")
+        except sqlite3.OperationalError:  # its extension is not in this build
+            logger.debug("virtual table %s not dropped", table, exc_info=True)
+            kept.append(table)
+    for table in named("type = 'table' AND name NOT LIKE 'sqlite_%'"):
+        if not any(table == k or table.startswith(k + "_") for k in kept):
+            conn.execute(f"DELETE FROM {quoted(table)}")
