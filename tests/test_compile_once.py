@@ -124,6 +124,13 @@ def test_a_file_that_does_not_parse_is_left_to_pytest(tmp_path, pytestconfig):
     assert _compiled(good) and "SyntaxError" in _run(tmp_path)
 
 
+def test_a_file_with_a_warning_is_left_to_pytest_which_shows_it(tmp_path, pytestconfig):
+    fn = tmp_path / "test_warns.py"
+    fn.write_text("def test_one():\n    assert (1, 'always true')\n", encoding="utf-8")
+    assert once.compile_files([fn], pytestconfig) == 0
+    assert "assertion is always true" in _run(tmp_path)
+
+
 def test_nothing_is_written_where_python_must_not_or_outside_a_worker(tmp_path, pytestconfig, monkeypatch):
     _files(tmp_path)
     alone = types.SimpleNamespace(args=["."], stash=pytestconfig.stash)

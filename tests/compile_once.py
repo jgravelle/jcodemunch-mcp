@@ -44,6 +44,7 @@ def compile_files(files, config) -> int:
     are not public: `test_compile_once.py` fails if a new pytest changes them.
     """
     import sys
+    import warnings
 
     from _pytest.assertion import rewrite
 
@@ -61,9 +62,11 @@ def compile_files(files, config) -> int:
         try:
             # The time and size are read before the text, so a file that changes
             # in between does not match what is stored for it.
-            stat, code = rewrite._rewrite_test(fn, config)
-        except (SyntaxError, ValueError, OSError):
-            continue  # pytest meets it again and reports it
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                stat, code = rewrite._rewrite_test(fn, config)
+        except (SyntaxError, ValueError, OSError, Warning):
+            continue  # pytest meets the error or the warning again and reports it
         done += bool(rewrite._write_pyc(state, code, stat, compiled))
     return done
 

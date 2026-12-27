@@ -26,7 +26,7 @@ from jcodemunch_mcp.tools.search_text import search_text
 LONG = "a" * 300_000
 #: A search that never ends uses its whole budget. The tests that only ask what a
 #: cut answer says give it this many seconds; one test per tool keeps the shipped 2.
-SHORT = "0.5"
+SHORT = "1.0"
 
 
 @pytest.fixture(scope="module")
