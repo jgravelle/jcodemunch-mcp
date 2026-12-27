@@ -218,6 +218,19 @@ title says which of two things happened (LEDGER L-96).
      Run the line above; fix the script in a PR.
 3. The issue records what was run and what it printed.
 
+## 3b. Publish a security advisory
+
+Publish it only after the fixed version is on PyPI. Publishing includes adding
+its row to the table under "Past advisories" in `SECURITY.md`:
+
+1. Put the row where its "Fixed in" version belongs, newest first, with the
+   facts of the published advisory and the PyPI upload date in UTC.
+2. If it raises the highest "Fixed in" version, change the version in the line
+   under the table too. `tests/test_security_md_policy.py` fails when the two
+   differ. No test can see a row that is missing: the tests read no network.
+3. Open the pull request the same day. It needs no CHANGELOG entry and no
+   release.
+
 ## 4. PyPI quarantine or index trouble
 
 - **Quarantine / account block** (it happened 2026-06): the pipeline's
