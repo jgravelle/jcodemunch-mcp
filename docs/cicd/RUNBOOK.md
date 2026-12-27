@@ -225,8 +225,9 @@ its row to the table under "Past advisories" in `SECURITY.md`:
 
 1. Put the row where its "Fixed in" version belongs, newest first, with the
    facts of the published advisory and the PyPI upload date in UTC. Name only
-   reporters who accepted the credit on GitHub; "and others" stands for the
-   rest. "Reported" is the day of the first outside report, also when that
+   reporters who accepted the credit on GitHub, say how many others there
+   were, and add each name when its owner accepts. A name already in the table
+   stays. "Reported" is the day of the first outside report, also when that
    report was closed as a duplicate.
 2. Correct the counts in the introduction. If the row raises the highest
    "Fixed in" version, change that version in the introduction and in the line

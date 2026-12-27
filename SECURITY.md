@@ -47,7 +47,7 @@ dash means that nobody outside reported it.
 | [GHSA-mx56-6w6w-rxpm](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-mx56-6w6w-rxpm) | Medium | >= 1.108.565, < 1.108.569 | 1.108.569 | - | 2026-12-26 | found in our own review |
 | [GHSA-5g3w-7p47-pppf](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-5g3w-7p47-pppf) | High | >= 1.7.0, < 1.108.568 | 1.108.568 | - | 2026-12-26 | found in our own review |
 | [GHSA-5c34-c3pq-8h8j](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-5c34-c3pq-8h8j) | Medium | < 1.108.568 | 1.108.568 | - | 2026-12-26 | found in our own review |
-| [GHSA-rvm5-48gq-5j3f](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-rvm5-48gq-5j3f) | Medium | >= 1.3.1, < 1.108.566 | 1.108.566 | 2026-11-13 | 2026-12-26 | [@harsh2929](https://github.com/harsh2929) and others |
+| [GHSA-rvm5-48gq-5j3f](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-rvm5-48gq-5j3f) | Medium | >= 1.3.1, < 1.108.566 | 1.108.566 | 2026-11-13 | 2026-12-26 | [@harsh2929](https://github.com/harsh2929) and two other reporters |
 | [GHSA-96m6-h4j7-xfxm](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-96m6-h4j7-xfxm) | Medium | >= 1.3.2, < 1.108.566 | 1.108.566 | 2026-11-25 | 2026-12-26 | [@pzr21](https://github.com/pzr21) |
 | [GHSA-xppv-mfjq-h2fg](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-xppv-mfjq-h2fg) | Low | >= 1.108.94, < 1.108.566 | 1.108.566 | 2026-11-25 | 2026-12-26 | [@Liam-G](https://github.com/Liam-G) |
 | [GHSA-7r3q-7695-cw23](https://github.com/jgravelle/jcodemunch-mcp/security/advisories/GHSA-7r3q-7695-cw23) | Medium | < 1.108.565 | 1.108.565 | - | 2026-12-26 | found in our own review |
