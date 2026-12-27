@@ -59,11 +59,11 @@ def test_the_upgrade_line_names_the_highest_fixed_version():
     """The line said 1.108.394 while fixes up to 1.108.569 were published, so a
     reader who followed it could keep eight known faults."""
     highest = max(_version(row[3]) for row in _advisory_rows())
-    named = re.findall(r"(\d+\.\d+\.\d+) or later has every fix listed", _section(ADVISORIES))
-    assert len(named) == 1, f"expected one upgrade line under the table, found {named}"
-    assert _version(named[0]) == highest
-    intro = re.findall(r"on\s+(\d+\.\d+\.\d+)\s+or\s+later\s+you\s+have\s+all", _section(ADVISORIES))
-    assert [_version(v) for v in intro] == [highest], "the introduction names another version"
+    section = _section(ADVISORIES)
+    assert re.search(r"\d+\.\d+\.\d+ or later has every fix listed", section), "no upgrade line"
+    # Every "X or later" in the section, so an old line left beside the new one fails too.
+    named = re.findall(r"(\d+\.\d+\.\d+)\s+or\s+(?:later|newer|above)", section)
+    assert {_version(v) for v in named} == {highest}, f"the text says {named}"
 
 
 def test_the_counts_in_the_introduction_are_the_tables():
