@@ -7,6 +7,8 @@ from jcodemunch_mcp.tools.get_impact_preview import get_impact_preview
 from jcodemunch_mcp.tools.get_blast_radius import get_blast_radius
 from jcodemunch_mcp.tools.find_references import find_references
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # ---------------------------------------------------------------------------
 # Shared fixture builder

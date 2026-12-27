@@ -23,6 +23,8 @@ from jcodemunch_mcp.tools.get_dead_code_v2 import (
     _SIGNAL_NAMES,
 )
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _build(tmp_path, files):
     src = tmp_path / "src"

@@ -23,6 +23,8 @@ from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
 from jcodemunch_mcp.tools.check_edit_safe import check_edit_safe
 from jcodemunch_mcp.tools.check_references import _name_through
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 NL = chr(10)
 
 _TARGET = ("C.java", "public class C {\n    public int file() {\n        return 1;\n    }\n}\n")

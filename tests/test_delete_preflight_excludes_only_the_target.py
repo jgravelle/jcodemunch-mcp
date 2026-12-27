@@ -17,11 +17,15 @@ never licenses one.
 """
 from __future__ import annotations
 
+import pytest
+
 from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
 from jcodemunch_mcp.tools.check_edit_safe import check_edit_safe
 from jcodemunch_mcp.tools.check_references import check_references
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 _ABSENCE = ("safe_to_delete", "internal_only", "test_coverage_only")
 

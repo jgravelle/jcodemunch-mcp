@@ -16,6 +16,8 @@ from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 JS = "class Store {\n  #hidden = 1;\n  remove() {}\n}\nfunction free() {}\nexports.drop = function () {};\n"
 
 

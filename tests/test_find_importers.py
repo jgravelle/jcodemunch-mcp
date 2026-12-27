@@ -9,6 +9,8 @@ from jcodemunch_mcp.tools.find_references import find_references
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.storage import IndexStore
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # ---------------------------------------------------------------------------
 # Unit tests: extract_imports
@@ -787,6 +789,7 @@ class TestFindImporters:
         )
         assert "error" in result
 
+    @pytest.mark.usefixtures("the_disk_confirms")
     def test_old_index_graceful_note(self, tmp_path):
         """Index with no import data returns graceful note (simulated old index)."""
         src = tmp_path / "src"
@@ -1187,6 +1190,7 @@ class TestImportsPersistence:
         refs = [i["specifier"] for i in index.imports["fact_orders.sql"]]
         assert "dim_client" in refs
 
+    @pytest.mark.usefixtures("the_disk_confirms")
     def test_imports_merged_on_incremental(self, tmp_path):
         src = tmp_path / "src"
         store_path = tmp_path / "store"

@@ -18,9 +18,13 @@ and `http/`, `github.com/pkg/errors` and `errors/`. Those keep 1.0 here.
 
 from __future__ import annotations
 
+import pytest
+
 from jcodemunch_mcp.tools._corpus_adequacy import UNPROVEN_CEILING
 from jcodemunch_mcp.tools.find_dead_code import find_dead_code
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 ORDER_REPO_GO = "package repository\n\ntype OrderRepo struct{ db string }\n"
 PICK_SERVICE_GO = (
@@ -69,6 +73,7 @@ def test_the_default_call_withholds_them_and_says_how_many(tmp_path):
     assert out["go_module_unknown_withheld"] == 3
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_under_a_go_mod_the_graph_answers_and_nothing_is_capped(tmp_path):
     """L-264 maps the import through `go.mod`: the imported package is live,
     the orphan is proven dead at 1.0, and nothing is withheld."""
@@ -142,6 +147,7 @@ def test_an_unreadable_go_mod_maps_nothing(tmp_path):
     assert "go_module_unknown" in dead["orphan/orphan.go"]["confidence_capped_by"]
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_go_mod_written_after_the_index_loaded_does_not_lift_the_cap(tmp_path):
     """Review of L-59: the cap reads the map the index built its edges from.
     A fresh read of a `go.mod` written later lifted the cap while the edges
@@ -168,6 +174,7 @@ def test_an_index_with_no_local_tree_maps_no_go_file():
     assert go_file_outside_module_map(idx, "a/a.py") is False
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_check_delete_safe_does_not_certify_an_unmapped_go_symbol(tmp_path):
     """Capping the report does not cap the tool that acts on it (09-01)."""
     from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe

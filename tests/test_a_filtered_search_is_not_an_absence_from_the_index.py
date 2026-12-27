@@ -16,6 +16,8 @@ import pytest
 from jcodemunch_mcp import server
 from jcodemunch_mcp.tools.search_symbols import search_symbols
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):

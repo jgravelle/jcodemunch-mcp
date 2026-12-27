@@ -26,6 +26,8 @@ import pytest
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 A = (
     "from pkg import b\n"
     "from pkg.globals import request\n"

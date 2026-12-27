@@ -3,6 +3,8 @@
 import pytest
 from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 class TestPlanTurn:
     """Tests for plan_turn function."""

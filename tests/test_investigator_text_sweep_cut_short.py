@@ -24,6 +24,8 @@ from jcodemunch_mcp.investigator import REFUTED, SATISFIED, UNESTABLISHED
 from jcodemunch_mcp.investigator.deletion_safety import investigate_deletion_safety
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 # `aaa.py` sorts ahead of `main.py`, so a page of 20 lines is all its own.
 _OWN_MENTIONS = 30
 

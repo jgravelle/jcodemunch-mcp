@@ -9,6 +9,8 @@ from jcodemunch_mcp.tools.search_symbols import (
 )
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # ---------------------------------------------------------------------------
 # Unit tests: _trigrams

@@ -2,7 +2,11 @@
 
 from pathlib import Path
 
+import pytest
+
 from tests.conftest_helpers import create_mini_index
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 class TestNegativeEvidence:

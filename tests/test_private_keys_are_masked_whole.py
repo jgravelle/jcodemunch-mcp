@@ -33,6 +33,8 @@ from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.search_symbols import search_symbols
 from jcodemunch_mcp.tools.search_text import search_text
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 DASHES = "-" * 5
 MARK = "[REDACTED:private_key]"
 LABELS = [
@@ -309,6 +311,7 @@ def test_a_search_that_lands_inside_the_key(repo, context):
         _clean(_served(repo, {"results": got["results"]}), repo.key)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_reference_scan_shows_no_key_line(repo):
     (repo.src / "conf.py").write_bytes(
         (repo.src / "conf.py")
@@ -485,6 +488,7 @@ def test_a_piece_of_a_key_is_known_by_its_file(tmp_path, monkeypatch, call):
     assert "error" not in raw[:60] and _seen(raw, key), raw[:300]
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_file_changed_on_disk_is_read_from_there_too(tmp_path, monkeypatch):
     """`search_ast` cuts the file on disk, which can hold a key the index's copy lacks."""
     old, new = _key(15), _key(16)
@@ -494,6 +498,7 @@ def test_a_file_changed_on_disk_is_read_from_there_too(tmp_path, monkeypatch):
     assert "LISTED.append" in out and not _seen(out, old + new)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_file_gone_from_the_disk_is_known_by_the_index(tmp_path, monkeypatch):
     key = _key(28)
     serve = _index_for_server(tmp_path, monkeypatch, _pieces(key))
@@ -569,6 +574,7 @@ REPLIES = {
 }
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("tool", REPLIES)
 def test_no_reply_shows_a_signature_or_summary_stored_with_the_key(
     tmp_path, monkeypatch, tool
@@ -782,6 +788,7 @@ def test_a_remote_embedding_provider_gets_no_key(monkeypatch):
     assert sent.count("SIGNING = ") == 2 and MARK in sent and not _seen(sent, key)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("route", ["embed_repo", "search_symbols"])
 def test_the_symbols_sent_to_be_embedded_hold_no_piece_of_a_key(
     tmp_path, monkeypatch, route
@@ -873,6 +880,7 @@ def test_a_summarizer_context_line_and_a_cut_body_hold_no_key(monkeypatch):
     assert not _seen(summarizer._build_prompt([symbol]), key)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("on", [True, False])
 def test_the_snapshot_a_hook_writes_holds_no_key(tmp_path, monkeypatch, on):
     """A stored summary goes into it without passing the server's redaction."""
@@ -930,6 +938,7 @@ def test_a_file_the_index_does_not_hold_is_asked_too(tmp_path, monkeypatch):
     assert _seen(serve("get_project_intel"), key)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("copy", ["on-disk", "gone"])
 @pytest.mark.parametrize("route", ["embed_repo", "search_symbols", "summarize_repo"])
 def test_no_copy_in_the_index_is_no_reason_to_send_a_key(
@@ -1051,6 +1060,7 @@ def test_what_cannot_be_checked_is_masked_and_said(tmp_path, monkeypatch, fault)
     assert not _seen(json.dumps(got), [line for line in key if len(line) >= 40])
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_no_text_of_a_repository_makes_the_server_ask_for_a_path_outside_it(
     tmp_path, monkeypatch
 ):
@@ -1175,6 +1185,7 @@ def test_a_file_kept_in_a_cloud_is_read(tmp_path, monkeypatch):
             assert key_files._is_own_file(str(tmp_path), "x.txt") is own, hex(tag)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("stored", [True, False])
 def test_an_indexed_folder_that_became_a_link_is_not_followed(
     tmp_path, monkeypatch, stored
@@ -1213,6 +1224,7 @@ def test_an_indexed_folder_that_became_a_link_is_not_followed(
     assert tmp_path / "src" not in asked  # resolving asks for what a link names
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_file_a_link_leads_to_counts_as_not_read(tmp_path, monkeypatch):
     """`get_project_intel` reads a linked `.env.example`; the masking does not."""
     from jcodemunch_mcp.key_files import mask_reply_keys
@@ -1316,6 +1328,7 @@ def test_a_large_file_that_a_reply_only_names_is_not_read(tmp_path, monkeypatch,
         key_files._pieces_of(tmp_path / "src" / "n.py")
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_path_stays_readable_and_no_notice_comes_without_a_mask(
     tmp_path, monkeypatch
 ):

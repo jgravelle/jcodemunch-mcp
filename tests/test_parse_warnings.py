@@ -12,6 +12,8 @@ import pytest
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # ---------------------------------------------------------------------------
 # T17 — missing_extractors

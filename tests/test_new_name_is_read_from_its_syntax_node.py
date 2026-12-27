@@ -20,6 +20,8 @@ from jcodemunch_mcp.tools._name_nodes import BARE, MEMBER, occurrences
 from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 UTIL = "def helper():\n    return 42\n"
 
 
@@ -256,6 +258,7 @@ def _drop_spans(tmp_path, where):
     _cache_clear()
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_symbol_without_a_span_does_not_open_the_whole_file(tmp_path):
     """The doubt covers what no known span holds, not a local of another function."""
     consumer = IMPORT + "def lost():\n    return 0\n\ndef other():\n    result = 1\n    return result\n\nhelper()\n"
@@ -266,6 +269,7 @@ def test_a_symbol_without_a_span_does_not_open_the_whole_file(tmp_path):
     assert r["safe"] is True, r
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_file_the_index_has_no_symbols_for_counts_every_use(tmp_path):
     consumer = IMPORT + "def other():\n    result = 1\n    return result\n\nhelper()\n"
     r = _rename(tmp_path, {"util.py": UTIL, "consumer.py": consumer}, "helper", "result")

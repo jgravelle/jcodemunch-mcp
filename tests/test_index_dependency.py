@@ -9,6 +9,8 @@ and every honest-failure path.
 
 import json
 
+import pytest
+
 from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.index_dependency import (
@@ -16,6 +18,8 @@ from jcodemunch_mcp.tools.index_dependency import (
     _pep503_normalize,
     _safe_snapshot_name,
 )
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 def _index_host(src, store):

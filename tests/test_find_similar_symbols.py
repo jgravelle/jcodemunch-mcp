@@ -23,6 +23,8 @@ from jcodemunch_mcp.tools._utils import resolve_repo
 from jcodemunch_mcp.tools.find_similar_symbols import find_similar_symbols
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _make_repo(tmp_path: Path, files: dict) -> tuple[str, str]:
     for rel, content in files.items():
@@ -248,6 +250,7 @@ def _orthogonal_render_cluster(tmp_path_factory):
 
 
 class TestClusterEvidence:
+    @pytest.mark.usefixtures("the_disk_confirms")
     def test_counts_only_local_qualifying_edges(self, tmp_path):
         files = {
             **_RENDER_PAIR,
@@ -363,6 +366,7 @@ def test_cold_groups_report_only_actual_slices(tmp_path):
     assert limits["pair_cap_reached"] is False
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("sizes", [(100, 100), (101, 100)])
 def test_warm_groups_count_eligible_postings(tmp_path, sizes):
     from jcodemunch_mcp.tools.search_symbols import search_symbols

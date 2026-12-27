@@ -23,6 +23,8 @@ import pytest
 from jcodemunch_mcp.tools import get_dead_code_v2 as v2
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 # Two Python files joined by an import, so the index has an import graph and
 # the tool runs its three-signal path (the call-graph-only path already asks
 # every file).

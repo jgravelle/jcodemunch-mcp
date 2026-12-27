@@ -19,9 +19,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from jcodemunch_mcp.encoding.schemas import find_importers as fi_schema
 from jcodemunch_mcp.tools.find_importers import find_importers
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 SCOPED = {
     "run.py": "import importlib\n\ndef make(name):\n    return importlib.import_module(f'adapters.{name}')\n",
@@ -133,6 +137,7 @@ def test_the_investigator_does_not_call_a_loadable_importer_dead(tmp_path):
     assert "export_not_imported" in r["refuted_obligations"]
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_the_disclosure_survives_the_compact_encoding(tmp_path):
     repo, storage = _index(tmp_path, SCOPED)
     r = find_importers(repo, file_path="adapters/alpha.py", storage_path=storage)

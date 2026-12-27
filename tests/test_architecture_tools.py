@@ -6,6 +6,8 @@ from jcodemunch_mcp.tools.get_dependency_cycles import get_dependency_cycles, _f
 from jcodemunch_mcp.tools.get_coupling_metrics import get_coupling_metrics
 from jcodemunch_mcp.tools.get_layer_violations import get_layer_violations, _file_to_layer
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # ---------------------------------------------------------------------------
 # Shared fixture builders

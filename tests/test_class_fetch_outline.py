@@ -13,6 +13,8 @@ import pytest
 from jcodemunch_mcp.tools.get_symbol import get_symbol_source
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 PY = '''
 class Router:
     """Routes requests."""

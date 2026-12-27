@@ -24,6 +24,8 @@ import pytest
 import jcodemunch_mcp.config as config_module
 from jcodemunch_mcp import server
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 _FAKE_KEY = "AKIA" + "IOSFODNN7EXAMPLE"
 
 # Near the 500 KB per-file indexing cap (512,000 bytes by default), so the

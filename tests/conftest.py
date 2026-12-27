@@ -14,6 +14,13 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 
+def pytest_configure(config):
+    """The workers share the compiling of the test files (see `compile_once.py`)."""
+    from tests.compile_once import compile_my_share
+
+    compile_my_share(config)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_network():
     """No test reaches the network (STANDARD N5).

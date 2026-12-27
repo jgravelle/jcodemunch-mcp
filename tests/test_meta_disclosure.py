@@ -15,6 +15,8 @@ from jcodemunch_mcp.tools.get_hotspots import get_hotspots
 from jcodemunch_mcp.tools.get_repo_health import get_repo_health
 from jcodemunch_mcp.tools.search_symbols import search_symbols
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _first_function_id(repo, store):
     """Return the symbol ID of the first function in the index."""

@@ -19,6 +19,8 @@ from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 FILES = {"m.py": "def helper(x):\n    return x\n", "small.py": "y = 1\n"}
 FOUND, UNREAD = "name_in_left_out_file", "left_out_files_not_searched"
 
@@ -92,6 +94,7 @@ def test_a_data_file_is_not_asked_whatever_its_size(project):
     assert check["safe"] is True
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_collision_stands_and_the_plan_names_the_file_all_the_same(project):
     project.index({"big.py": "from m import helper\n"})
     (project.path / "m.py").write_text(FILES["m.py"] + "\n\ndef compute():\n    pass\n", encoding="utf-8")

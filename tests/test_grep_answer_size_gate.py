@@ -23,6 +23,8 @@ import pytest
 
 from jcodemunch_mcp.cli.hooks import grep_answer, run_pretooluse
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _run(payload: dict) -> str:
     out = io.StringIO()

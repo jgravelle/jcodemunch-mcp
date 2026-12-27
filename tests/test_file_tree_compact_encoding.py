@@ -18,6 +18,8 @@ import pytest
 from jcodemunch_mcp.encoding import encode_response
 from jcodemunch_mcp.encoding.decoder import decode
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 FILES = {
     "README.md": "# demo\n",
     "Makefile": "all:\n\techo hi\n",

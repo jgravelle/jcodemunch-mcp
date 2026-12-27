@@ -30,6 +30,8 @@ from jcodemunch_mcp.tools import get_dead_code_v2 as v2
 from jcodemunch_mcp.tools._call_graph import FileWords
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 PYTHON_PAIR = {
     "util.py": "def b():\n    return 1\n",
     "py.py": "from util import b\n\ndef a():\n    return b()\n",
@@ -234,6 +236,7 @@ def test_each_file_is_built_once_however_many_functions_ask(tmp_path, monkeypatc
     assert len(built) <= 12, len(built)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_asking_other_files_about_a_plain_name_does_not_grow_with_the_files(tmp_path, monkeypatch):
     """A dead plain-named function costs a dictionary read, not one question per other file."""
     asked = []
@@ -286,6 +289,7 @@ def test_a_prototype_whose_name_is_on_its_second_line_is_not_a_call(tmp_path):
     assert ("a.c", "unused_thing") in _without_callers(_run(repo, store))
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_compound_name_is_not_asked_of_every_file_that_holds_its_words(tmp_path, monkeypatch):
     """Every word of `get-item-F-I` is in every file; its pairs are not. Questions must not grow with the files."""
 
@@ -331,6 +335,7 @@ def _callbacks_everywhere(files_n):
     return files
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_name_defined_in_every_file_is_worked_out_once_not_once_per_function(tmp_path, monkeypatch):
     """Seven callbacks in N files are 7N functions; asking each file per function is 7N times N questions."""
     asked = []
@@ -353,6 +358,7 @@ def test_a_name_defined_in_every_file_is_worked_out_once_not_once_per_function(t
     assert counts[16] <= 5 * counts[4] + 40, counts
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_shared_name_that_one_file_calls_is_live_everywhere_but_the_answer_skips_the_asker(tmp_path):
     """Two files define `init`; a third calls it. Both definitions are live; a lone definer is not its own caller."""
     files = {

@@ -29,6 +29,8 @@ from jcodemunch_mcp.tools.get_call_hierarchy import get_call_hierarchy
 from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _index(tmp_path, files: dict[str, str]):
     src = tmp_path / "src"
@@ -205,6 +207,7 @@ def _chain(n: int) -> dict[str, str]:
     return files
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_the_umbrella_walk_stops_at_the_hop_cap_and_says_so(tmp_path):
     cap = _call_graph.C_UMBRELLA_HOPS
     repo, store = _index(tmp_path / "in", _chain(cap))

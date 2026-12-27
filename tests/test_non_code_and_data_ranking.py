@@ -25,6 +25,8 @@ from jcodemunch_mcp.tools.get_ranked_context import get_ranked_context
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.search_symbols import search_symbols
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # --- rank_factor ---------------------------------------------------------------
 

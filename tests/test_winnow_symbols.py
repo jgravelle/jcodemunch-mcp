@@ -11,6 +11,8 @@ import pytest
 from jcodemunch_mcp.tools.winnow_symbols import winnow_symbols
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _build_repo(tmp_path):
     src = tmp_path / "src"

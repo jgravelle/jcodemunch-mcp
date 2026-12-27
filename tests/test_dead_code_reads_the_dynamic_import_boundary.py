@@ -17,11 +17,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from jcodemunch_mcp.tools._corpus_adequacy import UNPROVEN_CEILING
 from jcodemunch_mcp.tools.check_delete_safe import check_delete_safe
 from jcodemunch_mcp.tools.find_dead_code import find_dead_code
 from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 SCOPED = {
     "run.py": "import importlib\n\ndef make(name):\n    return importlib.import_module(f'adapters.{name}')\n",
