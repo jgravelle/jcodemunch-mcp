@@ -62,6 +62,18 @@ def test_the_upgrade_line_names_the_highest_fixed_version():
     named = re.findall(r"(\d+\.\d+\.\d+) or later has every fix listed", _section(ADVISORIES))
     assert len(named) == 1, f"expected one upgrade line under the table, found {named}"
     assert _version(named[0]) == highest
+    intro = re.findall(r"on\s+(\d+\.\d+\.\d+)\s+or\s+later\s+you\s+have\s+all", _section(ADVISORIES))
+    assert [_version(v) for v in intro] == [highest], "the introduction names another version"
+
+
+def test_the_counts_in_the_introduction_are_the_tables():
+    words = "zero one two three four five six seven eight nine ten eleven twelve".split()
+    words += "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+    match = re.search(r"(\w+)\s+of\s+the\s+(\w+)\s+came\s+from\s+our\s+own\s+review", _section(ADVISORIES))
+    assert match, "the introduction no longer says how many we found ourselves"
+    rows = _advisory_rows()
+    own = [row for row in rows if row[6] == "found in our own review"]
+    assert [match[1].lower(), match[2].lower()] == [words[len(own)], words[len(rows)]]
 
 
 def test_each_advisory_has_one_row_newest_fix_first():

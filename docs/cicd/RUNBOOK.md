@@ -225,9 +225,11 @@ its row to the table under "Past advisories" in `SECURITY.md`:
 
 1. Put the row where its "Fixed in" version belongs, newest first, with the
    facts of the published advisory and the PyPI upload date in UTC.
-2. If it raises the highest "Fixed in" version, change the version in the line
-   under the table too. `tests/test_security_md_policy.py` fails when the two
-   differ. No test can see a row that is missing: the tests read no network.
+2. Correct the counts in the introduction. If the row raises the highest
+   "Fixed in" version, change that version in the introduction and in the line
+   under the table. `tests/test_security_md_policy.py` fails when they and the
+   table differ. No test can see a row that is missing: the tests read no
+   network.
 3. Open the pull request the same day. It needs no CHANGELOG entry and no
    release.
 
