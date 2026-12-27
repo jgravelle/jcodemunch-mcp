@@ -39,6 +39,8 @@ from jcodemunch_mcp.tools.get_symbol_provenance import get_symbol_provenance
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 SRC = Path(__file__).resolve().parent.parent / "src" / "jcodemunch_mcp"
 
 SITES = {

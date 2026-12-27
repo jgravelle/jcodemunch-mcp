@@ -7,8 +7,12 @@ These back the v2.0.0-alpha behavior changes in search_symbols:
          token_budget is actually respected when detail_level="full".
 """
 
+import pytest
+
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.search_symbols import search_symbols
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 def _seed_repo_with_symbols(tmp_path):

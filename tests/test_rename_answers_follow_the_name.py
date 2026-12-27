@@ -19,6 +19,8 @@ from jcodemunch_mcp.tools.check_rename_safe import check_rename_safe
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.plan_refactoring import plan_refactoring
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 class Answer:
     def __init__(self, check, plan):
@@ -102,6 +104,7 @@ def _app(chain, taken):
     return "app.js", template.format(taken=taken[1])
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("chain", CHAINS)
 def test_a_name_taken_behind_a_chain_is_never_safe(ask, chain):
     files, symbol = CHAINS[chain]
@@ -127,6 +130,7 @@ def test_a_free_name_stays_safe_and_every_file_is_edited(ask, chain):
         assert got.edited == writes, (depth, got.edited)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_module_held_by_name_carries_the_name(ask):
     core = {"pkg/sub/__init__.py": "from .core import helper\n", "pkg/sub/core.py": PY}
     for init, use in (
@@ -139,6 +143,7 @@ def test_a_module_held_by_name_carries_the_name(ask):
         assert "app.py" in got.edited, (init, use, got.edited)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_name_beside_a_qualified_use_is_no_clash(ask):
     chain = {"a/b/index.js": "export { helper } from './c.js';\n", "a/b/c.js": JS}
     app = "import * as b from './b/index.js';\n\nexport function compute() { return b.helper(); }\n"
@@ -235,6 +240,7 @@ def test_a_go_edit_leaves_another_things_member_alone(ask):
     assert [b["new_text"].strip() for b in blocks] == ["Rank()"], blocks
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("path, new", [
     ("sort", "sort"), ("math/rand/v2", "rand"), ("gopkg.in/yaml.v3", "yaml"),
     ("github.com/x/go-odd", "odd"), ("github.com/x/unlike", "odd"),
@@ -320,6 +326,7 @@ TAKERS = {
 }
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("how", TAKERS)
 def test_a_ruby_method_is_met_in_every_class_that_has_it(ask, how):
     for run, safe in ((CLASH, None), (FREE, True)):
@@ -642,6 +649,7 @@ def test_a_whole_module_called_by_the_name_is_not_the_name(ask):
 
 # ── More of Go ─────────────────────────────────────────────────────────────
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("top", [
     "/*\npackage lib is an example\n*/\n", "// package lib\n\n", "\ufeff", "/* x */ ",
 ])
@@ -652,6 +660,7 @@ def test_a_go_package_clause_is_read_past_its_comments(ask, top):
         assert got.safe is False and got.edited == {"a.go", "b.go"}, got.check
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_go_file_built_on_its_own_is_another_program(ask):
     alone = "//go:build ignore\n\npackage main\n\nfunc order(x []int) {}\n\nfunc main() { order(nil) }\n"
     got = _go(ask, {"a.go": ORDER, "gen.go": alone}, "rank", "a.go::order#function")
@@ -667,6 +676,7 @@ def test_a_go_dot_import_leaves_an_exported_name_undecided(ask):
     assert _go(ask, {"a.go": ORDER, "b.go": dot}, "rank").safe is True
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_go_test_package_that_takes_every_name_is_named(ask):
     lib = {"go.mod": "module m\n", "lib/a.go": "package lib\n\nfunc Order() int { return 1 }\n"}
     test = 'package lib_test\n\nimport . "m/lib"\n\nfunc f() { _ = Order() }\n'
@@ -687,6 +697,7 @@ def test_a_go_type_used_as_a_member_is_named(ask):
     assert "type D struct{ Root }" in _planned(got, files, "b.go")
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_go_method_of_the_new_name_in_another_file_is_undecided(ask):
     files = {"a.go": "package main\n\ntype T struct{}\n\nfunc (t T) Order() {}\n",
              "b.go": "package main\n\nfunc (t *T) Rank() {}\n"}
@@ -714,6 +725,7 @@ LOOSE = {
 }
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("how", LOOSE)
 def test_a_ruby_call_that_may_be_this_method_is_undecided_and_named_not_edited(ask, how):
     for run, safe in ((CLASH, None), (FREE, True)):
@@ -752,6 +764,7 @@ def test_a_ruby_method_of_the_new_name_in_the_family_is_undecided(ask, b):
     assert (got.safe, got.why, got.plan_safe) == (None, "name_in_use", None), got.check
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_ruby_parent_that_calls_the_new_name_is_undecided(ask):
     base = "class Base\n  def run\n    compute\n  end\n\n  def compute\n    1\n  end\nend\n"
     a = "class A < Base\n  def helper\n    2\n  end\nend\n"
@@ -874,6 +887,7 @@ def test_a_ruby_use_that_an_edit_could_break_is_named_not_edited(ask, b):
     assert [p.split(":")[0] for p in _warned(got)["uses_not_certain"]] == ["b.rb"]
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_ruby_script_is_one_run_of_code(ask):
     for script, safe in (("include M\ncompute = 5\nputs helper + compute\n", None),
                          ("include M\nputs helper\n\ndef go\n  compute = 5\n  compute + 1\nend\n", True)):

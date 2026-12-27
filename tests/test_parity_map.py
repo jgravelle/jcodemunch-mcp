@@ -16,8 +16,12 @@ Covers:
 
 from pathlib import Path
 
+import pytest
+
 from jcodemunch_mcp.tools.get_parity_map import get_parity_map
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 # Source tree (legacy/) ported to target tree (v2/).

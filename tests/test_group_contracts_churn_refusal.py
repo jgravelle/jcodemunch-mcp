@@ -18,6 +18,8 @@ from jcodemunch_mcp.tools.get_group_contracts import get_group_contracts
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.package_registry import invalidate_registry_cache
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,6 +130,7 @@ def test_the_unmeasured_count_covers_contracts_past_the_page(tmp_path, monkeypat
     assert page["churn_unmeasured_count"] == total
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_an_unmeasured_churn_sorts_after_a_measured_one(tmp_path, monkeypatch):
     ids, store = _group(tmp_path)
     _write(tmp_path / "provider" / "extra.py", "def unused_export():\n    return 42\n")

@@ -26,6 +26,8 @@ from jcodemunch_mcp.tools import _utils
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.list_repos import list_repos
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _project(root: Path, name: str) -> Path:
     folder = root / name

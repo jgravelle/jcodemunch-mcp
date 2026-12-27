@@ -20,6 +20,8 @@ import pytest
 
 import jcodemunch_mcp.config as config_module
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _content(res):
     from mcp.types import CallToolResult

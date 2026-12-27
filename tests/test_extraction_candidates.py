@@ -5,6 +5,8 @@ from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.tools.get_extraction_candidates import get_extraction_candidates
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 _PROVIDERS = {
     # Four conditionals plus the straight-through path give complexity 5.
@@ -36,6 +38,7 @@ def _index_callers(src, store):
     return result["repo"]
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("extension", ["py", "ts"])
 def test_only_invoking_importers_cross_the_caller_threshold(tmp_path, extension):
     src = tmp_path / "src"
@@ -163,6 +166,7 @@ def test_python_decorators_and_callback_arguments_count_as_uses(tmp_path):
     assert result["call_analysis"]["complete"] is True
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_missing_cached_importer_keeps_the_supported_caller(tmp_path):
     src = tmp_path / "src"
     src.mkdir()

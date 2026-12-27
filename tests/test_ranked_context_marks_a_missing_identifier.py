@@ -19,6 +19,8 @@ from unittest.mock import patch
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 QUERY = "zzqqxxNotARealSymbolAtAll"
 WARNING_KEY = "⚠ warning"
 

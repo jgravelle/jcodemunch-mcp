@@ -24,6 +24,9 @@ from jcodemunch_mcp.tools.search_ast import search_ast
 from jcodemunch_mcp.tools.search_text import search_text
 
 LONG = "a" * 300_000
+#: A search that never ends uses its whole budget. The tests that only ask what a
+#: cut answer says give it this many seconds; one test per tool keeps the shipped 2.
+SHORT = "0.5"
 
 
 @pytest.fixture(scope="module")
@@ -51,23 +54,29 @@ def _apart(code, *args):
 
 _TEXT = """
 import json, sys, time
-from jcodemunch_mcp.tools.search_text import search_text
+import jcodemunch_mcp.tools.search_text
+tool = sys.modules["jcodemunch_mcp.tools.search_text"]
+if len(sys.argv) > 4:
+    tool._REGEX_BUDGET_SEC = float(sys.argv[4])
 began = time.perf_counter()
-got = search_text(sys.argv[1], sys.argv[3], is_regex=True, storage_path=sys.argv[2])
+got = tool.search_text(sys.argv[1], sys.argv[3], is_regex=True, storage_path=sys.argv[2])
 print(json.dumps([time.perf_counter() - began, got]))
 """
 _AST = """
 import json, sys, time
-from jcodemunch_mcp.tools.search_ast import search_ast
+import jcodemunch_mcp.tools.search_ast
+tool = sys.modules["jcodemunch_mcp.tools.search_ast"]
+if len(sys.argv) > 4:
+    tool.REGEX_BUDGET_SEC = float(sys.argv[4])
 began = time.perf_counter()
-got = search_ast(sys.argv[1], pattern=sys.argv[3], storage_path=sys.argv[2])
+got = tool.search_ast(sys.argv[1], pattern=sys.argv[3], storage_path=sys.argv[2])
 print(json.dumps([time.perf_counter() - began, got]))
 """
 
 
 @pytest.mark.parametrize("query", ["(a|aa)+$", r"\w+zz", "a.*a.*zz", r"(?:\w|a)*zz", r"(?:\b){4000000000}zz"])
 def test_search_text_answers_and_says_it_was_cut(project, query):
-    seconds, got = _apart(_TEXT, *project, query)
+    seconds, got = _apart(_TEXT, *project, query, SHORT)
     assert got["timed_out"] is True and got["result_count"] == 0, got
     assert seconds < 10
     # An answer that was cut proves nothing about what is not there.
@@ -76,7 +85,7 @@ def test_search_text_answers_and_says_it_was_cut(project, query):
 
 @pytest.mark.parametrize("pattern", ["string:/(a|aa)+$/", "string:/(a+)+$/", r"comment:/\w+zz/"])
 def test_search_ast_answers_and_says_it_was_cut(project, pattern):
-    seconds, got = _apart(_AST, *project, pattern)
+    seconds, got = _apart(_AST, *project, pattern, SHORT)
     assert got["timed_out"] is True and "not complete" in got["note"], got
     assert seconds < 10
     text, _meta = search_ast_wire.encode("search_ast", got)
@@ -86,10 +95,12 @@ def test_search_ast_answers_and_says_it_was_cut(project, pattern):
 
 def test_what_was_found_before_the_cut_is_kept(project):
     # `early` is on the first line; the second line is the one that never ends.
-    _seconds, got = _apart(_TEXT, *project, r"early|\w+zz")
-    assert got["timed_out"] is True
+    # Both calls run with the shipped budget.
+    seconds, got = _apart(_TEXT, *project, r"early|\w+zz")
+    assert got["timed_out"] is True and 1.9 < seconds < 10
     assert [m["line"] for r in got["results"] for m in r["matches"]] == [1]
-    _seconds, got = _apart(_AST, *project, r"comment:/early|\w+zz/")
+    seconds, got = _apart(_AST, *project, r"comment:/early|\w+zz/")
+    assert 1.9 < seconds < 10
     assert got["timed_out"] is True and [m["line"] for m in got["matches"]] == [1]
 
 
@@ -246,8 +257,10 @@ def test_a_helper_that_cannot_start_is_a_cut_search(project, monkeypatch, error)
 
 _WINNOW = """
 import json, sys, time
-from jcodemunch_mcp.tools import winnow_symbols as tool
-tool.REGEX_BUDGET_SEC = 0.5
+import jcodemunch_mcp.tools.winnow_symbols
+tool = sys.modules["jcodemunch_mcp.tools.winnow_symbols"]
+if len(sys.argv) > 4:
+    tool.REGEX_BUDGET_SEC = float(sys.argv[4])
 criteria = [{"axis": "name", "op": "matches", "value": v} for v in json.loads(sys.argv[3])]
 began = time.perf_counter()
 got = tool.winnow_symbols(sys.argv[1], criteria, rank_by="name", order="asc", storage_path=sys.argv[2])
@@ -273,9 +286,9 @@ def test_winnow_symbols_answers_and_says_it_was_cut(functions):
     seconds, got = _apart(_WINNOW, *functions, json.dumps([r"_1$|^(\w+)+-"]))
     assert got["timed_out"] is True and "not complete" in got["note"], got
     assert [r["name"] for r in got["results"]] == ["a_1"], "what was found before the cut is kept"
-    assert seconds < 10
+    assert 1.9 < seconds < 10  # the shipped budget
     # Cut in the first of two patterns: no name is known to match both.
-    _seconds, got = _apart(_WINNOW, *functions, json.dumps([r"_1$|^(\w+)+-", "a"]))
+    _seconds, got = _apart(_WINNOW, *functions, json.dumps([r"_1$|^(\w+)+-", "a"]), SHORT)
     assert got["timed_out"] is True and got["results"] == [], got
 
 
