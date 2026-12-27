@@ -27,6 +27,8 @@ from jcodemunch_mcp.tools import search_text as st_mod
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.search_text import search_text
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _index(tmp_path, files: dict[str, str]):
     src = tmp_path / "src"
@@ -215,6 +217,7 @@ def test_line_endings_count_the_way_the_page_counts(tmp_path):
     assert cut["result_count"] + sum(m["matches"] for m in cut["more_files"]) == full["result_count"], (full, cut)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_stored_content_with_raw_carriage_returns_counts_like_the_page(tmp_path):
     # Indexing stores normalised text, but a content file written another way
     # (an older store, a copied cache) can hold bare CRs. The page reads in

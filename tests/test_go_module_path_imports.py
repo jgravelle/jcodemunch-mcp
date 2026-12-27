@@ -17,10 +17,14 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from jcodemunch_mcp.tools.find_dead_code import find_dead_code
 from jcodemunch_mcp.tools.find_importers import find_importers
 from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 # The shape of gin at 0f09c3a9: a library root package `gin` that imports its
 # own `binding` and `render` packages by module path.
@@ -218,6 +222,7 @@ def test_a_multi_file_go_package_is_one_stable_unit_for_coupling(tmp_path):
     assert (unstable, total) == (2, 5), (unstable, total)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_the_added_edge_is_not_stored(tmp_path):
     # Derived at every load, like the Kotlin declaration edges: a stored copy
     # would outlive a package that moved.

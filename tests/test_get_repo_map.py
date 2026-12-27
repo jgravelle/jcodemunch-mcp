@@ -11,8 +11,12 @@ Covers:
 
 from pathlib import Path
 
+import pytest
+
 from jcodemunch_mcp.tools.get_repo_map import get_repo_map
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 def _make_repo(tmp_path: Path, files: dict) -> tuple[str, str]:

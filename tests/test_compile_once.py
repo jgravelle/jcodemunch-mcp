@@ -14,9 +14,10 @@ import types
 from pathlib import Path
 
 import pytest
+from _pytest.assertion import rewrite
+
 from tests import compile_once as once
 
-rewrite = pytest.importorskip("_pytest.assertion.rewrite")
 PASSING = "def test_one():\n    assert 1 == 1\n"
 
 

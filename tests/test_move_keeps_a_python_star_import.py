@@ -15,6 +15,8 @@ import pytest
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.plan_refactoring import _format_import_line, plan_refactoring
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 HELPERS = "def a():\n    return 1\n\n\ndef c():\n    return 3\n"
 
 FILES = {

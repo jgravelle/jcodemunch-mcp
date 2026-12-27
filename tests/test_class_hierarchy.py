@@ -4,6 +4,8 @@ import pytest
 from jcodemunch_mcp.tools.get_class_hierarchy import get_class_hierarchy, _parse_bases
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # ---------------------------------------------------------------------------
 # Unit tests for _parse_bases

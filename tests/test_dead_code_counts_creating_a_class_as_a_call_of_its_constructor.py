@@ -21,6 +21,8 @@ import pytest
 from jcodemunch_mcp.tools import get_dead_code_v2 as v2
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 # case -> ({file: source}, ids that are created somewhere, ids nothing creates)
 CASES = {
     "python: created in a function of its own file": (

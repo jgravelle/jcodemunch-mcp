@@ -2,11 +2,15 @@
 
 from pathlib import Path
 
+import pytest
+
 from jcodemunch_mcp.tools.assemble_task_context import (
     assemble_task_context,
     _classify_intent,
 )
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 def _make_repo(tmp_path: Path, files: dict) -> tuple[str, str]:

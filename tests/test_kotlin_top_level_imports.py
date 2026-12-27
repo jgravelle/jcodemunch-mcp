@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 ROOT_FILES = {
     "app/src/main/kotlin/com/acme/app/mapper/SnapshotMapper.kt": (
         "package com.acme.app.mapper\n\n"
@@ -121,6 +123,7 @@ def test_a_name_the_package_does_not_declare_resolves_to_nothing(tmp_path):
             assert target is None, e
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_moved_declaration_moves_its_edge_on_reindex(tmp_path):
     """The added edge is derived again, so a stale one does not survive."""
     from jcodemunch_mcp.tools.index_folder import index_folder
@@ -284,6 +287,7 @@ def _stored_import_rows(store):
     return rows
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_derived_edges_are_never_stored(tmp_path):
     """Stored rows hold what the file wrote, on the first index and an incremental one."""
     from jcodemunch_mcp.parser.imports import JVM_DECLARED_EDGE_KEY

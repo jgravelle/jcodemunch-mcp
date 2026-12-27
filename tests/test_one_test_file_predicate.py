@@ -50,6 +50,8 @@ from jcodemunch_mcp.tools.get_dead_code_v2 import get_dead_code_v2
 from jcodemunch_mcp.tools.get_file_risk import get_file_risk
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 SRC = Path(__file__).resolve().parent.parent / "src" / "jcodemunch_mcp"
 AUTHORITY = "tools/_test_paths.py"
 
@@ -323,6 +325,7 @@ def _consumer_repo(root: Path, importer: str) -> tuple[str, str]:
 LOOKS_LIKE_A_TEST = ["models/pod_spec.py", "models/api_spec.py"]
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("tool", [check_delete_safe, check_edit_safe], ids=["delete", "edit"])
 @pytest.mark.parametrize("importer", LOOKS_LIKE_A_TEST)
 def test_a_production_consumer_named_like_a_spec_blocks_as_any_other(tmp_path, tool, importer):

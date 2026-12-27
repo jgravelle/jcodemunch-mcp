@@ -33,6 +33,8 @@ from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.storage.sqlite_store import _cache_clear
 from jcodemunch_mcp.storage import IndexStore
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 # ============================================================
 # Helpers
@@ -226,6 +228,7 @@ class TestExtractRootPackageRust:
 
 class TestPackageNamesRoundTrip:
 
+    @pytest.mark.usefixtures("the_disk_confirms")
     def test_package_names_saved_and_loaded(self, tmp_path):
         src = tmp_path / "src"
         store_dir = tmp_path / "store"
@@ -244,6 +247,7 @@ class TestPackageNamesRoundTrip:
         assert hasattr(index, "package_names")
         assert "mylib" in index.package_names
 
+    @pytest.mark.usefixtures("the_disk_confirms")
     def test_old_index_without_package_names_loads_cleanly(self, tmp_path):
         """Simulate loading an old index that has no package_names in meta."""
         import sqlite3
@@ -274,6 +278,7 @@ class TestPackageNamesRoundTrip:
         assert hasattr(index, "package_names")
         assert index.package_names == []  # Empty list, not None, no crash
 
+    @pytest.mark.usefixtures("the_disk_confirms")
     def test_package_names_persisted_via_save_index(self, tmp_path):
         from jcodemunch_mcp.storage.sqlite_store import SQLiteIndexStore
         from jcodemunch_mcp.parser.symbols import Symbol

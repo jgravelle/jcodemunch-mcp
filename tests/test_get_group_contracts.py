@@ -14,6 +14,8 @@ from jcodemunch_mcp.tools.get_group_contracts import get_group_contracts
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.package_registry import invalidate_registry_cache
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 def _write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

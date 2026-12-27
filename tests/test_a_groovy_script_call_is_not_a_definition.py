@@ -17,6 +17,8 @@ import pytest
 
 from jcodemunch_mcp.parser.extractor import parse_file
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 @pytest.fixture(autouse=True)
 def _all_languages_enabled(monkeypatch):

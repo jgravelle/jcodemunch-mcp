@@ -26,6 +26,8 @@ from jcodemunch_mcp.storage import IndexStore
 from jcodemunch_mcp.tools import get_dead_code_v2 as v2
 from jcodemunch_mcp.tools.index_folder import index_folder
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 # One file per language: `used` is called only from inside `run`; `unused` is
 # called by nothing; `run` is called by nothing.
 SOURCES = {
@@ -108,6 +110,7 @@ def test_a_function_nothing_names_is_still_reported(tmp_path, language):
     assert "no_callers" in rows[(fname, "run")], rows
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("language", sorted(SOURCES))
 def test_the_answer_does_not_depend_on_the_python_beside_it(tmp_path, language):
     """The flip itself: the same file, with and without a call reference elsewhere."""
@@ -229,6 +232,7 @@ def test_call_graph_only_mode_is_unmoved_where_every_language_records_calls(tmp_
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("language", sorted(SOURCES))
 def test_call_graph_only_mode_does_not_depend_on_the_python_beside_it(tmp_path, language):
     """Alone, beside Python that calls nothing, beside Python that calls: one answer."""

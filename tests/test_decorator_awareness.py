@@ -12,6 +12,8 @@ from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.get_file_outline import get_file_outline
 from jcodemunch_mcp.tools.search_symbols import search_symbols
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 
 @pytest.fixture
 def decorator_test_repo(tmp_path):

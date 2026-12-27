@@ -788,6 +788,7 @@ def test_a_remote_embedding_provider_gets_no_key(monkeypatch):
     assert sent.count("SIGNING = ") == 2 and MARK in sent and not _seen(sent, key)
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 @pytest.mark.parametrize("route", ["embed_repo", "search_symbols"])
 def test_the_symbols_sent_to_be_embedded_hold_no_piece_of_a_key(
     tmp_path, monkeypatch, route

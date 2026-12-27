@@ -17,6 +17,8 @@ from jcodemunch_mcp.tools import search_text as st_mod
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.search_text import search_text
 
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
+
 ENGINE = '''import os
 
 TOKEN = "beacon at module level"

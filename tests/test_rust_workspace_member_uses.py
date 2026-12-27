@@ -23,8 +23,12 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from jcodemunch_mcp.tools.find_importers import find_importers
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 # The shape of ripgrep at 3fce3b5b: a root binary package whose source sits in
 # `crates/core/`, and library members whose directory names differ from their
@@ -142,6 +146,7 @@ def test_a_lib_name_and_lib_path_override_the_package_name(tmp_path):
     assert "crates/index/src/lib.rs" in _importers(repo, store, "crates/regex/src/literal.rs")
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_the_package_name_is_not_the_crate_name_when_lib_name_is_set(tmp_path):
     repo, store = _index(tmp_path, WORKSPACE)
     # `use grep_regex::literal` names no crate: the library is `rgx`. The one
@@ -198,6 +203,7 @@ def _stored_and_served_edges(tmp_path, repo, store, path):
     return {"served": served, "stored": stored}
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_the_added_edge_is_served_and_not_stored(tmp_path):
     repo, store = _index(tmp_path, WORKSPACE)
     edges = _stored_and_served_edges(tmp_path, repo, store, "crates/printer/src/lib.rs")
@@ -326,6 +332,7 @@ def test_a_library_at_the_package_root_never_reaches_build_rs(tmp_path):
     assert "y/src/lib.rs" in _importers(repo, store, "x/lib.rs")
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_target_file_is_never_the_file_a_path_names(tmp_path):
     # `src/bin/tool.rs` is a crate of its own, not the library module
     # `bin::tool`, so the path is an item of the library root. Read the served
@@ -418,6 +425,7 @@ def test_a_package_equal_to_its_key_is_no_rename(tmp_path):
     }, "u/src/lib.rs", "rx/src/lib.rs")
 
 
+@pytest.mark.usefixtures("the_disk_confirms")
 def test_a_brace_or_bracket_inside_a_string_does_not_move_the_reader(tmp_path):
     # `registry = "x{"` must not open a multi-line table that swallows the next
     # line's `path`; `"a]"` must not close an array early.

@@ -4,6 +4,8 @@ P1 of docs/prd-endpoint-infra-impact.md: collect_project_intel factor-out +
 downstream fusion. Fixture repos follow the test_endpoint_impact pattern.
 """
 
+import pytest
+
 from jcodemunch_mcp.tools.index_folder import index_folder
 from jcodemunch_mcp.tools.get_endpoint_impact import (
     get_endpoint_impact,
@@ -14,6 +16,8 @@ from jcodemunch_mcp.tools.get_project_intel import (
     get_project_intel,
     collect_project_intel,
 )
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 def _index(src, store):

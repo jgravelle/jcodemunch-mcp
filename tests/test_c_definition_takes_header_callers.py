@@ -10,8 +10,12 @@ takes nothing.
 
 from __future__ import annotations
 
+import pytest
+
 from jcodemunch_mcp.tools.get_call_hierarchy import get_call_hierarchy
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 
 def _index(tmp_path, files: dict[str, str]):

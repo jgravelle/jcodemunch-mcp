@@ -13,9 +13,13 @@ file (L-59): the absence is unknown, so the file is capped and names
 
 from __future__ import annotations
 
+import pytest
+
 from jcodemunch_mcp.tools._corpus_adequacy import UNPROVEN_CEILING
 from jcodemunch_mcp.tools.find_dead_code import find_dead_code
 from jcodemunch_mcp.tools.index_folder import index_folder
+
+pytestmark = pytest.mark.usefixtures("no_wait_for_the_disk")
 
 CS_FILES = {
     "App.csproj": '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n',
