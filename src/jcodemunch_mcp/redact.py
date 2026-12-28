@@ -58,11 +58,48 @@ class _JwtPattern:
         return self._FROM_START.sub(lambda m: m.group() if m["other"] is not None else repl(m), text)
 
 
-_PATTERNS: list[tuple[str, Union[re.Pattern, _JwtPattern]]] = [
-    # AWS access key IDs: always start with AKIA and are 20 chars
-    ("aws_access_key", re.compile(
-        r"(?<![A-Za-z0-9/+])(?P<secret>AKIA[0-9A-Z]{16})(?![A-Za-z0-9/+])"
-    )),
+class _PrefixPattern:
+    r"""Keys that a service issues with a fixed beginning of its own.
+
+    The beginning may not stand inside a longer word, so a run of base64 that
+    happens to contain it stays as written. An underscore ends a word here
+    (``backup_AKIA...``). A character stored as an escape
+    counts as the end of a word (``\n``, ``\u003d``, ``\x22``): a notebook, a
+    JSON fixture or a log holds a key that way. So does a percent escape
+    (``%3D``, or ``%253D`` in a URL inside a URL).
+
+    Every reply passes here, and nearly none holds such a key. So the plain
+    beginnings are looked for first, and the rest is checked only where one is.
+    """
+
+    _WORD_START = re.compile(
+        r"(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\x[0-9A-Fa-f]{2})"
+        r"|(?<=%[0-9A-Fa-f]{2})|(?<=%25[0-9A-Fa-f]{2})"
+    )
+
+    def __init__(self, prefixes: tuple[str, ...], rest: str) -> None:
+        self.prefixes = prefixes
+        begin = "|".join(re.escape(p) for p in prefixes)
+        self._begin = re.compile(begin)
+        self._whole = re.compile(f"(?P<secret>(?:{begin}){rest})")
+
+    def sub(self, repl: Callable[[re.Match], str], text: str) -> str:
+        if not any(p in text for p in self.prefixes):
+            return text
+        out: list[str] = []
+        done = 0
+        for at in self._begin.finditer(text):
+            start = at.start()
+            if start < done or not self._WORD_START.match(text, start):
+                continue
+            key = self._whole.match(text, start)
+            if key:
+                out += (text[done:start], repl(key))
+                done = key.end()
+        return "".join(out) + text[done:]
+
+
+_PATTERNS: list[tuple[str, Union[re.Pattern, _JwtPattern, _PrefixPattern]]] = [
     # AWS secret keys: 40-char base64 after a key-like context
     ("aws_secret_key", re.compile(
         r"(?i)(?:aws_secret|secret_access_key|aws_secret_access_key)"
@@ -131,6 +168,61 @@ _PATTERNS: list[tuple[str, Union[re.Pattern, _JwtPattern]]] = [
         r"(?i)(?:api_?key|apikey|secret_?key|auth_?token|access_?token)"
         r"[\s:=\"'\]\\]+(?P<secret>[A-Za-z0-9_\-]{32,})"
     )),
+    # The rows below come after `generic_api_key` on purpose: what that row hides
+    # stays hidden whole. A row that ran first would mask a key inside a longer
+    # value, and the rest of the value would be too short for the generic row.
+    #
+    # A webhook address is the credential: whoever has it can post. The host
+    # stays readable, the path is masked. A slash may be escaped (`\/`, PHP's
+    # JSON, or `\u002f`) or percent-encoded.
+    ("slack_webhook", re.compile(
+        r"https(?::|%3[Aa])(?:\\{0,4}/|%2[Ff]|\\u002[Ff]){2}hooks\.slack\.com(?:\\{0,4}/|%2[Ff]|\\u002[Ff])"
+        r"(?P<secret>(?:services|workflows|triggers)(?=[^\s\"'<>]{0,60}[0-9])"
+        r"(?:\\{0,4}/|%2[Ff]|\\u002[Ff]|[A-Za-z0-9_+-]){20,})"
+    )),
+    # AWS access key IDs, 20 characters: AKIA lasting, ASIA temporary.
+    ("aws_access_key", _PrefixPattern(("AKIA", "ASIA"), r"[0-9A-Z]{16}(?![A-Za-z0-9/+])")),
+    # Service-account and admin keys; the OpenAI row above has the other two kinds.
+    # A digit must follow: `sk-` also begins the CSS classes of skeleton loaders.
+    # The look for it has a limit, or a run of beginnings takes quadratic time.
+    ("openai_api_key", _PrefixPattern(
+        ("sk-svcacct-", "sk-admin-"), r"(?=[A-Za-z_-]{0,60}[0-9])[A-Za-z0-9_-]{20,}")),
+    # Keys with a beginning of their own, one row per service. The length is a
+    # MINIMUM, at or a little below what the service issues, so a longer key of
+    # the same kind is masked to its end.
+    ("google_api_key", _PrefixPattern(("AIza",), r"[A-Za-z0-9_-]{35,}")),
+    ("google_oauth_secret", _PrefixPattern(("GOCSPX-",), r"[A-Za-z0-9_-]{24,}")),
+    # `ya29.c.` is what a service account gets. A digit must follow, because
+    # `ya29.` can also be an attribute of a variable.
+    ("google_access_token", _PrefixPattern(
+        ("ya29.",), r"(?:[a-z]\.)?(?=[A-Za-z_-]{0,60}[0-9])[A-Za-z0-9_-]{20,}")),
+    # Not `pk_`: a publishable key is made to be public.
+    ("stripe_key", _PrefixPattern(
+        ("sk_live_", "sk_test_", "rk_live_", "rk_test_"), r"[A-Za-z0-9]{20,}")),
+    ("stripe_webhook_secret", _PrefixPattern(("whsec_",), r"[A-Za-z0-9+/]{32,}=*")),
+    # GitLab's own table of beginnings. The newer keys end in two short parts,
+    # a version and a checksum.
+    ("gitlab_token", _PrefixPattern(
+        ("glpat-", "gldt-", "glrt-", "glrtr-", "gljsrt-", "glptt-", "glsoat-", "glcbt-",
+         "glft-", "glagent-", "glimt-", "gloas-", "glffct-", "glwt-", "glhcat-"),
+        r"[A-Za-z0-9_-]{20,}(?:\.[0-9a-z]{2}\.[0-9a-z]{9,})?")),
+    ("npm_token", _PrefixPattern(("npm_",), r"[A-Za-z0-9]{36,}")),
+    # Every PyPI and TestPyPI token goes on with `AgE`, the start of its macaroon.
+    ("pypi_token", _PrefixPattern(("pypi-AgE",), r"[A-Za-z0-9_-]{50,}")),
+    ("huggingface_token", _PrefixPattern(("hf_",), r"[A-Za-z0-9]{34,}")),
+    ("groq_api_key", _PrefixPattern(("gsk_",), r"[A-Za-z0-9]{48,}")),
+    ("openrouter_api_key", _PrefixPattern(("sk-or-v1-",), r"[A-Fa-f0-9]{40,}")),
+    ("sendgrid_api_key", _PrefixPattern(("SG.",), r"[A-Za-z0-9_-]{20,24}\.[A-Za-z0-9_-]{39,}")),
+    ("digitalocean_token", _PrefixPattern(
+        ("dop_v1_", "doo_v1_", "dor_v1_"), r"[a-f0-9]{64,}")),
+    ("shopify_token", _PrefixPattern(
+        ("shpat_", "shpca_", "shppa_", "shpss_", "shpua_", "shptka_", "shprt_"),
+        r"[A-Fa-f0-9]{32,}")),
+    ("databricks_token", _PrefixPattern(("dapi", "dose"), r"[a-h0-9]{32,}(?:-[0-9]+)?")),
+    # `hvs.` can also be an attribute of a variable, so a digit must follow.
+    ("vault_token", _PrefixPattern(
+        ("hvs.", "hvb.", "hvr."), r"(?=[A-Za-z_-]{0,60}[0-9])[A-Za-z0-9_-]{24,}")),
+    ("docker_token", _PrefixPattern(("dckr_pat_", "dckr_oat_"), r"[A-Za-z0-9_-]{24,}")),
     # Credentials only (L-423 ruling): a private IPv4 address or an email
     # address grants nothing, and masking one in returned source leaves a
     # caller holding text that is not the file's. The runtime trace ingest

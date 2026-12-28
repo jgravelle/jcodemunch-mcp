@@ -154,7 +154,37 @@ It runs in the central `call_tool` dispatcher, so it covers every tool by
 construction rather than by each tool remembering. Patterns cover AWS access and
 secret keys, GCP service-account addresses, Azure storage keys and client secrets,
 JWTs, bearer tokens, GitHub tokens and fine-grained PATs, Anthropic, OpenAI and
-Slack keys, private keys, and generic `api_key`-shaped assignments.
+Slack keys, private keys, and generic `api_key`-shaped assignments. From
+1.108.572 on they cover many more of the keys that a service issues with a fixed
+beginning of its own. These are all the beginnings that are recognized:
+
+| Service | A key is masked when it begins with |
+|---|---|
+| Anthropic | `sk-ant-` |
+| AWS | `AKIA`, `ASIA` (key IDs) |
+| Databricks | `dapi`, `dose` |
+| DigitalOcean | `dop_v1_`, `doo_v1_`, `dor_v1_` |
+| Docker | `dckr_pat_`, `dckr_oat_` |
+| GitHub | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_` |
+| GitLab | `glpat-`, `gldt-`, `glrt-`, `glrtr-`, `gljsrt-`, `glptt-`, `glsoat-`, `glcbt-`, `glft-`, `glagent-`, `glimt-`, `gloas-`, `glffct-`, `glwt-`, `glhcat-` |
+| Google | `AIza`, `GOCSPX-`, `ya29.` |
+| Groq | `gsk_` |
+| HashiCorp Vault | `hvs.`, `hvb.`, `hvr.` |
+| Hugging Face | `hf_` |
+| npm | `npm_` |
+| OpenAI | `sk-proj-`, `sk-svcacct-`, `sk-admin-`, and `sk-` before 20 letters and digits |
+| OpenRouter | `sk-or-v1-` |
+| PyPI | `pypi-AgE` |
+| SendGrid | `SG.` |
+| Shopify | `shpat_`, `shpca_`, `shppa_`, `shpss_`, `shpua_`, `shptka_`, `shprt_` |
+| Slack | `xoxb-`, `xoxp-`, `xoxa-`, `xoxs-`, `xoxo-`, `xoxr-`, and the path of a webhook address (`https://hooks.slack.com/...`) |
+| Stripe | `sk_live_`, `sk_test_`, `rk_live_`, `rk_test_`, `whsec_` |
+
+A kind of key that is named neither above nor in the table passes through, also
+when it comes from a service in the table: a Google refresh token (`1//...`) or a
+Google key that begins with `AQ.`, for example. A Stripe publishable key is public
+and comes back as written, unless a name such as `apiKey` stands beside it.
+
 A private key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH
 and PGP blocks, encrypted ones too, also when the source writes the key as
 escaped text or as strings joined line by line. A reply that shows only a part
@@ -200,7 +230,19 @@ with no recognizable shape (a bare password in a string, an internal token
 format none of the patterns knows) passes through, from any tool. The
 mitigations are the ones you would use anyway, secret scanning in CI and
 pre-commit hooks, because the credential is in your repository regardless of
-what this server does with it. Among them are private keys in forms with no
+what this server does with it. A key without a known beginning is recognized
+only by the name beside it, in forms such as `api_key = "..."`, `API_KEY=...`,
+`"apiKey": "..."` and `os.environ["API_KEY"] = "..."`. These pass through: a name
+with a dash (`api-key`), a name with more after it (`API_KEY_PROD`), a type
+between name and value, a function call (`getenv("API_KEY", "...")`), XML, a
+value in backticks, a value under 32 characters, and a value without a capital,
+a small letter and a digit in it. An AWS secret key is recognized beside
+`aws_secret_access_key`, not beside `secretAccessKey`, and an Azure client secret
+beside a name such as `client_secret`, not alone. What a name such as `api_key`
+hides ends at the first character that is not a letter, a digit, `_` or `-`. A key with a known
+beginning can pass when a letter or a digit stands right before it, and a Vault
+token, a Google access token or an OpenAI service-account or admin key passes when
+it holds no digit near its start. Among the shapes that pass are private keys in forms with no
 `BEGIN` line: PuTTY (`.ppk`) text, XML and JWK keys, and a whole PEM file encoded
 again as base64, as a Kubernetes secret holds it. So are the SSH2 form, whose
 markers have four dashes, and markers in lower case. A part of a key also passes

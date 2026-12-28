@@ -21,7 +21,7 @@ entry appears in both, or in neither.
 src/jcodemunch_mcp/
   watcher.py           # WatcherManager class (dynamic folder watching); watch_folders() wrapper
   parent_watch.py      # (BACKLOG row 64) Stops a stdio server whose client process is gone even when stdin stays open: ParentWatch (PID + creation time), watched_parent() (steps past Windows launchers), start() (daemon poll thread). The rules it keeps are in its docstring
-  redact.py            # Response-level secret redaction; regex patterns for AWS/GCP/Azure/JWT/GitHub/Slack/API keys, credentials only (L-423), private keys through private_keys.py; redact_dict() post-processor
+  redact.py            # Response-level secret redaction; regex patterns for AWS/GCP/Azure/JWT/GitHub/Slack/API keys and, by their own beginnings, 14 more services (`_PrefixPattern`), credentials only (L-423), private keys through private_keys.py; redact_dict() post-processor
   path_names.py        # Does a path from a project's text, a GitHub tree or an index lead to another computer (Windows)? `join_local` joins or refuses; `leaves_its_folder` and `any_row_leaves` for the paths an index holds. A leaf, stdlib only
   path_arguments.py    # Turns the path a caller wrote (`./`, `..`, a backslash, a full path) into the indexed path; the dispatcher calls it once for every tool. A new path parameter goes in FILES, FOLDERS, PATTERNS or NEW_FILES, or a test fails
   private_keys.py      # Finds the private keys in one text and masks them, length and line ends kept (`mask_private_keys`); `key_pieces` learns the key text of whole files, `mask_pieces` masks any part of it elsewhere
