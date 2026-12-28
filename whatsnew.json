@@ -1,6 +1,12 @@
 {
-  "current": "1.108.571",
+  "current": "1.108.572",
   "entries": [
+    {
+      "version": "1.108.572",
+      "date": "2026-12-28",
+      "title": "replies hide the keys of more services",
+      "summary": "Replies now also hide keys that begin the way these services issue them: Google, Stripe, GitLab, npm, PyPI, Hugging Face, Groq, OpenRouter, SendGrid, DigitalOcean, Shopify, Databricks, HashiCorp Vault and Docker. The same goes for Slack webhook addresses, temporary AWS key IDs, and service-account and admin keys from OpenAI. Such a key comes back as [REDACTED:<type>], like the ones that were hidden before. The same list masks what is sent to a summarizer or an embedding provider, and what is read from runtime traces. Not every key has such a beginning, and a key can be written in ways that are still not recognized. SECURITY.md lists every beginning that is, and the ways that are not. You don't need to index again."
+    },
     {
       "version": "1.108.571",
       "date": "2026-12-26",
