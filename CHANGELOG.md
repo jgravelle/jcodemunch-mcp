@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.108.572] - 2026-12-28 - replies hide the keys of more services
+
 ### Added - replies hide the keys of more services
 
 Replies now also hide keys that begin the way these services issue them: Google, Stripe, GitLab, npm, PyPI, Hugging Face, Groq, OpenRouter, SendGrid, DigitalOcean, Shopify, Databricks, HashiCorp Vault and Docker. The same goes for Slack webhook addresses, temporary AWS key IDs, and service-account and admin keys from OpenAI. Such a key comes back as `[REDACTED:<type>]`, like the ones that were hidden before. The same list masks what is sent to a summarizer or an embedding provider, and what is read from runtime traces.

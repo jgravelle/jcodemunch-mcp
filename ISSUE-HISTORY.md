@@ -4111,3 +4111,9 @@ The 1.108.567 entry, verbatim as it stood in `CLAUDE.md`:
 The 1.108.568 entry, verbatim as it stood in `CLAUDE.md`:
 
 - **Prior (1.108.568):** **a project's own Git settings can no longer start a program, and one ignore line can no longer stop the server**: every read from Git goes through `git_read.py`, which turns those programs off and lets Git download nothing, and only `ignore_lines.py` builds a `PathSpec`. Full text: `CHANGELOG.md`.
+
+## Current State rotation (2026-12-28, release 1.108.572)
+
+The 1.108.569 entry, verbatim as it stood in `CLAUDE.md`:
+
+- **Prior (1.108.569):** **an old private key could still show after you changed its file** (L-499): a file's text counts as known for masking only when a copy has the hash the index stored (`key_files.py`); otherwise everything that looks like a part of a key is masked. Full text: `CHANGELOG.md`.
