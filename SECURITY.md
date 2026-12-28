@@ -184,8 +184,8 @@ A kind of key that is named neither above nor in the table passes through, even
 when it comes from a service in the table: a Google refresh token (`1//...`) or a
 Google key that begins with `AQ.`, for example. A Stripe publishable key is public
 and comes back as written, unless a name such as `apiKey` stands beside it.
-A key from the table can still pass in a few cases, which are listed with the
-other shapes that pass, below.
+A key from the table can still pass. The cases we know are listed with the other
+shapes that pass, below.
 
 A private key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH
 and PGP blocks, encrypted ones too, also when the source writes the key as
@@ -236,13 +236,14 @@ what this server does with it. A key without a known beginning is recognized
 only by the name beside it, in forms such as `api_key = "..."`, `API_KEY=...`,
 `"apiKey": "..."` and `os.environ["API_KEY"] = "..."`. These pass through: a name
 with a dash (`api-key`), a name with more after it (`API_KEY_PROD`), a type
-between name and value, a function call (`getenv("API_KEY", "...")`), XML, a
+or an arrow (`=>`) between name and value, a function call (`getenv("API_KEY", "...")`), XML, a
 value in backticks, a value under 32 characters, and a value that lacks a
 capital letter, a small letter or a digit. An AWS secret key is recognized beside
 `aws_secret_access_key`, not beside `secretAccessKey`, and an Azure client secret
 beside a name such as `client_secret`, not alone. What a name such as `api_key`
 hides ends at the first character that is not a letter, a digit, `_` or `-`. A key with a known
-beginning can pass when a letter or a digit stands right before it, and a Vault
+beginning can pass when a letter or a digit stands right before it or when the
+source joins it from two strings, and a Vault
 token, a Google access token or an OpenAI service-account or admin key passes when
 it holds no digit near its start. Among the shapes that pass are private keys in forms with no
 `BEGIN` line: PuTTY (`.ppk`) text, XML and JWK keys, and a whole PEM file encoded
