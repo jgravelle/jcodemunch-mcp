@@ -4,11 +4,11 @@
 
 ### Added - replies hide the keys of more services
 
-Replies that return source code now also hide keys from Google, Stripe, GitLab, npm, PyPI, Hugging Face, Groq, OpenRouter, SendGrid, DigitalOcean, Shopify, Databricks, HashiCorp Vault and Docker, Slack webhook addresses, temporary AWS key IDs, and service-account and admin keys from OpenAI. Such a key comes back as `[REDACTED:<type>]`, like the ones that were hidden before. The same list masks what is sent to a summarizer or an embedding provider, and what is read from runtime traces.
+Replies now also hide keys that begin the way these services issue them: Google, Stripe, GitLab, npm, PyPI, Hugging Face, Groq, OpenRouter, SendGrid, DigitalOcean, Shopify, Databricks, HashiCorp Vault and Docker. The same goes for Slack webhook addresses, temporary AWS key IDs, and service-account and admin keys from OpenAI. Such a key comes back as `[REDACTED:<type>]`, like the ones that were hidden before. The same list masks what is sent to a summarizer or an embedding provider, and what is read from runtime traces.
 
 You do not have to index again. To edit a line that holds a hidden key, read the file from disk. `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` still turns the masking of replies off.
 
-SECURITY.md lists every beginning that is recognized, and names ways to write a key that are still not.
+Not every key has such a beginning, and a key can be written in ways that are still not recognized. SECURITY.md lists every beginning that is, and the ways that are not.
 
 ## [1.108.571] - 2026-12-26 - a watcher no longer writes into an index that a newer version made
 

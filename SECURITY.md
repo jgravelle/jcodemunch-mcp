@@ -180,10 +180,12 @@ beginning of its own. These are all the beginnings that are recognized:
 | Slack | `xoxb-`, `xoxp-`, `xoxa-`, `xoxs-`, `xoxo-`, `xoxr-`, and the path of a webhook address (`https://hooks.slack.com/...`) |
 | Stripe | `sk_live_`, `sk_test_`, `rk_live_`, `rk_test_`, `whsec_` |
 
-A kind of key that is named neither above nor in the table passes through, also
+A kind of key that is named neither above nor in the table passes through, even
 when it comes from a service in the table: a Google refresh token (`1//...`) or a
 Google key that begins with `AQ.`, for example. A Stripe publishable key is public
 and comes back as written, unless a name such as `apiKey` stands beside it.
+A key from the table can still pass in a few cases, which are listed with the
+other shapes that pass, below.
 
 A private key is masked from its `BEGIN` line to its `END` line: PEM, OpenSSH
 and PGP blocks, encrypted ones too, also when the source writes the key as
@@ -235,8 +237,8 @@ only by the name beside it, in forms such as `api_key = "..."`, `API_KEY=...`,
 `"apiKey": "..."` and `os.environ["API_KEY"] = "..."`. These pass through: a name
 with a dash (`api-key`), a name with more after it (`API_KEY_PROD`), a type
 between name and value, a function call (`getenv("API_KEY", "...")`), XML, a
-value in backticks, a value under 32 characters, and a value without a capital,
-a small letter and a digit in it. An AWS secret key is recognized beside
+value in backticks, a value under 32 characters, and a value that lacks a
+capital letter, a small letter or a digit. An AWS secret key is recognized beside
 `aws_secret_access_key`, not beside `secretAccessKey`, and an Azure client secret
 beside a name such as `client_secret`, not alone. What a name such as `api_key`
 hides ends at the first character that is not a letter, a digit, `_` or `-`. A key with a known
