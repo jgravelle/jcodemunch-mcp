@@ -270,16 +270,31 @@ def test_two_keys_on_one_line_are_both_hidden():
     [p for _, pat in _PATTERNS if isinstance(pat, _PrefixPattern) for p in pat.prefixes],
 )
 def test_a_long_run_of_beginnings_takes_linear_time(unit):
-    """Twice the text may not take four times as long."""
+    """One pass over a long text takes about as long as sixteen over a sixteenth of it.
 
-    def took(n: int) -> float:
-        text = " ".join([unit + "a"] * n) + unit * n
-        best = 9.0
+    Purely quadratic code takes sixteen times as long. The limit, 8/3, is where
+    a quadratic part takes twice the time of the linear part on the long text;
+    growth with an exponent above 1.36 is over it too. Both sides are the same
+    amount of work, so a busy machine slows them about equally. A miss is
+    measured again, and each side keeps its best time of all rounds.
+    """
+
+    def text(n: int) -> str:
+        return " ".join([unit + "a"] * n) + unit * n
+
+    def took(passes: int, over: str) -> float:
+        t = time.perf_counter()
+        for _ in range(passes):
+            redact_text(over)
+        return time.perf_counter() - t
+
+    short, long = text(500), text(8000)
+    took(1, short)
+    in_parts = in_one = float("inf")
+    for _ in range(5):
         for _ in range(3):
-            t = time.perf_counter()
-            redact_text(text)
-            best = min(best, time.perf_counter() - t)
-        return best
-
-    took(100)
-    assert took(8000) < 8 * max(took(2000), 0.0005)
+            in_parts = min(in_parts, took(16, short))
+            in_one = min(in_one, took(1, long))
+        if in_one < 8 / 3 * max(in_parts, 0.0015):
+            break
+    assert in_one < 8 / 3 * max(in_parts, 0.0015)
