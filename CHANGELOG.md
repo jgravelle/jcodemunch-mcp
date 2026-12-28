@@ -10,7 +10,7 @@ Replies now also hide keys that begin the way these services issue them: Google,
 
 You do not have to index again. To edit a line that holds a hidden key, read the file from disk. `JCODEMUNCH_REDACT_RESPONSE_SECRETS=0` still turns the masking of replies off.
 
-Not every key has such a beginning, and a key can be written in ways that are still not recognized. SECURITY.md lists every beginning that is, and the ways that are not.
+Not every key has such a beginning, and a key can be written in ways that are still not recognized. SECURITY.md lists every beginning that is, and names ways that are not.
 
 ## [1.108.571] - 2026-12-26 - a watcher no longer writes into an index that a newer version made
 

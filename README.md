@@ -213,7 +213,7 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
-- **[v1.108.572](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.572)** (2026-12-28) — replies now also hide keys with the known beginnings of Google, Stripe, GitLab, npm and other services, and Slack webhook addresses; SECURITY.md lists every kind that is recognized, and what still passes
+- **[v1.108.572](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.572)** (2026-12-28) — replies now also hide keys with the known beginnings of Google, Stripe, GitLab, npm and other services, and Slack webhook addresses; SECURITY.md lists every kind that is recognized, and names what can still pass
 - **[v1.108.571](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.571)** (2026-12-26) — a running watcher no longer writes into an index that a newer version made, or replaces it without being asked; indexing the whole project yourself still replaces it, and now its embeddings, imported traces and the changes stored for other branches go too
 - **[v1.108.570](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.570)** (2026-12-26) — a rename check and a rename plan now follow the name through re-exports and search the files too large to index; some answers that said safe now say not safe or undecided, and answers take longer
 <!-- WHATSNEW:END -->
