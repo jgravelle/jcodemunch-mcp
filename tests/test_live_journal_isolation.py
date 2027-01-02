@@ -108,6 +108,13 @@ def test_a_client_that_may_not_be_queried_keeps_its_file(tmp_path, monkeypatch):
     assert other.exists()
 
 
+def test_a_live_client_keeps_its_file_when_windows_can_open_its_process(tmp_path, monkeypatch):
+    """There `_no_such_process` is True for every process that can be opened, a live one too."""
+    monkeypatch.setattr(parent_watch, "_no_such_process", lambda pid: True)
+    assert save_live_journal(_journal(), base_path=str(tmp_path)) is True
+    assert load_live_journal(base_path=str(tmp_path)) is not None
+
+
 def test_the_client_is_looked_up_once(monkeypatch):
     _tree(monkeypatch, 30, {})
     asked = []

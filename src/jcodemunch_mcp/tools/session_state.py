@@ -289,7 +289,7 @@ def _is_the_client(data: Any, pid: int) -> bool:
 def _drop_dead_live_journals(folder: Path) -> None:
     """Remove the journals of clients that are gone, and the single file that
     releases before the per-client one shared."""
-    from ..parent_watch import _no_such_process
+    from ..parent_watch import _is_pid_alive, _no_such_process
 
     for path in folder.glob(_LIVE_JOURNAL_GLOB):
         try:
@@ -297,8 +297,10 @@ def _drop_dead_live_journals(folder: Path) -> None:
         except ValueError:
             pid = 0
         try:
-            # A process we may not query is not reported gone.
-            if pid and not _no_such_process(pid) and _is_the_client(
+            # A process we may not query is not reported gone. Ask "alive?" first:
+            # on Windows _no_such_process says True for any process it can open.
+            there = pid and (_is_pid_alive(pid) or not _no_such_process(pid))
+            if there and _is_the_client(
                 json.loads(path.read_text(encoding="utf-8")), pid
             ):
                 continue
