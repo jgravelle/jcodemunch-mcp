@@ -1691,12 +1691,15 @@ atexit.register(_save_session_state)
 # this server, so it sees a fresh, empty SessionJournal. We persist a compact
 # snapshot of the live journal to a small file the hook reads back. Writes are
 # throttled (not every tool call) and best-effort. Disable with
-# JCODEMUNCH_LIVE_JOURNAL=0.
+# JCODEMUNCH_LIVE_JOURNAL=0. Only a stdio server writes it: an HTTP server's
+# journal mixes the calls of all its clients, and the process that started it is
+# not one of them.
 # ---------------------------------------------------------------------------
 
 _live_journal_lock = threading.Lock()
 _live_journal_last_flush = 0.0
 _LIVE_JOURNAL_MIN_INTERVAL_S = 2.0
+_serves_one_client = False  # set by run_stdio_server
 
 
 def _live_journal_enabled() -> bool:
@@ -1706,7 +1709,7 @@ def _live_journal_enabled() -> bool:
 
 def _maybe_flush_live_journal(journal) -> None:
     """Throttled, best-effort flush of the live journal to disk (#334)."""
-    if not _live_journal_enabled():
+    if not _serves_one_client or not _live_journal_enabled():
         return
     global _live_journal_last_flush
     now = time.monotonic()
@@ -8738,6 +8741,8 @@ def _exit_for_gone_parent(main_task, loop, gone_event, *, sleep=time.sleep, hard
 
 async def run_stdio_server():
     """Run the MCP server over stdio (default)."""
+    global _serves_one_client
+    _serves_one_client = True
     import sys
 
     import anyio

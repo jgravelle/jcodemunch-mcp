@@ -1,59 +1,158 @@
 """Several clients on one host share CODE_INDEX_PATH. The SessionStart hook must restore its own client's journal."""
 
+import asyncio
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
-# A stand-in for the MCP client: it starts a server process that flushes its journal, and runs the hook when told to.
-CLIENT = r'''
-import json, subprocess, sys
-search = sys.argv[1]
-server = """
+# What the server does after a tool call. `stdio` is what run_stdio_server sets.
+SERVER = """
 import sys
+from jcodemunch_mcp import server
 from jcodemunch_mcp.tools.session_journal import SessionJournal
-from jcodemunch_mcp.tools.session_state import save_live_journal
 journal = SessionJournal()
-if sys.argv[1]:
-    journal.record_search(sys.argv[1], 3)
-    assert save_live_journal(journal)
+journal.record_search(sys.argv[1], 3)
+server._serves_one_client = sys.argv[2] == "stdio"
+server._maybe_flush_live_journal(journal)
 """
-subprocess.run([sys.executable, "-c", server, search], check=True)
-print("ready", flush=True)
-sys.stdin.readline()
-hook = "from jcodemunch_mcp.cli.hooks.snapshot import run_sessionstart; raise SystemExit(run_sessionstart())"
-done = subprocess.run([sys.executable, "-c", hook], input=json.dumps({"source": "compact", "session_id": "s"}),
-                      capture_output=True, text=True, check=True)
-print(json.dumps(done.stdout), flush=True)
-'''
+HOOK = "from jcodemunch_mcp.cli.hooks.snapshot import run_sessionstart; raise SystemExit(run_sessionstart())"
+PROXY = "#!{python}\nimport subprocess, sys\nsys.exit(subprocess.run(sys.argv[1:]).returncode)\n"
+
+# A stand-in for the MCP client: for each line on stdin it starts a program and prints its output.
+CLIENT = """
+import json, subprocess, sys
+for line in sys.stdin:
+    job = json.loads(line)
+    done = subprocess.run(job["cmd"], input=job["stdin"], capture_output=True, text=True)
+    print(json.dumps([done.returncode, done.stdout, done.stderr]), flush=True)
+"""
 
 
-def _start(tmp_path, search):
-    env = {**os.environ, "PYTHONPATH": SRC, "CODE_INDEX_PATH": str(tmp_path)}
-    client = subprocess.Popen([sys.executable, "-c", CLIENT, search], env=env, text=True,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    assert client.stdout.readline().strip() == "ready"
-    return client
+class Client:
+    def __init__(self, folder):
+        env = {**os.environ, "PYTHONPATH": SRC, "CODE_INDEX_PATH": str(folder / "index")}
+        env.pop("JCODEMUNCH_LIVE_JOURNAL", None)
+        self.folder = folder
+        (folder / "server.py").write_text(SERVER, encoding="utf-8")
+        self.proc = subprocess.Popen([sys.executable, "-c", CLIENT], env=env, text=True,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def run(self, cmd, stdin=""):
+        self.proc.stdin.write(json.dumps({"cmd": cmd, "stdin": stdin}) + "\n")
+        self.proc.stdin.flush()
+        code, out, err = json.loads(self.proc.stdout.readline())
+        assert code == 0, err
+        return out
+
+    def search(self, query, transport="stdio", wrapper=()):
+        self.run([*wrapper, sys.executable, str(self.folder / "server.py"), query, transport])
+
+    def restored(self, source="compact"):
+        return self.run([sys.executable, "-c", HOOK], json.dumps({"source": source, "session_id": "s"}))
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=60)
+        self.proc.stdout.close()
 
 
-def _restored(client):
-    out, _ = client.communicate("go\n", timeout=60)
-    return json.loads(out.strip().splitlines()[-1])
+@pytest.fixture
+def client(tmp_path):
+    started = []
+
+    def start():
+        started.append(Client(tmp_path))
+        return started[-1]
+    yield start
+    for one in started:
+        if not one.proc.stdin.closed:
+            one.close()
 
 
-def test_each_client_gets_its_own_searches_back(tmp_path):
-    first = _start(tmp_path, "alpha_query")
-    second = _start(tmp_path, "beta_query")  # writes last
-    one, two = _restored(first), _restored(second)
+def _journals(tmp_path):
+    return {p.name for p in (tmp_path / "index").glob("_session_live*")}
+
+
+def test_each_client_gets_its_own_searches_back(client):
+    first, second = client(), client()
+    first.search("alpha_query")
+    second.search("beta_query")  # writes last
+    one, two = first.restored(), second.restored()
     assert "alpha_query" in one and "beta_query" not in one
     assert "beta_query" in two and "alpha_query" not in two
 
 
-def test_a_client_that_used_nothing_gets_nothing(tmp_path):
-    busy = _start(tmp_path, "alpha_query")
-    idle = _start(tmp_path, "")
-    assert _restored(idle) == ""
-    assert "alpha_query" in _restored(busy)
+def test_a_client_that_used_nothing_gets_nothing(client):
+    busy, idle = client(), client()
+    busy.search("alpha_query")
+    assert idle.restored() == ""
+    assert "alpha_query" in busy.restored()
+
+
+def test_a_server_behind_a_shell_still_belongs_to_its_client(client, tmp_path):
+    if sys.platform == "win32":
+        shell = ["cmd", "/c"]
+    else:
+        shell = ["sh", "-c", '"$@"; exit $?', "sh"]  # a second command, so sh doesn't exec the first
+    one, idle = client(), client()
+    one.search("alpha_query", wrapper=shell)
+    assert _journals(tmp_path) == {f"_session_live_{one.proc.pid}.json"} or sys.platform == "win32"
+    assert "alpha_query" in one.restored()
+    assert idle.restored() == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs jmunch-mcp.exe; its process chain is in "
+                                                    "test_live_journal_isolation.py")
+@pytest.mark.parametrize("through_python", [False, True])
+def test_a_server_behind_the_proxy_still_belongs_to_its_client(client, tmp_path, through_python):
+    proxy = tmp_path / "jmunch-mcp"
+    proxy.write_text(PROXY.format(python=sys.executable), encoding="utf-8")
+    proxy.chmod(0o755)
+    one = client()
+    one.search("alpha_query", wrapper=[sys.executable, str(proxy)] if through_python else [str(proxy)])
+    assert "alpha_query" in one.restored()
+
+
+@pytest.mark.parametrize("source", ["resume", "fork"])
+def test_a_session_resumed_in_a_new_client_process_restores_nothing(client, tmp_path, source):
+    """Chosen over showing what may be another session's: the new process can't be matched to the old one.
+    Its first write removes the old client's file."""
+    old = client()
+    old.search("alpha_query")
+    assert "alpha_query" in old.restored(source)  # the same process still gets it
+    before = _journals(tmp_path)
+    old.close()
+    new = client()
+    assert new.restored(source) == ""
+    new.search("beta_query")
+    assert len(before) == 1 and len(_journals(tmp_path)) == 1 and not before & _journals(tmp_path)
+
+
+def test_a_shared_http_server_leaves_nothing_for_a_client_with_the_same_parent(client, tmp_path):
+    """Here the common parent is the stand-in: it starts the shared server, and runs the hook."""
+    shell = client()
+    shell.search("somebody_elses_query", transport="http")
+    assert _journals(tmp_path) == set()
+    assert shell.restored() == ""
+
+
+def test_a_real_stdio_server_writes_the_journal(tmp_path):
+    """The flag is set by run_stdio_server itself, not only by the stand-in above."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    async def use():
+        env = {**os.environ, "PYTHONPATH": SRC, "CODE_INDEX_PATH": str(tmp_path / "index")}
+        env.pop("JCODEMUNCH_LIVE_JOURNAL", None)
+        params = StdioServerParameters(command=sys.executable, args=["-m", "jcodemunch_mcp"], env=env)
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            await session.call_tool("search_symbols", {"repo": "no/such", "query": "alpha_query"})
+            return _journals(tmp_path)
+    assert len(asyncio.run(asyncio.wait_for(use(), 90))) == 1

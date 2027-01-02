@@ -4,9 +4,11 @@
 
 ### Fixed - after a compaction, a session could get another session's searches and files
 
-This matters if several sessions use the same index folder at the same time. They shared one live journal, so the session-start and task-completed hooks reported what the last writer had done. Now the server writes one journal per client process, and a hook reads the one of the client that started it. You need to do nothing but upgrade.
+This matters if several sessions use the same index folder at the same time. They shared one live journal, so the session-start and task-completed hooks reported what the last writer had done. Now the server writes one journal per client process, and a hook reads the one of the client that started it. After the upgrade, restart your client: a server that is still running keeps writing the old shared file, which the new hooks don't read.
 
-A server shared over HTTP is not started by its clients, so their hooks now get no journal. Before, they got a mix of all clients'.
+- A server started through a shell (`cmd /c`, `sh -c`, `bash`, PowerShell), `uv`, `uvx`, `py` or the `jmunch-mcp` proxy is matched to the client behind it. **Not covered:** any other program in between, such as `npx`, a container or a script of your own in another language, and on Windows the proxy started as `python -m jmunch_mcp`. The hooks then restore nothing.
+- Resuming or forking a session in a new client process restores nothing. The journal belonged to the process that is gone. Before, such a session got whatever was written last, its own or another's.
+- A server shared over HTTP writes no journal any more, so its clients' hooks get none. Before, they got a mix of all clients' calls.
 
 ## [1.108.572] - 2026-12-28 - replies hide the keys of more services
 

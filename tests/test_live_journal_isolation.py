@@ -1,4 +1,4 @@
-"""Which client a live journal belongs to: launchers, PID 1, reused PIDs, clients that are gone."""
+"""Which client a live journal belongs to: wrappers, PID 1, reused PIDs, clients that are gone."""
 
 import json
 import os
@@ -23,14 +23,70 @@ def _tree(monkeypatch, parent, tree):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(parent_watch, "_process_create_time", lambda pid: None)
     monkeypatch.setattr(parent_watch.os, "getppid", lambda: parent)
-    monkeypatch.setattr(parent_watch, "_unix_parent_and_name", lambda pid: tree.get(pid, (None, "")))
+    monkeypatch.setattr(parent_watch, "_process_lookup", lambda: lambda pid: tree.get(pid, (None, "")))
 
 
-@pytest.mark.parametrize("runner", ["uv", "uvx"])
-def test_the_client_is_found_behind_a_launcher_and_the_exit_rule_is_unchanged(monkeypatch, runner):
+def _windows(monkeypatch, parent, tree):
+    """The same with Windows' process list. Returns the list of snapshots taken."""
+    parent_watch._client_above.cache_clear()
+    taken = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "argv", ["server.py"])
+    monkeypatch.setattr(parent_watch, "_process_create_time", lambda pid: None)
+    monkeypatch.setattr(parent_watch.os, "getppid", lambda: parent)
+    monkeypatch.setattr(parent_watch, "_win_image_path", lambda pid: None)
+    monkeypatch.setattr(parent_watch, "_win_processes", lambda: taken.append(1) or tree)
+    return taken
+
+
+@pytest.fixture(autouse=True)
+def _forget_the_client():
+    parent_watch._client_above.cache_clear()
+    yield
+    parent_watch._client_above.cache_clear()
+
+
+@pytest.mark.parametrize("runner", ["uv", "uvx", "sh", "bash", "-bash", "/bin/zsh", "jmunch-mcp"])
+def test_the_client_is_found_behind_a_wrapper_and_the_exit_rule_is_unchanged(monkeypatch, runner):
     _tree(monkeypatch, 30, {30: (20, runner), 20: (10, "claude"), 10: (1, "bash")})
     assert parent_watch.client_pid() == 20
     assert parent_watch.watched_parent() == 30
+
+
+def test_more_than_four_wrappers_in_a_row(monkeypatch):
+    chain = ["uv", "sh", "jmunch-mcp", "uvx", "bash", "sh", "claude", "bash"]
+    _tree(monkeypatch, 30, {30 - i: (29 - i, name) for i, name in enumerate(chain)})
+    assert parent_watch.client_pid() == 24
+
+
+def test_an_unknown_wrapper_is_named_as_the_client(monkeypatch):
+    """Not covered, and said so in the CHANGELOG: the hook then finds nothing."""
+    _tree(monkeypatch, 30, {30: (20, "node"), 20: (1, "claude")})
+    assert parent_watch.client_pid() == 30
+
+
+@pytest.mark.parametrize("wrappers", [
+    ["cmd.exe"],
+    ["CMD.EXE", "powershell.exe"],
+    ["python.exe", "python.exe", "jmunch-mcp.exe", "cmd.exe"],  # a venv's python.exe starts the base one
+])
+def test_the_client_is_found_behind_windows_wrappers(monkeypatch, wrappers):
+    chain = [*wrappers, "claude.exe", "explorer.exe"]
+    _windows(monkeypatch, 30, {30 - i: (29 - i, name) for i, name in enumerate(chain)})
+    assert parent_watch.client_pid() == 30 - len(wrappers)
+
+
+def test_a_python_client_on_windows_is_not_taken_for_the_proxy(monkeypatch):
+    _windows(monkeypatch, 30, {30: (20, "python.exe"), 20: (10, "claude.exe"), 10: (1, "jmunch-mcp.exe")})
+    assert parent_watch.client_pid() == 30
+
+
+def test_one_snapshot_answers_the_whole_walk(monkeypatch):
+    taken = _windows(monkeypatch, 30, {pid: (pid - 1, "cmd.exe") for pid in range(20, 31)})
+    assert len(parent_watch.ancestor_pids()) > 8
+    assert len(taken) == 1
+    parent_watch.client_pid()
+    assert len(taken) == 2
 
 
 def test_an_orphan_has_no_client_and_writes_no_journal(tmp_path, monkeypatch):
@@ -77,7 +133,9 @@ def test_a_windows_console_script_is_stepped_over_when_argv0_lost_its_exe(monkey
     monkeypatch.setattr(sys, "argv", [script])
     monkeypatch.setattr(parent_watch.os, "getppid", lambda: 30)
     monkeypatch.setattr(parent_watch, "_win_image_path", images.get)
-    monkeypatch.setattr(parent_watch, "_win_parent_pid", {30: 20, 20: 10}.get)
+    monkeypatch.setattr(parent_watch, "_win_processes",
+                        lambda: {30: (20, "jcodemunch-mcp.exe"), 20: (1, "claude.exe")})
+    monkeypatch.setattr(parent_watch, "_process_create_time", lambda pid: None)
     parent_watch._client_above.cache_clear()
     assert parent_watch.client_pid() == 20
 
@@ -118,6 +176,6 @@ def test_a_live_client_keeps_its_file_when_windows_can_open_its_process(tmp_path
 def test_the_client_is_looked_up_once(monkeypatch):
     _tree(monkeypatch, 30, {})
     asked = []
-    monkeypatch.setattr(parent_watch, "_unix_parent_and_name", lambda pid: asked.append(pid) or (None, ""))
+    monkeypatch.setattr(parent_watch, "_process_lookup", lambda: asked.append(1) or (lambda pid: (None, "node")))
     assert [parent_watch.client_pid() for _ in range(3)] == [30, 30, 30]
-    assert asked == [30]
+    assert asked == [1]

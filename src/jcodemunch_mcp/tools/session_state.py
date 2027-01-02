@@ -260,9 +260,13 @@ def get_session_state() -> SessionState:
 # SessionJournal and would emit a zero-state snapshot. To give the hook the real
 # session state, the live server process persists a compact journal snapshot to
 # a small, atomically written file the hook can read back. This is independent
-# of `session_resume` (which only fires at clean shutdown) and is keyed by the
-# shared CODE_INDEX_PATH — the same store both processes resolve — matching the
-# process-global scope of the journal singleton.
+# of `session_resume` (which only fires at clean shutdown).
+#
+# Both processes resolve the same CODE_INDEX_PATH, but so do the servers of other
+# clients, so there is one file per client: `_session_live_<client pid>.json`. The
+# server names it after the process that started it, past shells, runners and our
+# proxy; the hook looks for its nearest ancestor that has one. The client's start
+# time in the file tells a reused PID apart. Only a stdio server writes one.
 # ---------------------------------------------------------------------------
 
 _LIVE_JOURNAL_GLOB = "_session_live*.json"

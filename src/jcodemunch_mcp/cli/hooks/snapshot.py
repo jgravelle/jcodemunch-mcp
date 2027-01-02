@@ -83,8 +83,10 @@ def run_precompact() -> int:
 def run_sessionstart() -> int:
     """SessionStart hook: restore the session snapshot to the model.
 
-    Injects on compact/resume/fork, where the persisted journal still describes
-    this session. Stays silent on startup/clear — an unrelated session's journal
+    Injects on compact/resume/fork when this client process has a journal of its
+    own. A resume or fork in a new client process has none and stays silent: the
+    journal belongs to the process that is gone, and the new client's first write
+    deletes it. Stays silent on startup/clear — an unrelated session's journal
     would present stale files as current focus.
 
     Returns exit code (always 0 — errors are swallowed to avoid blocking).
