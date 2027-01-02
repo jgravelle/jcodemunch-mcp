@@ -3,8 +3,10 @@
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 import pytest
@@ -107,15 +109,22 @@ def test_a_server_behind_a_shell_still_belongs_to_its_client(client, tmp_path):
     assert idle.restored() == ""
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs jmunch-mcp.exe; its process chain is in "
-                                                    "test_live_journal_isolation.py")
-@pytest.mark.parametrize("through_python", [False, True])
+# On Windows the proxy started through python isn't recognised (see the CHANGELOG), so that case isn't run there.
+@pytest.mark.parametrize("through_python", [False] if sys.platform == "win32" else [False, True])
 def test_a_server_behind_the_proxy_still_belongs_to_its_client(client, tmp_path, through_python):
     proxy = tmp_path / "jmunch-mcp"
     proxy.write_text(PROXY.format(python=sys.executable), encoding="utf-8")
     proxy.chmod(0o755)
-    one = client()
-    one.search("alpha_query", wrapper=[sys.executable, str(proxy)] if through_python else [str(proxy)])
+    wrapper = [sys.executable, str(proxy)] if through_python else [str(proxy)]
+    if sys.platform == "win32":
+        # A console script there is a small .exe that starts Python and waits. So is a venv's python.exe.
+        venv.create(tmp_path / "env")
+        launcher = tmp_path / "env" / "Scripts" / "jmunch-mcp.exe"
+        shutil.copy(launcher.with_name("python.exe"), launcher)
+        wrapper = [str(launcher), str(proxy)]
+    one, idle = client(), client()
+    one.search("alpha_query", wrapper=wrapper)
+    assert idle.restored() == ""
     assert "alpha_query" in one.restored()
 
 
