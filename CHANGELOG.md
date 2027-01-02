@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed - after a compaction, a session could get another session's searches and files
+
+This matters if several sessions use the same index folder at the same time. They shared one live journal, so the session-start and task-completed hooks reported what the last writer had done. Now the server writes one journal per client process, and a hook reads the one of the client that started it. You need to do nothing but upgrade.
+
+A server shared over HTTP is not started by its clients, so their hooks now get no journal. Before, they got a mix of all clients'.
+
 ## [1.108.572] - 2026-12-28 - replies hide the keys of more services
 
 ### Added - replies hide the keys of more services

@@ -311,8 +311,11 @@ def _unix_parent_and_name(pid: int) -> tuple[Optional[int], str]:
 
         from .exe_path import which
 
+        ps = which("ps")
+        if ps is None:
+            return None, ""
         out = subprocess.run(
-            [which("ps"), "-o", "ppid=,comm=", "-p", str(pid)],
+            [ps, "-o", "ppid=,comm=", "-p", str(pid)],
             capture_output=True, encoding="utf-8", errors="replace", timeout=5,
             stdin=subprocess.DEVNULL,
         ).stdout.split(None, 1)
