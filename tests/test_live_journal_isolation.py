@@ -22,6 +22,7 @@ def _tree(monkeypatch, parent, tree):
     parent_watch._client_above.cache_clear()
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(parent_watch, "_process_create_time", lambda pid: None)
+    monkeypatch.setattr(parent_watch, "_is_pid_alive", lambda pid: True)
     monkeypatch.setattr(parent_watch.os, "getppid", lambda: parent)
     monkeypatch.setattr(parent_watch, "_process_lookup", lambda: lambda pid: tree.get(pid, (None, "")))
 
@@ -33,6 +34,7 @@ def _windows(monkeypatch, parent, tree):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(sys, "argv", ["server.py"])
     monkeypatch.setattr(parent_watch, "_process_create_time", lambda pid: None)
+    monkeypatch.setattr(parent_watch, "_is_pid_alive", lambda pid: True)
     monkeypatch.setattr(parent_watch.os, "getppid", lambda: parent)
     monkeypatch.setattr(parent_watch, "_win_image_path", lambda pid: None)
     monkeypatch.setattr(parent_watch, "_win_processes", lambda: taken.append(1) or tree)
@@ -146,6 +148,22 @@ def test_a_parent_younger_than_its_child_is_not_an_ancestor(monkeypatch):
     born = {os.getpid(): 300.0, 30: 100.0, 20: 200.0, 10: 50.0}
     monkeypatch.setattr(parent_watch, "_process_create_time", born.get)
     assert parent_watch.ancestor_pids() == [30]
+
+
+def test_a_parent_that_is_gone_is_not_the_client(monkeypatch):
+    """A launcher starts the shell and exits: the shell is the outermost one left."""
+    _windows(monkeypatch, 30, {30: (20, "powershell.exe")})
+    monkeypatch.setattr(parent_watch, "_is_pid_alive", lambda pid: pid == 30)
+    monkeypatch.setattr(parent_watch, "_no_such_process", lambda pid: pid != 30)
+    assert parent_watch.ancestor_pids() == [30]
+    assert parent_watch.client_pid() == 30
+
+
+def test_an_ancestor_that_may_not_be_queried_is_kept(monkeypatch):
+    _windows(monkeypatch, 30, {30: (20, "cmd.exe")})
+    monkeypatch.setattr(parent_watch, "_is_pid_alive", lambda pid: pid == 30)
+    monkeypatch.setattr(parent_watch, "_no_such_process", lambda pid: False)
+    assert parent_watch.client_pid() == 20
 
 
 def test_a_dead_parents_reused_pid_is_not_the_client(tmp_path, monkeypatch):

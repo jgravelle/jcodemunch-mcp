@@ -370,8 +370,8 @@ def _program(name: str) -> str:
 def _ancestors(lookup: _Lookup) -> list[int]:
     """This process's ancestors, nearest first, without PID 1.
 
-    Stops at a "parent" younger than its child: Windows keeps a dead parent's
-    PID, which another process may have by now."""
+    Stops at a parent that is gone. Windows keeps a dead parent's PID: it names
+    nothing, or by now a process younger than its child."""
     pids: list[int] = []
     born = _process_create_time(os.getpid())
     pid: Optional[int] = os.getppid()
@@ -379,9 +379,12 @@ def _ancestors(lookup: _Lookup) -> list[int]:
         parent_born = _process_create_time(pid)
         if born is not None and parent_born is not None and parent_born > born + 1.0:
             break
+        up, name = lookup(pid)
+        if not name and not _is_pid_alive(pid) and _no_such_process(pid):
+            break
         pids.append(pid)
         born = parent_born
-        pid = lookup(pid)[0]
+        pid = up
     return pids
 
 
@@ -445,7 +448,7 @@ def _client_above(ppid: int) -> Optional[int]:
         for at, pid in enumerate(chain):
             if not _is_wrapper(chain, at, lookup):
                 return pid
-        # No ancestor at all: the parent is gone and its PID names a younger process.
+        # Only wrappers: the outermost one. No ancestor at all: the parent is gone.
         return chain[-1] if chain else None
     except Exception:
         logger.debug("wrapper walk failed; naming the direct parent", exc_info=True)
@@ -455,7 +458,7 @@ def _client_above(ppid: int) -> Optional[int]:
 def client_pid() -> Optional[int]:
     """The process that started this server, past any wrapper, or None when
     there is none to name (PID 1: an orphan, or started by the init system; or
-    a parent that is gone and whose PID another process has by now).
+    a parent that is gone).
 
     A wrapper this does not know (a program of the user's own, `npx`, a
     container) is named as if it were the client; a hook then finds nothing.
