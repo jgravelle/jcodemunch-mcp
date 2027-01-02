@@ -173,6 +173,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
         "tools/package_registry.py::_get_newest_index_mtime",
         "tools/refresh.py::_state_path",
         "tools/resolve_repo.py::_read_repo_metadata",
+        "tools/session_state.py::_live_journal_path",
         "watcher.py::watch_folders",
     ),
     "A division of two numbers.": (

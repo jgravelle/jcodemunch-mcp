@@ -21,6 +21,7 @@ PIDs, and a recycled PID answers "alive" for a process that is not our parent.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import sys
@@ -293,6 +294,94 @@ def watched_parent() -> int:
     except Exception:
         logger.debug("launcher walk failed; watching the direct parent", exc_info=True)
     return pid
+
+
+# The same kind of program elsewhere: `uv run` and `uvx` stay as our parent.
+_UNIX_RUNNER_NAMES = frozenset({"uv", "uvx"})
+
+
+def _unix_parent_and_name(pid: int) -> tuple[Optional[int], str]:
+    """A process's parent PID and program name, or (None, "")."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                head, _, tail = fh.read().rpartition(b")")
+            return int(tail.split()[1]), os.fsdecode(head.partition(b"(")[2])
+        import subprocess
+
+        from .exe_path import which
+
+        out = subprocess.run(
+            [which("ps"), "-o", "ppid=,comm=", "-p", str(pid)],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=5,
+            stdin=subprocess.DEVNULL,
+        ).stdout.split(None, 1)
+        return int(out[0]), os.path.basename(out[1].strip())
+    except Exception:
+        logger.debug("parent of pid %s unreadable", pid, exc_info=True)
+        return None, ""
+
+
+def _parent_pid(pid: int) -> Optional[int]:
+    if sys.platform == "win32":
+        return _win_parent_pid(pid)
+    return _unix_parent_and_name(pid)[0]
+
+
+def _is_launcher(pid: int) -> bool:
+    if sys.platform != "win32":
+        return _unix_parent_and_name(pid)[1] in _UNIX_RUNNER_NAMES
+    image = _win_image_path(pid)
+    if image is None:
+        return False
+    # pip and uv cut `.exe` off sys.argv[0] before they call us.
+    script = _norm((sys.argv[0] if sys.argv else "") + ".exe")
+    return (
+        _norm(image) in _launcher_images() | {script}
+        or os.path.basename(image).lower() in _RUNNER_NAMES
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _client_above(pid: int) -> Optional[int]:
+    try:
+        for _ in range(4):
+            if pid <= 1 or not _is_launcher(pid):
+                break
+            up = _parent_pid(pid)
+            if not up or up <= 1:
+                break
+            pid = up
+    except Exception:
+        logger.debug("launcher walk failed; naming the direct parent", exc_info=True)
+    return pid if pid > 1 else None
+
+
+def client_pid() -> Optional[int]:
+    """The process that started this server, past any launcher, or None when
+    there is none to name (PID 1: an orphan, or started by the init system).
+
+    Names the client only. `watched_parent` decides when the server exits and
+    keeps its own, narrower rule."""
+    return _client_above(os.getppid())
+
+
+def ancestor_pids() -> list[int]:
+    """This process's ancestors, nearest first, without PID 1.
+
+    Stops at a "parent" younger than its child: Windows keeps a dead parent's
+    PID, which another process may have by now."""
+    pids: list[int] = []
+    born = _process_create_time(os.getpid())
+    pid: Optional[int] = os.getppid()
+    while pid and pid > 1 and pid not in pids and len(pids) < 32:
+        parent_born = _process_create_time(pid)
+        if born is not None and parent_born is not None and parent_born > born + 1.0:
+            break
+        pids.append(pid)
+        born = parent_born
+        pid = _parent_pid(pid)
+    return pids
 
 
 def start(
