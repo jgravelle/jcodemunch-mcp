@@ -390,14 +390,17 @@ def ancestor_pids() -> list[int]:
     return _ancestors(_process_lookup())
 
 
-def _runs_the_proxy(pid: int) -> bool:
+def _runs_the_proxy(pid: int, image: str) -> bool:
     """True when this Python process is the jmunch-mcp proxy (not on Windows)."""
     try:
         if sys.platform.startswith("linux"):
             with open(f"/proc/{pid}/cmdline", "rb") as fh:
                 args = os.fsdecode(fh.read()).split("\0")[1:3]
         else:
-            args = _ps("-o", "args=", "-p", str(pid)).split()[1:3]
+            line = _ps("-o", "args=", "-p", str(pid)).strip()
+            # The path of Python itself may hold spaces.
+            line = line[len(image):] if line.startswith(image) else line.partition(" ")[2]
+            args = line.split()[:2]
     except Exception:
         logger.debug("command line of pid %s unreadable", pid, exc_info=True)
         return False
@@ -409,12 +412,13 @@ def _runs_the_proxy(pid: int) -> bool:
 def _is_wrapper(chain: list[int], at: int, lookup: _Lookup) -> bool:
     """True when ``chain[at]`` stands between the client and this server."""
     pid = chain[at]
-    name = _program(lookup(pid)[1])
+    image_name = lookup(pid)[1]
+    name = _program(image_name)
     if name in _WRAPPER_NAMES:
         return True
     is_python = name.lower().startswith("python")
     if sys.platform != "win32":
-        return is_python and _runs_the_proxy(pid)
+        return is_python and _runs_the_proxy(pid, image_name)
     image = _win_image_path(pid)
     # pip and uv cut `.exe` off sys.argv[0] before they call us.
     script = _norm((sys.argv[0] if sys.argv else "") + ".exe")
@@ -441,8 +445,8 @@ def _client_above(ppid: int) -> Optional[int]:
         for at, pid in enumerate(chain):
             if not _is_wrapper(chain, at, lookup):
                 return pid
-        if chain:
-            return chain[-1]
+        # No ancestor at all: the parent is gone and its PID names a younger process.
+        return chain[-1] if chain else None
     except Exception:
         logger.debug("wrapper walk failed; naming the direct parent", exc_info=True)
     return ppid
@@ -450,7 +454,8 @@ def _client_above(ppid: int) -> Optional[int]:
 
 def client_pid() -> Optional[int]:
     """The process that started this server, past any wrapper, or None when
-    there is none to name (PID 1: an orphan, or started by the init system).
+    there is none to name (PID 1: an orphan, or started by the init system; or
+    a parent that is gone and whose PID another process has by now).
 
     A wrapper this does not know (a program of the user's own, `npx`, a
     container) is named as if it were the client; a hook then finds nothing.

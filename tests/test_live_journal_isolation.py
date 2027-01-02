@@ -148,6 +148,26 @@ def test_a_parent_younger_than_its_child_is_not_an_ancestor(monkeypatch):
     assert parent_watch.ancestor_pids() == [30]
 
 
+def test_a_dead_parents_reused_pid_is_not_the_client(tmp_path, monkeypatch):
+    _tree(monkeypatch, 30, {30: (20, "claude"), 20: (1, "claude")})
+    monkeypatch.setattr(parent_watch, "_process_create_time", {os.getpid(): 100.0, 30: 200.0}.get)
+    assert parent_watch.client_pid() is None
+    assert save_live_journal(_journal(), base_path=str(tmp_path)) is False
+
+
+@pytest.mark.parametrize("args, found", [
+    ("/Library/My Python/bin/python3 /usr/local/bin/jmunch-mcp --config x", 20),
+    ("/Library/My Python/bin/python3 -m jmunch_mcp", 20),
+    ("python3 /usr/local/bin/jmunch-mcp", 20),
+    ("/Library/My Python/bin/python3 client.py jmunch-mcp", 30),  # a client that only names it
+])
+def test_the_proxy_is_recognised_from_what_ps_prints(monkeypatch, args, found):
+    _tree(monkeypatch, 30, {30: (20, "/Library/My Python/bin/python3"), 20: (1, "claude")})
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(parent_watch, "_ps", lambda *a: args + "\n")
+    assert parent_watch.client_pid() == found
+
+
 def test_a_damaged_nearer_file_does_not_hide_the_clients_own(tmp_path, monkeypatch):
     assert save_live_journal(_journal(), base_path=str(tmp_path)) is True
     me = parent_watch.client_pid()
