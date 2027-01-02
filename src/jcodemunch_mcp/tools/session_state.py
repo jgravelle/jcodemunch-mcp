@@ -260,18 +260,57 @@ def get_session_state() -> SessionState:
 # SessionJournal and would emit a zero-state snapshot. To give the hook the real
 # session state, the live server process persists a compact journal snapshot to
 # a small, atomically written file the hook can read back. This is independent
-# of `session_resume` (which only fires at clean shutdown) and is keyed by the
-# shared CODE_INDEX_PATH — the same store both processes resolve — matching the
-# process-global scope of the journal singleton.
+# of `session_resume` (which only fires at clean shutdown).
+#
+# Both processes resolve the same CODE_INDEX_PATH, but so do the servers of other
+# clients, so there is one file per client: `_session_live_<client pid>.json`. The
+# server names it after the process that started it, past shells, runners and our
+# proxy; the hook looks for its nearest ancestor that has one. The client's start
+# time in the file tells a reused PID apart. Only a stdio server writes one.
 # ---------------------------------------------------------------------------
 
-_LIVE_JOURNAL_FILENAME = "_session_live.json"
+_LIVE_JOURNAL_GLOB = "_session_live*.json"
 
 
-def _live_journal_path(base_path: Optional[str] = None) -> Path:
+def _live_journal_path(base_path: Optional[str], client: int) -> Path:
+    """One file per client: several clients share one ``CODE_INDEX_PATH``."""
     if base_path is None:
         base_path = os.environ.get("CODE_INDEX_PATH", str(Path.home() / ".code-index"))
-    return Path(base_path) / _LIVE_JOURNAL_FILENAME
+    return Path(base_path) / f"_session_live_{client}.json"
+
+
+def _is_the_client(data: Any, pid: int) -> bool:
+    """True when ``data`` was written for the process that has ``pid`` now.
+    The start time tells a reused PID apart."""
+    from ..parent_watch import _process_create_time
+
+    if not isinstance(data, dict) or data.get("client_pid") != pid:
+        return False
+    then, now = data.get("client_create_time"), _process_create_time(pid)
+    return then is None or now is None or abs(now - then) <= 1.0
+
+
+def _drop_dead_live_journals(folder: Path) -> None:
+    """Remove the journals of clients that are gone, and the single file that
+    releases before the per-client one shared."""
+    from ..parent_watch import _is_pid_alive, _no_such_process
+
+    for path in folder.glob(_LIVE_JOURNAL_GLOB):
+        try:
+            pid = int(path.stem.rpartition("_")[2])
+        except ValueError:
+            pid = 0
+        try:
+            # A process we may not query is not reported gone. Ask "alive?" first:
+            # on Windows _no_such_process says True for any process it can open.
+            there = pid and (_is_pid_alive(pid) or not _no_such_process(pid))
+            if there and _is_the_client(
+                json.loads(path.read_text(encoding="utf-8")), pid
+            ):
+                continue
+            path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            continue
 
 
 def save_live_journal(journal: Any, base_path: Optional[str] = None) -> bool:
@@ -279,9 +318,15 @@ def save_live_journal(journal: Any, base_path: Optional[str] = None) -> bool:
 
     Best-effort: any failure is swallowed and returns False, so a hot-path
     caller never breaks on a freshness-bookkeeping write. Returns True on a
-    successful write.
+    successful write; False too when the client cannot be named, because a
+    journal nobody can be matched to would be shown to the wrong session.
     """
     try:
+        from ..parent_watch import _process_create_time, client_pid
+
+        client = client_pid()
+        if client is None:
+            return False
         ctx = journal.get_context(
             max_files=200, max_queries=200, max_edits=200, sort_by="frequency"
         )
@@ -292,6 +337,8 @@ def save_live_journal(journal: Any, base_path: Optional[str] = None) -> bool:
         payload = {
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "pid": os.getpid(),
+            "client_pid": client,
+            "client_create_time": _process_create_time(client),
             "session_duration_s": ctx.get("session_duration_s", 0),
             "total_unique_files": ctx.get("total_unique_files", 0),
             "total_unique_queries": ctx.get("total_unique_queries", 0),
@@ -300,13 +347,16 @@ def save_live_journal(journal: Any, base_path: Optional[str] = None) -> bool:
             "files_edited": ctx.get("files_edited", []),
             "negative_evidence_log": neg,
         }
-        path = _live_journal_path(base_path)
+        path = _live_journal_path(base_path, client)
+        first_write = not path.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
         # Per-PID temp name so concurrent writers never clobber one tmp file
         # before the atomic replace (same lesson as the index store writes).
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(payload), encoding="utf-8")
         tmp.replace(path)
+        if first_write:
+            _drop_dead_live_journals(path.parent)
         return True
     except Exception:
         return False
@@ -316,17 +366,29 @@ def load_live_journal(
     base_path: Optional[str] = None,
     max_age_minutes: Optional[int] = None,
 ) -> Optional[dict]:
-    """Read the live journal snapshot the server persisted, or None.
+    """Read the live journal of the client that started this process, or None.
 
-    Returns None when the file is missing, unreadable, or older than
-    ``max_age_minutes`` (when given). Never raises.
+    A hook and the server it asks about have the same client, so the journal
+    is the one named after the nearest ancestor that has one. (A client started
+    from inside another client's session, and that made no call of its own,
+    finds the outer one's.) Returns None when there is none, or it is unreadable
+    or older than ``max_age_minutes`` (when given). Never raises.
     """
     try:
-        path = _live_journal_path(base_path)
-        if not path.exists():
-            return None
-        data = json.loads(path.read_text(encoding="utf-8"))
+        from ..parent_watch import ancestor_pids
+
+        data = None
+        for pid in ancestor_pids():
+            try:
+                found = json.loads(_live_journal_path(base_path, pid).read_text(encoding="utf-8"))
+                if _is_the_client(found, pid):
+                    data = found
+                    break
+            except (OSError, ValueError, TypeError):
+                continue  # none, just removed, or damaged: an outer one may be ours
     except Exception:
+        return None
+    if data is None:
         return None
     if max_age_minutes is not None:
         updated = data.get("updated_at", "")

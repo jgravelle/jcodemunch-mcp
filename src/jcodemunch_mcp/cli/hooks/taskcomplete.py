@@ -58,7 +58,7 @@ def run_taskcomplete() -> int:
     context: dict = {}
     try:
         from ...tools.session_state import load_live_journal
-        # Freshness bound: a stale _session_live.json from a dead prior
+        # Freshness bound: a stale live journal from a dead prior
         # session must not present days-old edits as this task's work.
         live = load_live_journal(max_age_minutes=240)
         if live and (edits := live.get("files_edited")):

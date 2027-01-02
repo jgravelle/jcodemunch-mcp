@@ -21,6 +21,7 @@ PIDs, and a recycled PID answers "alive" for a process that is not our parent.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import sys
@@ -218,7 +219,13 @@ def _win_image_path(pid: int) -> Optional[str]:
 
 
 def _win_parent_pid(pid: int) -> Optional[int]:
-    """The parent PID of a process, from a Toolhelp snapshot, or None."""
+    """The parent PID of a process, or None."""
+    return _win_processes().get(pid, (None, ""))[0]
+
+
+def _win_processes() -> dict[int, tuple[Optional[int], str]]:
+    """{PID: (parent PID, program name)} of every process, from one Toolhelp
+    snapshot; empty when it cannot be taken."""
     import ctypes
     from ctypes import wintypes
 
@@ -252,17 +259,17 @@ def _win_parent_pid(pid: int) -> Optional[int]:
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
     snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    table: dict[int, tuple[Optional[int], str]] = {}
     if not snap or snap == wintypes.HANDLE(-1).value:
-        return None
+        return table
     try:
         entry = _PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
         ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
         while ok:
-            if entry.th32ProcessID == pid:
-                return int(entry.th32ParentProcessID)
+            table[int(entry.th32ProcessID)] = (int(entry.th32ParentProcessID), entry.szExeFile)
             ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
-        return None
+        return table
     finally:
         kernel32.CloseHandle(snap)
 
@@ -293,6 +300,172 @@ def watched_parent() -> int:
     except Exception:
         logger.debug("launcher walk failed; watching the direct parent", exc_info=True)
     return pid
+
+
+# Programs that stand between a client and its server without being the client:
+# runners, the shells a config starts a server through, and our own proxy.
+_WRAPPER_NAMES = frozenset({
+    "uv", "uvx", "py", "pyw",
+    "sh", "bash", "dash", "zsh", "cmd", "powershell", "pwsh",
+    "jmunch-mcp",
+})
+_MAX_ANCESTORS = 32
+
+# Asks for one process: (parent PID, program name), or (None, "").
+_Lookup = Callable[[int], tuple[Optional[int], str]]
+
+
+def _linux_process(pid: int) -> tuple[Optional[int], str]:
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            head, _, tail = fh.read().rpartition(b")")
+        return int(tail.split()[1]), os.fsdecode(head.partition(b"(")[2])
+    except (OSError, ValueError, IndexError):
+        return None, ""
+
+
+def _ps(*args: str) -> str:
+    import subprocess
+
+    from .exe_path import which
+
+    ps = which("ps")
+    if ps is None:
+        return ""
+    return subprocess.run(
+        [ps, *args], capture_output=True, encoding="utf-8", errors="replace",
+        timeout=5, stdin=subprocess.DEVNULL,
+    ).stdout
+
+
+def _process_lookup() -> _Lookup:
+    """A lookup that serves a whole walk: one snapshot of the process list, or
+    on Linux one small file per process asked for."""
+    if sys.platform.startswith("linux"):
+        return _linux_process
+    table: dict[int, tuple[Optional[int], str]] = {}
+    try:
+        if sys.platform == "win32":
+            table = _win_processes()
+        else:
+            for line in _ps("-axo", "pid=,ppid=,comm=").splitlines():
+                parts = line.split(None, 2)
+                if len(parts) == 3:
+                    table[int(parts[0])] = (int(parts[1]), parts[2].strip())
+    except Exception:
+        logger.debug("process list unreadable", exc_info=True)
+    return lambda pid: table.get(pid, (None, ""))
+
+
+def _parent_pid(pid: int) -> Optional[int]:
+    return _process_lookup()(pid)[0]
+
+
+def _program(name: str) -> str:
+    """A program name without its folder, `.exe`, or a login shell's dash."""
+    name = os.path.basename(name).lstrip("-")
+    return name[:-4].lower() if name.lower().endswith(".exe") else name
+
+
+def _ancestors(lookup: _Lookup) -> list[int]:
+    """This process's ancestors, nearest first, without PID 1.
+
+    Stops at a parent that is gone. Windows keeps a dead parent's PID: it names
+    nothing, or by now a process younger than its child."""
+    pids: list[int] = []
+    born = _process_create_time(os.getpid())
+    pid: Optional[int] = os.getppid()
+    while pid and pid > 1 and pid not in pids and len(pids) < _MAX_ANCESTORS:
+        parent_born = _process_create_time(pid)
+        if born is not None and parent_born is not None and parent_born > born + 1.0:
+            break
+        up, name = lookup(pid)
+        if not name and not _is_pid_alive(pid) and _no_such_process(pid):
+            break
+        pids.append(pid)
+        born = parent_born
+        pid = up
+    return pids
+
+
+def ancestor_pids() -> list[int]:
+    """This process's ancestors, nearest first, without PID 1."""
+    return _ancestors(_process_lookup())
+
+
+def _runs_the_proxy(pid: int, image: str) -> bool:
+    """True when this Python process is the jmunch-mcp proxy (not on Windows)."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                args = os.fsdecode(fh.read()).split("\0")[1:3]
+        else:
+            line = _ps("-o", "args=", "-p", str(pid)).strip()
+            # The path of Python itself may hold spaces.
+            line = line[len(image):] if line.startswith(image) else line.partition(" ")[2]
+            args = line.split()[:2]
+    except Exception:
+        logger.debug("command line of pid %s unreadable", pid, exc_info=True)
+        return False
+    return bool(args) and (
+        os.path.basename(args[0]) == "jmunch-mcp" or args == ["-m", "jmunch_mcp"]
+    )
+
+
+def _is_wrapper(chain: list[int], at: int, lookup: _Lookup) -> bool:
+    """True when ``chain[at]`` stands between the client and this server."""
+    pid = chain[at]
+    image_name = lookup(pid)[1]
+    name = _program(image_name)
+    if name in _WRAPPER_NAMES:
+        return True
+    is_python = name.lower().startswith("python")
+    if sys.platform != "win32":
+        return is_python and _runs_the_proxy(pid, image_name)
+    image = _win_image_path(pid)
+    # pip and uv cut `.exe` off sys.argv[0] before they call us.
+    script = _norm((sys.argv[0] if sys.argv else "") + ".exe")
+    if image is not None and _norm(image) in _launcher_images() | {script}:
+        return True
+    # A console script there is `name.exe`, which starts Python (in a venv, two
+    # in a row) and waits. Only the `.exe` has the proxy's name.
+    while is_python and at + 1 < len(chain):
+        at += 1
+        above = _program(lookup(chain[at])[1]).lower()
+        if above == "jmunch-mcp":
+            return True
+        is_python = above.startswith("python")
+    return False
+
+
+@functools.lru_cache(maxsize=1)
+def _client_above(ppid: int) -> Optional[int]:
+    if ppid <= 1:
+        return None
+    try:
+        lookup = _process_lookup()
+        chain = _ancestors(lookup)
+        for at, pid in enumerate(chain):
+            if not _is_wrapper(chain, at, lookup):
+                return pid
+        # Only wrappers: the outermost one. No ancestor at all: the parent is gone.
+        return chain[-1] if chain else None
+    except Exception:
+        logger.debug("wrapper walk failed; naming the direct parent", exc_info=True)
+    return ppid
+
+
+def client_pid() -> Optional[int]:
+    """The process that started this server, past any wrapper, or None when
+    there is none to name (PID 1: an orphan, or started by the init system; or
+    a parent that is gone).
+
+    A wrapper this does not know (a program of the user's own, `npx`, a
+    container) is named as if it were the client; a hook then finds nothing.
+
+    Names the client only. `watched_parent` decides when the server exits and
+    keeps its own, narrower rule."""
+    return _client_above(os.getppid())
 
 
 def start(
